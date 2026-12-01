@@ -1,7 +1,9 @@
 """급등 정점 SHORT · 돌파 LONG — 실주문 경로 (Fix 501 · 2026-12-02 사장님 「12/15 판정 결과에 따른 개발을 지금 개발해둬」).
 
-켜는 법(사장님만): `pumpflip_mode = on` + `pumpflip_margin_usdt`(진입 증거금) + `pumpflip_loss_breaker_usdt`(가족 손실 한도) 를 넣고
-자동매매 전면 중단(auto_trading_halt)을 푼다. 셋 중 하나라도 없으면 실주문은 나가지 않고 그림자 기록만 한다(fail-closed).
+켜는 법(사장님만): `pumpflip_mode = on` + `pumpflip_margin_usdt`(진입 증거금) + `pumpflip_loss_breaker_usdt`(가족 손실 한도).
+자동매매 전면 중단은 그대로 둔다 — 셋이 모두 있으면 이 가족만 「가족 단독 예외」로 통과(Fix 502 · auto_trading_halt.family_exempt).
+셋 중 하나라도 없으면 실주문은 나가지 않고 그림자 기록만 한다(fail-closed).
+인스턴스 설정 우선(사장님 12/02): 만들 때 기본값만 넣고, 그 뒤엔 인스턴스 화면에서 바꾼 익절·손절·추적 값으로 돈다 — 이 모듈은 다시 쓰지 않는다.
 
 진입: 그림자 판정(services/pump_flip.py)이 낸 「open」 사건 그대로 — 그 4H 봉 마감 직후 시장가 1단계.
   · 템플릿 1단계 · 레버리지 2배 고정 · 증거금 = pumpflip_margin_usdt
@@ -35,7 +37,7 @@ MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판�
 
 # 관제실 칸 (auto_control 이 이 표를 그대로 읽는다) — 값 · 설명 · 출처
 SETTINGS: dict[str, tuple[str, str, str]] = {
-    S_MODE: ("shadow", "off | shadow(가상 기록만) | on(실주문 — 아래 증거금·손실 한도가 0 이면 안 나감 · 자동매매 전면 중단이면 안 나감)",
+    S_MODE: ("shadow", "off | shadow(가상 기록만) | on(실주문 — 아래 증거금·손실 한도가 0 이면 안 나감 · 준비되면 자동매매 전면 중단 중에도 이 가족만 통과(Fix 502))",
              "사장님 12/01 「가상매매를 진행」 · 실주문 켜기는 사장님"),
     S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 2배 고정). 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),
     S_LOSS: ("0", "이 가족 최근 7일 실현 손실 한도 USDT (손실 차단기). 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),

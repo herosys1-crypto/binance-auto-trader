@@ -68,6 +68,26 @@ def is_halt_error(exc: BaseException | str) -> bool:
     return BLOCK_TAG in str(exc)
 
 
+# 🧪 Fix 502 (2026-12-02 사장님 「A … 「가족 단독 예외」 … 자동매매 전면 중단은 그대로 두고 이 전략만 통과시킵니다」):
+#   급등 정점 SHORT·돌파 LONG(entry_origin=auto_pumpflip) 만, 그 가족의 실주문 준비가 끝났을 때(모드 on + 증거금 + 가족 손실 한도
+#   — pump_flip_live.live_params ok) 중단 게이트를 통과한다. 준비가 하나라도 빠지면 중단 그대로 막는다(fail-closed).
+#   사람 버튼 전용 동작(포지션 추가·시장가 단계)은 이 예외도 통과하지 않는다. 다른 자동 경로는 그대로 막힌다.
+FAMILY_EXEMPT_ORIGINS = frozenset({"auto_pumpflip"})
+FAMILY_EXEMPT_SIGNALS = frozenset({"pumpflip"})       # 주문 때는 인스턴스 표식(entry_signal)도 맞아야 한다
+
+
+def family_exempt(db, entry_origin: Any) -> bool:
+    """가족 단독 예외. 판정 실패 = 예외 아님(막는다)."""
+    if str(entry_origin or "") not in FAMILY_EXEMPT_ORIGINS:
+        return False
+    try:
+        from app.services.pump_flip_live import live_params
+        return bool(live_params(db).get("ok"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[%s] 가족 단독 예외 판정 실패 = 막음: %s", FIX, e)
+        return False
+
+
 def check_order(db, strategy: Any, *, action: str, manual_action: bool = False, manual_only: bool = False) -> None:
     """진입 함수(1단계·다음 단계·시장가 단계·포지션 추가) 첫머리에서 부른다. 막히면 ValueError.
     manual_action = 사람이 누른 버튼, manual_only = 사람 버튼으로만 허용되는 동작(포지션 추가·시장가 단계)."""
@@ -85,6 +105,10 @@ def check_order(db, strategy: Any, *, action: str, manual_action: bool = False, 
         )
     if is_manual_strategy(strategy):
         return
+    if (str(getattr(strategy, "entry_signal", "") or "") in FAMILY_EXEMPT_SIGNALS        # 출처 + 가족 표식 둘 다 (교차 감사)
+            and family_exempt(db, getattr(strategy, "entry_origin", None))):     # 🧪 Fix 502 가족 단독 예외
+        logger.info("[%s] ✅ #%s %s %s — 가족 단독 예외(급등 정점) 통과", FIX, sid, sym, action)
+        return
     logger.info("[%s] ⛔ #%s %s %s 차단 — 사람이 모달로 만든 전략이 아님 (entry_origin=%s)",
                 FIX, sid, sym, action, getattr(strategy, "entry_origin", None))
     raise ValueError(
@@ -98,6 +122,9 @@ def check_create(db, *, entry_origin: str | None, entry_profile: str | None) -> 
     if not halt_enabled(db):
         return
     if str(entry_origin or "") == MANUAL_ORIGIN and str(entry_profile or "") in CREATE_FAMILIES:
+        return
+    if family_exempt(db, entry_origin):                                # 🧪 Fix 502 가족 단독 예외
+        logger.info("[%s] ✅ 전략 생성 — 가족 단독 예외(급등 정점) 통과", FIX)
         return
     logger.info("[%s] ⛔ 전략 생성 차단 (entry_origin=%s entry_profile=%s)", FIX, entry_origin, entry_profile)
     raise ValueError(

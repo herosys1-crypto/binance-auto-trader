@@ -310,8 +310,8 @@ def check(db: Any, *, strategy_type: str | None, template_name: str | None, entr
     if fam is None or not enabled(db):
         return None
     try:
-        from app.services.auto_trading_halt import halt_enabled
-        if halt_enabled(db):
+        from app.services.auto_trading_halt import family_exempt, halt_enabled
+        if halt_enabled(db) and not family_exempt(db, entry_origin):   # 🧪 Fix 502: 중단 예외 가족은 차단기를 건너뛰지 않는다
             return None
     except Exception:  # noqa: BLE001
         pass

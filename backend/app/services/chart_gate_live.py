@@ -176,8 +176,8 @@ def check(db: Any, *, strategy_type: str | None, template_name: str | None, entr
     if fam is None or _is_rule_family(fam.key):
         return None
     try:
-        from app.services.auto_trading_halt import halt_enabled
-        if halt_enabled(db):
+        from app.services.auto_trading_halt import family_exempt, halt_enabled
+        if halt_enabled(db) and not family_exempt(db, entry_origin):   # 🧪 Fix 502: 중단 예외 가족은 게이트를 그대로 본다
             return None          # 자동 생성은 뒤의 Fix 371 게이트가 어차피 막는다 — 봉을 조회하지 않는다
     except Exception:  # noqa: BLE001
         pass
