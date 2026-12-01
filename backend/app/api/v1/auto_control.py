@@ -35,6 +35,15 @@ def overview(db: Session = Depends(get_db), user_id: int = Depends(get_current_u
     return build(db)
 
 
+@router.get("/legacy")
+def legacy_visible(db: Session = Depends(get_db), user_id: int = Depends(get_current_user_id)) -> dict:
+    """🙈 Fix 499: 기존 로직 감춤 스위치 (화면 카드용 가벼운 조회). 바꾸기는 PATCH /settings {legacy_logic_visible}."""
+    from app.services import legacy_logic as LG
+    from app.services.system_settings_service import SystemSettingsService
+    v = SystemSettingsService(db).get(LG.SETTING_KEY)
+    return {"visible": LG.parse_visible(v), "key": LG.SETTING_KEY}
+
+
 @router.patch("/settings")
 def patch_settings(
     payload: dict = Body(...),

@@ -906,6 +906,7 @@
     }
   }
 </style>
+<style>/* 🙈 Fix 499 */ body:not(.legacy-on) [data-legacy]{display:none !important}</style>
 </head>
 <body class="min-h-screen">
 
@@ -1093,6 +1094,11 @@
         <button class="btn-ghost btn text-xs" style="padding:8px 12px;min-height:36px" onclick="exportCsv('orders')">📥 주문 CSV</button>
       </div>
 
+      <!-- 🙈 Fix 499 (2026-12-01 사장님 「기존로직을 삭제보다는 감출수 있게 해줘 기본 감춰주고」): 기존 로직 카드 보이기·감추기 -->
+      <div id="legacy-toggle-bar" class="text-xs" style="display:flex;justify-content:flex-end;align-items:center;gap:8px;color:#94a3b8;margin-bottom:4px">
+        <span id="legacy-toggle-state">기존 로직: 감춤</span>
+        <button id="legacy-toggle-btn" type="button" style="border:1px solid #475569;border-radius:6px;padding:2px 8px;background:transparent;color:inherit;cursor:pointer">보이기</button>
+      </div>
       <!-- 🎯 v219 (2026-08-22 사장님!): 「지금 운영 상태」 요약 카드! (최상단!) -->
       <div id="live-status-card" class="card rounded-lg" style="padding:10px 12px;background:linear-gradient(135deg,rgba(34,197,94,0.2),rgba(59,130,246,0.2));border:2px solid rgba(34,197,94,0.5);">
         <div class="flex items-center justify-between mb-1 flex-wrap gap-1">
@@ -1304,7 +1310,7 @@
 
       <!-- 🚀 v133d 신 (2026-08-13 사장님!): 급등락 실시간 진입 카드! -->
       <!-- 🌟 v225 사장님 (2026-08-23!): 접기/펴기 default 접힘! (버튼 많음 = 압축!) -->
-      <div id="live-pump-dump-card" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(239,68,68,0.15),rgba(34,197,94,0.15));border:1px solid rgba(239,68,68,0.4)">
+      <div id="live-pump-dump-card" data-legacy="1" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(239,68,68,0.15),rgba(34,197,94,0.15));border:1px solid rgba(239,68,68,0.4)">
         <div class="flex items-center justify-between mb-2 flex-wrap gap-1" onclick="toggleV219Card('live-pd-body', this)" style="cursor:pointer;">
           <span class="text-sm font-bold" style="color:#fbbf24">
             <span class="v219-arrow">▶</span> 🚀 급등락 실시간 진입 <span id="live-pd-count" style="background:#ef4444;color:#fff;padding:1px 6px;border-radius:8px;font-size:11px">0</span>
@@ -1403,7 +1409,7 @@
       </div>
 
       <!-- 🌟 v132 신 (2026-08-11 사장님!): 전략 제안 카드! (Strategy Suggestion Team!) -->
-      <div id="strategy-suggestions-card" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(124,58,237,0.15),rgba(236,72,153,0.15));border:1px solid rgba(124,58,237,0.4)">
+      <div id="strategy-suggestions-card" data-legacy="1" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(124,58,237,0.15),rgba(236,72,153,0.15));border:1px solid rgba(124,58,237,0.4)">
         <div class="flex items-center justify-between mb-2 flex-wrap gap-1">
           <span class="text-sm font-bold" style="color:#c4b5fd">
             🎯 자동 전략 제안 <span id="suggestions-count" style="background:#a78bfa;color:#000;padding:1px 6px;border-radius:8px;font-size:11px">0</span>
@@ -1439,7 +1445,7 @@
 
       <!-- 🧠 v225 사장님 (2026-08-23!): 학습 & 분석 통합 카드! (4개 카드 통합 = 접기/펴기 default 접힘!) -->
       <!-- = 학습 인사이트 + 예측 학습 통계 + 심볼 분석기 + TP/SL 조정 제안 = 하나로! -->
-      <div id="learn-analyze-combined-card" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(139,92,246,0.15),rgba(6,182,212,0.15));border:1px solid rgba(139,92,246,0.4)">
+      <div id="learn-analyze-combined-card" data-legacy="1" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(139,92,246,0.15),rgba(6,182,212,0.15));border:1px solid rgba(139,92,246,0.4)">
         <div class="flex items-center justify-between mb-2 flex-wrap gap-1" onclick="toggleV219Card('learn-analyze-body', this)" style="cursor:pointer;">
           <span class="text-sm font-bold" style="color:#c4b5fd">
             <span class="v219-arrow">▶</span> 🧠 학습 &amp; 분석 통합
@@ -1562,7 +1568,7 @@
       <!-- v224 monitoring card MOVED UP to right after 지금 운영 상태 (v225 2026-08-23 사장님!) -->
 
       <!-- 🧑‍⚖️ Fix 430 (2026-10-10 사장님): 전략 운영팀 성적표 — 규칙 교차 검증·장세별 배치표 (분석 전용) -->
-      <div id="strategy-council-card" class="card rounded-lg hidden" style="padding:8px 12px;background:linear-gradient(135deg,rgba(139,92,246,0.12),rgba(59,130,246,0.10));border:1px solid rgba(139,92,246,0.4)">
+      <div id="strategy-council-card" data-legacy="1" class="card rounded-lg hidden" style="padding:8px 12px;background:linear-gradient(135deg,rgba(139,92,246,0.12),rgba(59,130,246,0.10));border:1px solid rgba(139,92,246,0.4)">
         <details>
           <summary style="cursor:pointer;list-style:none" class="flex items-center justify-between">
             <span class="text-sm font-bold" style="color:#c4b5fd">🧑‍⚖️ 전략 운영팀 성적표</span>
@@ -1585,7 +1591,7 @@
       </div>
 
       <!-- 🗾 Fix 465: 일목 기준선 실험실 (가상 전용, 읽기 전용) -->
-      <div id="ichikijun-lab-card" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(168,85,247,0.10),rgba(59,130,246,0.10));border:1px solid rgba(168,85,247,0.4)">
+      <div id="ichikijun-lab-card" data-legacy="1" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(168,85,247,0.10),rgba(59,130,246,0.10));border:1px solid rgba(168,85,247,0.4)">
         <div class="flex items-center justify-between mb-2">
           <span class="text-sm font-bold" style="color:#d8b4fe">🗾 일목 기준선 실험실 (가상 전용)</span>
           <span id="ichikijun-lab-meta" class="text-xs text-slate-400">-</span>
@@ -1601,7 +1607,7 @@
       </div>
 
       <!-- 🌟 v131 신 (2026-08-09 사장님!): 급등 + BB중단 알람 카드! -->
-      <div id="pump-bb-alerts-card" class="card rounded-lg hidden" style="padding:8px 12px;background:linear-gradient(135deg,rgba(245,158,11,0.15),rgba(239,68,68,0.15));border:1px solid rgba(245,158,11,0.4)">
+      <div id="pump-bb-alerts-card" data-legacy="1" class="card rounded-lg hidden" style="padding:8px 12px;background:linear-gradient(135deg,rgba(245,158,11,0.15),rgba(239,68,68,0.15));border:1px solid rgba(245,158,11,0.4)">
         <div class="flex items-center justify-between mb-2">
           <span class="text-sm font-bold" style="color:#fbbf24">
             🚨 급등+BB중단 알람 <span id="pump-bb-count" style="background:#f59e0b;color:#000;padding:1px 6px;border-radius:8px;font-size:11px">0</span>
@@ -1620,7 +1626,7 @@
       </div>
 
       <!-- 🌟 v130: 재진입 알람 카드 (신 OBV+RSI 신호 감지!) + v131 자동 실행 세팅 -->
-      <div id="reentry-alerts-card" class="card rounded-lg hidden" style="padding:8px 12px;background:linear-gradient(135deg,rgba(124,58,237,0.15),rgba(59,130,246,0.15));border:1px solid rgba(124,58,237,0.4)">
+      <div id="reentry-alerts-card" data-legacy="1" class="card rounded-lg hidden" style="padding:8px 12px;background:linear-gradient(135deg,rgba(124,58,237,0.15),rgba(59,130,246,0.15));border:1px solid rgba(124,58,237,0.4)">
         <div class="flex items-center justify-between mb-2">
           <span class="text-sm font-bold" style="color:#c4b5fd">🎯 재진입 알람 <span id="reentry-alerts-count" style="background:#a78bfa;color:#000;padding:1px 6px;border-radius:8px;font-size:11px">0</span></span>
           <div class="flex items-center gap-2">
@@ -3053,6 +3059,7 @@ function openBBMiddleRanking(direction) {
 <script src="/static/js/ema-pullback-board.js?v=fix424"></script>
 <script src="/static/js/ichikijun-lab-board.js?v=fix466"></script>
 <script src="/static/js/strategy-council.js?v=fix457"></script>
+<script src="/static/js/legacy-toggle.js?v=fix499"></script>
 <script src="/static/js/strategy-suggestions.js?v=20260826-fix107-content-type"></script>
 <script src="/static/js/live-pump-dump-alerts.js?v=20260814v148a-pump-reversal-short"></script>
 <script src="/static/js/tp-sl-advisor.js?v=20260813v134-learning"></script>

@@ -151,6 +151,8 @@ def job_status(recs: dict[str, dict], jobs: tuple[str, ...], every_s: int, now: 
     if not cands:
         return "unknown", None
     _s, job, rec = max(cands)
+    if rec.get("st") == "hidden":            # 🙈 Fix 499 감춘 기존 로직 — 「꺼짐」으로 보인다
+        return "off", {"job": job, **rec}
     if rec.get("st") == "run":
         return "working", {"job": job, **rec}
     last = rec.get("e") or rec.get("s") or 0
@@ -224,7 +226,9 @@ def daily_table(recs: dict[str, dict], next_runs: dict[str, float | None], now: 
         late = now_k > due + timedelta(minutes=DAILY_GRACE_MIN)
         today = bool(s) and datetime.fromtimestamp(s, KST).date() == now_k.date()
         st = rec.get("st")
-        if today and st == "run":
+        if st == "hidden":                    # 🙈 Fix 499 감춘 기존 로직
+            state = "skip"
+        elif today and st == "run":
             state = "running"
         elif today and st == "err":
             state = "failed"

@@ -334,6 +334,11 @@ def _external_panels() -> list[Panel]:
 def global_ctls() -> tuple[Ctl, ...]:
     """전체 스위치. 🚨 halt 는 값의 의미가 거꾸로다 (1 = 중단) — 화면에서 라벨로 구분한다."""
     return (
+        Ctl("legacy_logic_visible", "기존 자동 로직 보이기·실행", "switch", "0",
+            "0 = 감춤 (기존 자동 진입·알림·제안 잡을 실행하지 않고 화면 카드도 감춘다 — 지우지는 않는다) · 1 = 다시 보이고 실행. "
+            "사장님이 만든 인스턴스에 작용하는 잡과 주문·점검 인프라·급등 정점 그림자는 늘 돈다.",
+            off_means="0", source="사장님 2026-12-01 「기존로직을 삭제보다는 감출수 있게 해줘 기본 감춰주고」",
+            ref="services/legacy_logic.py (LEGACY_JOBS · should_skip)"),
         Ctl("auto_trading_halt", "자동매매 전면 중단", "switch", "1",
             "1 = 중단 (사람이 만든 전략·사람이 누른 버튼만 주문) · 0 = 자동매매 허용. "
             "행이 없거나 읽기 실패도 중단으로 본다 (fail-closed).",

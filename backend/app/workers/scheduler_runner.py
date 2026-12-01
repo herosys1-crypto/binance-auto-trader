@@ -299,6 +299,16 @@ def start_scheduler() -> None:
                 return
             scheduler_leader_status.set(1)
             _set_scheduler_health(True, redis_client)  # heartbeat 갱신
+            # 🙈 Fix 499 (2026-12-01 사장님 「기존로직을 삭제보다는 감출수 있게 해줘 기본 감춰주고」): 감춘 기존 로직 잡은 실행하지 않는다.
+            _hide = False
+            try:
+                from app.services import legacy_logic as _LG
+                _hide = _LG.should_skip(job_name)       # 설정 읽기 실패는 should_skip 안에서 「감춤」으로 처리된다
+            except Exception:      # 모듈 자체를 못 읽는 경우만 — 이때는 평소대로 돈다
+                _hide = False
+            if _hide:              # 판정이 「감춤」이면 기록 성공 여부와 무관하게 반드시 건너뛴다 (Gemini 심판)
+                _record_job(redis_client, job_name, {"s": round(__import__("time").time(), 1), "st": "hidden"})
+                return
             if not guard.acquire_job_lock(job_name, ttl_seconds):
                 _note_skip(job_name, f"락 점유 중 (ttl={ttl_seconds}s)")
                 return
