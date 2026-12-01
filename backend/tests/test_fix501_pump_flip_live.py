@@ -170,3 +170,18 @@ def test_pumpflip_panel_has_no_duplicate_controls():
     p = [x for x in AC.panels() if x.fam == "pumpflip"][0]
     keys = [c.key for c in p.ctls]
     assert len(keys) == len(set(keys)) and "pumpflip_loss_breaker_usdt" in keys and "pumpflip_margin_usdt" in keys
+
+
+def test_fix503_defaults_three():
+    """사장님 12/02 「3번으로」: 하루 최대·동시 보유 기본 3 (설정 칸이 비었을 때) · 다른 가족은 그대로 1."""
+    from app.services import auto_family_registry as R
+    from app.services import auto_control as AC
+    assert L.MAXC_DEFAULT == 3
+    orig = R._setting
+    R._setting = lambda db, k: None
+    try:
+        assert R.daily_max(None, "pumpflip") == 3 and R.daily_max(None, "pds") == R.DEFAULT_DAILY_MAX
+    finally:
+        R._setting = orig
+    wl = AC.whitelist()
+    assert wl["daily_max_pumpflip"].default == "3" and wl["daily_max_pds"].default == "1"

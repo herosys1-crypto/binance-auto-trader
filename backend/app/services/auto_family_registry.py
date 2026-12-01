@@ -182,10 +182,15 @@ def enabled(db) -> bool:
     return v is None or v.lower() not in ("0", "off", "false", "no")
 
 
+# 🧪 Fix 503 (2026-12-02 사장님 「3번으로 하고 싶은데 제한을 해제하는것도 검토해줘」): 가족별 기본값 — 설정 칸이 비었을 때만.
+#   급등 정점: 160일 재생에서 하루 진입 최대 3번(1번 39일 · 2번 11일 · 3번 2일) → 3 이면 놓치는 진입 0 · 이상한 날의 몰림만 막는다.
+FAMILY_DAILY_DEFAULT: dict[str, int] = {"pumpflip": 3}
+
+
 def daily_max(db, key: str) -> int:
     v = _setting(db, f"daily_max_{key}")
     if v is None:
-        return DEFAULT_DAILY_MAX
+        return FAMILY_DAILY_DEFAULT.get(key, DEFAULT_DAILY_MAX)
     try:
         n = int(float(v))
         return n if 0 <= n <= 1000 else DEFAULT_DAILY_MAX

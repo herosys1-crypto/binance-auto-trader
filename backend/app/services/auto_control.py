@@ -511,8 +511,9 @@ def whitelist() -> dict[str, Ctl]:
         for c in p.ctls:
             out[c.key] = c
         if p.fam and p.daily:
+            from app.services.auto_family_registry import FAMILY_DAILY_DEFAULT   # 🧪 Fix 503 가족별 기본값을 화면에도
             out[f"daily_max_{p.fam}"] = Ctl(
-                f"daily_max_{p.fam}", "하루 최대 진입", "int", "1",
+                f"daily_max_{p.fam}", "하루 최대 진입", "int", str(FAMILY_DAILY_DEFAULT.get(p.fam, 1)),
                 "KST 자정 기준. 0 = 이 가족 새 진입 없음.", lo=0, hi=1000, off_means="0",
                 source="사장님 2026-09-15 「모두 일최대 1개」", ref="services/auto_family_registry.py (daily_max)")
     return out
