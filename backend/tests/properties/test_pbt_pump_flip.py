@@ -3,7 +3,10 @@
 I1 지표는 인과적: indicators(bars[:n]) == indicators(bars)[:n] (미래 봉이 과거 값을 바꾸지 않는다).
 I2 판정은 마지막 봉까지만 본다: on_4h_close(st, b[:i+1]) 결과는 i 뒤 봉과 무관.
 I3 손실 상한: 시가 갭이 없으면 청산 ROI ≥ SHORT −(25%×2)−수수료 · LONG −(15%×2)−수수료 (갭은 시가 체결 — 따로 단위 시험).
+I3b 갭 체결: 시가가 손절선 너머에서 열리면 체결가 = 시가(SHORT max · LONG min) 이고 ROI 는 그 체결가 공식과 같다 —
+    손실이 상한을 넘을 수 있음을 숨기지 않는다(기록이 낙관적이지 않음).
 I4 한 종목 한 포지션: SHORT/LONG 상태에서 on_4h_close 는 새 open 을 내지 않는다.
+I5 멱등: 워커가 같은 봉 자료로 한 번 더 돌면 사건이 없고 상태도 그대로다(재처리·재시작 안전).
 """
 import pytest
 
@@ -81,3 +84,46 @@ def test_i4_one_position(steps, side):
         s2, ev = PF.on_4h_close(dict(s), b[:i + 1], PF.Params())
         assert not [e for e in ev if e["type"] == "open"]
         assert s2["mode"] == side
+
+
+@settings(max_examples=200, deadline=None)
+@given(PRICE, st.floats(0.5, 3.0), st.floats(0.0, 0.5), st.sampled_from(["SHORT", "LONG"]))
+def test_i3b_gap_fill_at_open(entry, open_ratio, wick, side):
+    p = PF.Params()
+    if side == "SHORT":
+        sl, tp = entry * 1.25, entry * 0.875
+    else:
+        sl, tp = entry * 0.85, entry * 1.25
+    state = {"mode": side, "entry": entry, "entry_t": 0, "sl": sl, "tp": tp}
+    o = entry * open_ratio
+    bar = {"t": 0, "o": o, "h": o * (1 + wick), "l": o * (1 - wick), "c": o}
+    _, ev = PF.on_15m_bar(state, bar, p)
+    stop_hit = (bar["h"] >= sl) if side == "SHORT" else (bar["l"] <= sl)
+    if stop_hit:
+        fill = max(o, sl) if side == "SHORT" else min(o, sl)
+        assert ev[0]["why"] == "손절" and ev[0]["price"] == fill
+        assert abs(ev[0]["roi"] - PF.roi_pct(side, entry, fill, p.leverage)) < 1e-9
+        gap = (o > sl) if side == "SHORT" else (o < sl)
+        assert gap or ev[0]["roi"] >= (-(p.short_max_sl if side == "SHORT" else p.long_sl) * 100 * p.leverage
+                                       - PF.FEE_ROUND_TRIP_PCT * p.leverage - 1e-6)
+
+
+@settings(max_examples=40, deadline=None)
+@given(st.lists(STEP, min_size=60, max_size=90), st.integers(min_value=0, max_value=20))
+def test_i5_worker_idempotent(steps, extra):
+    from app.workers import pump_flip_worker as W
+    bars = _bars(steps)
+    t0 = 1_760_000_000_000 // H4 * H4
+    for i, b in enumerate(bars):
+        b["t"] = t0 + i * H4
+    rows = [[b["t"], b["o"], b["h"], b["l"], b["c"], 0, b["t"] + H4 - 1, 0] for b in bars]
+    rows15 = []
+    for k in range(extra):
+        t = bars[-1]["t"] + H4 + k * 900_000
+        c = bars[-1]["c"]
+        rows15.append([t, c, c * 1.01, c * 0.99, c, 0, t + 899_999, 0])
+    now = bars[-1]["t"] + H4 + max(1, extra) * 900_000 + 60_000
+    fetch = lambda s, iv, n, start=None: rows if iv == "4h" else [r for r in rows15 if start is None or r[0] >= start]
+    st1, _ = W.process_symbol("XUSDT", {}, fetch, now, PF.Params())
+    st2, ev2 = W.process_symbol("XUSDT", dict(st1), fetch, now, PF.Params())
+    assert ev2 == [] and st2 == st1

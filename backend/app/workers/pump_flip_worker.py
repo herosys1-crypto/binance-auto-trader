@@ -117,7 +117,9 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params) -> tupl
     todo4: list[int] = []
     if new4:
         bars4 = _rows_to_bars(fetch(sym, "4h", BARS_4H, None), H4, now_ms)
-        if bars4 and bars4[-1]["t"] == cur4 - H4 and _contiguous(bars4, H4):
+        if bars4 and bars4[-1]["t"] == cur4 - H4:     # 최신 마감 봉이 와야 판정 (과거 빈 봉은 거래소에 없는 것 — 기다려도 안 온다)
+            if not _contiguous(bars4, H4):
+                logger.info("[pumpflip] %s 4H 봉 사이 빈 곳 — 있는 봉으로 판정", sym)
             b4 = PF.indicators(bars4)
             if last4 == 0:
                 todo4 = [len(b4) - 1]           # 처음 본 종목은 마지막 마감 봉 하나만
@@ -131,8 +133,10 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params) -> tupl
         start = max(start, now_ms - MAX_15M * M15)
         limit = min(1500, max(2, (now_ms - start) // M15 + 2))
         b15 = [b for b in _rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if b["t"] > last15]
+        # start_time 으로 받은 응답의 빈 곳은 거래소에 봉이 없는 것(점검·거래 없음) — 기다려도 안 온다.
+        # 커서를 멈추면 청산 판정이 최대 15일 멈추므로(Gemini 심판) 있는 봉으로 진행하고 기록만 남긴다.
         if b15 and (not _contiguous(b15, M15) or (last15 and b15[0]["t"] != last15 + M15)):
-            b15 = []                            # 끊겼거나 앞이 빈 15분봉 — 커서 그대로, 청산 판정은 다음 회차에
+            logger.info("[pumpflip] %s 15분봉 빈 곳 — 있는 봉으로 청산 판정", sym)
 
     j = 0
     def run15(until: int | None) -> None:
