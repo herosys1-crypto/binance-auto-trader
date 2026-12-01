@@ -98,6 +98,18 @@ def _armed_from_tickers(tickers: list) -> list[str]:
     return out
 
 
+def _last_price(bc, sym: str) -> float | None:
+    """주문 직전 현재가(공개 시세 · 무게 1). 실패면 None → 실주문 안 함."""
+    try:
+        t = bc.get_24hr_ticker(symbol=sym)
+        if isinstance(t, list):
+            t = t[0] if t else None
+        v = float((t or {}).get("lastPrice") or 0)
+        return v if v > 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params) -> tuple[dict, list[dict]]:
     """한 종목 처리 (네트워크는 fetch(sym, interval, limit, start_ms) 만). 4H 마감과 15분봉을 시간순으로 섞어 넣는다."""
     events: list[dict] = []
@@ -195,8 +207,16 @@ def run_pump_flip_once() -> dict:
     with SessionLocal() as db:
         mode = _setting(db, "pumpflip_mode", "shadow").lower()
         stat["mode"] = mode
-        if mode != "shadow":
+        # 🧪 Fix 501: 기한(10일) 지난 실주문 포지션 정리는 모드와 관계없이 먼저 (켰다 끈 뒤 남은 것도)
+        from app.services import pump_flip_live as PL
+        try:
+            stat["expired_live"] = PL.expire_once(db)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[pumpflip] 기한 정리 실패: %s", e)
+        if mode not in ("shadow", "on"):
             return stat
+        live = PL.live_params(db) if mode == "on" else {"ok": False, "why": "그림자"}
+        stat["live"] = live.get("why") or "준비됨"
         from app.integrations.binance.client import BinanceClient, get_ip_ban_remaining_sec
         if get_ip_ban_remaining_sec() > 0:
             stat["skipped"] = "ip_ban"
@@ -253,7 +273,11 @@ def run_pump_flip_once() -> dict:
                 if ev["type"] == "signal":                  # 신호만 난 것도 남긴다(검증용 · 최근 500개)
                     r.lpush("pumpflip:signals", json.dumps({"sym": sym, **ev}))
                     r.ltrim("pumpflip:signals", 0, 499)
-                line = _record(db, sym, ev, mode)
+                line = _record(db, sym, ev, "shadow")         # 그림자 기록은 늘 (판정 기준과 같은 숫자)
+                if ev["type"] == "open" and live.get("ok") and 0 <= now - int(ev["t"]) <= 2 * M15:
+                    # 💰 Fix 501 실주문: 방금 마감한 4H 봉의 진입만(밀린 옛 사건·미래 시각 사건은 쫓지 않는다)
+                    ok, why = PL.open_live(db, sym, ev, live, price_now=_last_price(bc, sym))
+                    lines.append(f"💰 실주문 {sym} {ev['side']} — {'진입 ' + why if ok else '안 함: ' + why}")
                 if line:
                     lines.append(line)
                 stat["events"] += 1

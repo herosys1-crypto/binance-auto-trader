@@ -328,6 +328,19 @@ def _external_panels() -> list[Panel]:
     if gate is not None:
         out.append(Panel(fam="pds", label="세력 펌프·덤프 SHORT 마틴게일 일봉 (Fix 477)", group=G_EXTERNAL, gate=gate,
                          job="pump_profile", every="매일 09:15"))
+    # 🧪 Fix 501 급등 정점 SHORT · 돌파 LONG — 실주문은 증거금·가족 손실 한도를 넣어야 나간다(0 이면 그림자만)
+    S = _mod_settings("app.services.pump_flip_live")
+    gate = _ctl_from(S, "pumpflip_mode", "모드", "mode3", ref="services/pump_flip_live.py (live_params)")
+    if gate is not None:
+        ctls = tuple(c for c in (
+            _ctl_from(S, "pumpflip_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함)", "num", lo=0, hi=5000, off_means="0",
+                      ref="services/pump_flip_live.py (MARGIN_MAX)"),
+            _ctl_from(S, "pumpflip_loss_breaker_usdt", "가족 7일 손실 한도 USDT (0 = 실주문 안 함)", "num", lo=0, hi=100000, off_means="0",
+                      ref="services/family_loss_breaker.py (limit_for)"),
+            _ctl_from(S, "pumpflip_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
+        ) if c is not None)
+        out.append(Panel(fam="pumpflip", label="급등 정점 SHORT · 돌파 LONG 4시간 (Fix 498·501)", group=G_EXTERNAL, gate=gate,
+                         ctls=ctls, job="pump_flip", every="15분"))
     return out
 
 
@@ -468,7 +481,7 @@ LINE_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
                                       "rf_toprev", "rf_off8", "rf_s1_breakdown", "rf_wick_short", "rf_pullback_long",
                                       "rf_multiday_long", "rf_l1_hist_long", "rf_wick_long", "rf_zone_s4",
                                       "rf_consensus_long", "rf_pumptop30", "rf_pumptop_mid")),
-    ("⑥ 외부 매매법", ("fujimoto", "mach7", "emapb", "bbema", "bbwave", "trima", "trpb", "pds")),
+    ("⑥ 외부 매매법", ("fujimoto", "mach7", "emapb", "bbema", "bbwave", "trima", "trpb", "pds", "pumpflip")),
 )
 SECTION_REST = "⑦ 기타"
 

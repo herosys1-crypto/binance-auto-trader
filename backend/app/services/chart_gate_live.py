@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 FIX = "Fix376"
 BLOCK_TAG = "차트 자리 게이트"
 DEFAULT_KEY = "chart_gate_default"
+# 🧪 Fix 501: 급등 정점 SHORT·돌파 LONG 은 대상이 「24h 급등 · 일봉 UP」 종목 — 이 게이트(SHORT = 16h 고점 −3% & 일봉 UP 아님)의 정의상 반대라
+#   공통 기본(on)을 따르면 한 건도 못 들어간다. 가족 칸(pumpflip_chart_gate)을 넣으면 그 값이 이긴다.
+FAMILY_DEFAULT: dict[str, str] = {"pumpflip": "off"}
 DEFAULT_MODE = "on"
 CACHE_TTL = 300
 CACHE_TTL_UNKNOWN = 60
@@ -58,10 +61,14 @@ def mode_for(db: Any, fam_key: str) -> str:
     """가족 모드. 손상 값은 무시하고 다음 단계로 (가족 → 기본 키 → on)."""
     if FORCE_MODE is not None:
         return FORCE_MODE
-    for key in (f"{fam_key}_chart_gate", DEFAULT_KEY):
-        v = _setting(db, key)
-        if v in ("off", "shadow", "on"):
-            return v
+    v = _setting(db, f"{fam_key}_chart_gate")
+    if v in ("off", "shadow", "on"):
+        return v
+    if fam_key in FAMILY_DEFAULT:          # 🧪 Fix 501: 가족 칸이 비면 공통 기본보다 가족 기본이 먼저
+        return FAMILY_DEFAULT[fam_key]
+    v = _setting(db, DEFAULT_KEY)
+    if v in ("off", "shadow", "on"):
+        return v
     return DEFAULT_MODE
 
 

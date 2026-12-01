@@ -19,17 +19,19 @@
     try { d = await api('/pump-flip/status'); } catch (e) { body.textContent = '불러오기 실패'; return; }
     const L = d.last || {};
     if (meta) meta.textContent = L.at ? `마지막 회차 ${new Date(L.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} · 감시 ${L.armed ?? '—'}종목${L.skipped ? ' · 건너뜀 ' + L.skipped : ''}` : '아직 회차 기록 없음';
+    // 💰 Fix 501: 실주문 준비 상태 (그림자 = 가상 기록만 · 준비됨 = 실주문이 나갈 수 있음 — 자동매매 전면 중단이면 그래도 안 나감)
+    const liveLine = L.live ? `<div style="margin-bottom:4px">실주문: ${L.live === '준비됨' ? '<b style="color:#f59e0b">준비됨 (자동매매 전면 중단이 풀려 있으면 주문이 나간다)</b>' : '<span style="color:#94a3b8">꺼짐 — ' + esc(L.live) + '</span>'}</div>` : '';
     const S = d.summary || {}, A = S.ALL || {}, sh = S.SHORT || {}, lg = S.LONG || {};
     const sumLine = `<div style="margin-bottom:6px">마감 ${A.n || 0}건 · 승 ${A.wins || 0} · 합계 <b style="color:${col(A.sum)}">${pnl(A.sum)}</b> <span style="color:#94a3b8">(증거금 100 기준)</span>` +
       ` · SHORT ${sh.n || 0}건 ${pnl(sh.sum)} · LONG ${lg.n || 0}건 ${pnl(lg.sum)}</div>`;
     const open = (d.open || []).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${num(t.entry)}</td><td style="color:#ef4444">${num(t.sl)}</td><td style="color:#22c55e">${num(t.tp)}</td><td>${kst(t.opened_at)}</td></tr>`).join('');
     const watch = (d.watching || []).map(w => `<span style="border:1px solid #47556966;border-radius:6px;padding:1px 6px;margin:2px;display:inline-block">${esc(w.symbol)} · 7일 최고 ${num(w.hi7)} ${w.prior ? '<span style="color:#f59e0b">2차 급등(LONG 만)</span>' : '<span style="color:#94a3b8">SHORT 대기</span>'}</span>`).join('');
     const recent = (d.recent || []).slice(0, 8).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${esc(t.why)}</td><td style="color:${col(t.roi)}">${pnl(t.roi)}</td><td>${kst(t.closed_at)}</td></tr>`).join('');
-    body.innerHTML = sumLine +
+    body.innerHTML = liveLine + sumLine +
       `<div style="overflow-x:auto"><div style="color:#c4b5fd">열린 가상 포지션</div><table style="width:100%"><tr><th ${th}>종목</th><th ${th}>방향</th><th ${th}>진입</th><th ${th}>손절</th><th ${th}>익절</th><th ${th}>진입 시각</th></tr>${open || '<tr><td colspan=6 style="color:#94a3b8">없음</td></tr>'}</table></div>` +
       `<div style="margin-top:6px"><div style="color:#c4b5fd">정점 신호 뒤 지켜보는 종목</div>${watch || '<span style="color:#94a3b8">없음</span>'}</div>` +
       `<div style="overflow-x:auto;margin-top:6px"><div style="color:#c4b5fd">최근 마감</div><table style="width:100%"><tr><th ${th}>종목</th><th ${th}>방향</th><th ${th}>결과</th><th ${th}>손익</th><th ${th}>마감</th></tr>${recent || '<tr><td colspan=5 style="color:#94a3b8">없음</td></tr>'}</table></div>` +
-      `<div style="color:#64748b;margin-top:4px">※ 가상 기록만 — 주문 없음. 판정 12/15 (마감 8건 이상).</div>`;
+      `<div style="color:#64748b;margin-top:4px">※ 표는 가상 기록(판정 기준) — 실주문은 관제실 「급등 정점 SHORT · 돌파 LONG」 칸에서 사장님이 켠다. 판정 12/15 (마감 8건 이상).</div>`;
   }
   if (typeof window !== 'undefined') {
     window.loadPumpFlip = loadPumpFlip;
