@@ -1,0 +1,42 @@
+/**
+ * 🧪 Fix 500 (2026-12-02) — 급등 정점 SHORT · 돌파 LONG 그림자 현황 카드 (읽기 전용 · 주문 없음).
+ * API: GET /api/v1/pump-flip/status · 숨김 탭이면 갱신하지 않는다 · 5분마다.
+ */
+(function () {
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const num = (x, d) => (x == null || isNaN(Number(x))) ? '—' : Number(x).toPrecision(d || 5);
+  const pnl = x => (x == null || isNaN(Number(x))) ? '—' : (Number(x) >= 0 ? '+' : '') + Number(x).toFixed(1);
+  const col = x => (x == null || isNaN(Number(x))) ? '#94a3b8' : (Number(x) >= 0 ? '#22c55e' : '#ef4444');
+  const sideTag = s => s === 'SHORT' ? '<b style="color:#ef4444">SHORT</b>' : '<b style="color:#22c55e">LONG</b>';
+  const kst = iso => { if (!iso) return '—'; const d = new Date(iso); return d.toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+  const th = 'style="text-align:left;color:#94a3b8;font-weight:normal;padding-right:8px"';
+
+  async function loadPumpFlip() {
+    const body = document.getElementById('pump-flip-body');
+    const meta = document.getElementById('pump-flip-meta');
+    if (!body) return;
+    let d;
+    try { d = await api('/pump-flip/status'); } catch (e) { body.textContent = '불러오기 실패'; return; }
+    const L = d.last || {};
+    if (meta) meta.textContent = L.at ? `마지막 회차 ${new Date(L.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} · 감시 ${L.armed ?? '—'}종목${L.skipped ? ' · 건너뜀 ' + L.skipped : ''}` : '아직 회차 기록 없음';
+    const S = d.summary || {}, A = S.ALL || {}, sh = S.SHORT || {}, lg = S.LONG || {};
+    const sumLine = `<div style="margin-bottom:6px">마감 ${A.n || 0}건 · 승 ${A.wins || 0} · 합계 <b style="color:${col(A.sum)}">${pnl(A.sum)}</b> <span style="color:#94a3b8">(증거금 100 기준)</span>` +
+      ` · SHORT ${sh.n || 0}건 ${pnl(sh.sum)} · LONG ${lg.n || 0}건 ${pnl(lg.sum)}</div>`;
+    const open = (d.open || []).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${num(t.entry)}</td><td style="color:#ef4444">${num(t.sl)}</td><td style="color:#22c55e">${num(t.tp)}</td><td>${kst(t.opened_at)}</td></tr>`).join('');
+    const watch = (d.watching || []).map(w => `<span style="border:1px solid #47556966;border-radius:6px;padding:1px 6px;margin:2px;display:inline-block">${esc(w.symbol)} · 7일 최고 ${num(w.hi7)} ${w.prior ? '<span style="color:#f59e0b">2차 급등(LONG 만)</span>' : '<span style="color:#94a3b8">SHORT 대기</span>'}</span>`).join('');
+    const recent = (d.recent || []).slice(0, 8).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${esc(t.why)}</td><td style="color:${col(t.roi)}">${pnl(t.roi)}</td><td>${kst(t.closed_at)}</td></tr>`).join('');
+    body.innerHTML = sumLine +
+      `<div style="overflow-x:auto"><div style="color:#c4b5fd">열린 가상 포지션</div><table style="width:100%"><tr><th ${th}>종목</th><th ${th}>방향</th><th ${th}>진입</th><th ${th}>손절</th><th ${th}>익절</th><th ${th}>진입 시각</th></tr>${open || '<tr><td colspan=6 style="color:#94a3b8">없음</td></tr>'}</table></div>` +
+      `<div style="margin-top:6px"><div style="color:#c4b5fd">정점 신호 뒤 지켜보는 종목</div>${watch || '<span style="color:#94a3b8">없음</span>'}</div>` +
+      `<div style="overflow-x:auto;margin-top:6px"><div style="color:#c4b5fd">최근 마감</div><table style="width:100%"><tr><th ${th}>종목</th><th ${th}>방향</th><th ${th}>결과</th><th ${th}>손익</th><th ${th}>마감</th></tr>${recent || '<tr><td colspan=5 style="color:#94a3b8">없음</td></tr>'}</table></div>` +
+      `<div style="color:#64748b;margin-top:4px">※ 가상 기록만 — 주문 없음. 판정 12/15 (마감 8건 이상).</div>`;
+  }
+  if (typeof window !== 'undefined') {
+    window.loadPumpFlip = loadPumpFlip;
+    document.addEventListener('DOMContentLoaded', () => {
+      setTimeout(() => { if (!document.hidden) loadPumpFlip(); }, 2500);
+      setInterval(() => { if (!document.hidden) loadPumpFlip(); }, 5 * 60000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPumpFlip(); });
+    });
+  }
+})();
