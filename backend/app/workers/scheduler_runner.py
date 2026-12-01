@@ -1067,6 +1067,17 @@ def start_scheduler() -> None:
         id="verdict_report", replace_existing=True, max_instances=1, coalesce=True,
     )
 
+    # 🧪 D-148 (2026-12-01 사장님 「검증을 통해서 자동매매가능한 로직을 만들어서 가상매매를 진행」): 급등 정점 SHORT · 돌파 LONG 그림자.
+    #   주문 없음 · 15분봉 마감 1분 뒤 · 티커 1회(무게 40) + 무장 종목만 봉 조회. 끄기 = pumpflip_mode=off.
+    def _pump_flip():
+        from app.workers.pump_flip_worker import run_pump_flip_once
+        run_pump_flip_once()
+    scheduler.add_job(
+        guarded_job("pump_flip", 600, _pump_flip),
+        trigger=CronTrigger(minute="1,16,31,46"),
+        id="pump_flip", replace_existing=True, max_instances=1, coalesce=True,
+    )
+
     # 🏔 Fix 475 (2026-10-21 사장님 「a b로 해줘」): 시총·유통 비율 캐시 — 공개 CoinGecko 8쪽(키 없음, 거래소 IP 무게 0)
     #   → Redis coin:mcap:v1 (3일). 정상 추세 눌림 LONG(대형) 이 시총 10억$ 이상만 본다. 매일 KST 08:50 + 시작 90초 뒤 한 번.
     def _coin_mcap():
