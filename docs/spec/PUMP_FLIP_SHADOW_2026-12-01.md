@@ -24,8 +24,8 @@
 - 무게: 24h 티커 40/15분 + 무장 종목 4H 200봉(무게 2) 4시간에 한 번 + 포지션 종목 15분봉. 공개 시세만(키 없음).
 
 ## 검증
-- 시험 17개(단위 13 · 속성 4: 지표 인과성 · 미래 참조 없음 · 손실 상한 · 한 포지션).
-- /duel: GPT 초안 + 교차 감사 → 리드 병합(`C:\ai_hq\02_Output\Duel_Lab\pumpflip\merge_decisions.md`) · Gemini 심판은 이 PC SSL 오류로 불가 → Codex 검토 2회 REQUEST_CHANGES · 남은 지적(갭 시가 체결 · E3 0~12봉 · 티커 실패 시 계속 등)은 연구·안전 근거로 기각.
+- 시험 19개(속성 6: 지표 인과성 · 미래 참조 없음 · 손실 상한 · 갭 시가 체결 · 한 포지션 · 워커 멱등) · 전체 백엔드 3,842 passed.
+- /duel: GPT 초안 + 교차 감사 → 리드 병합(`C:\ai_hq\02_Output\Duel_Lab\pumpflip\merge_decisions.md`) · Codex 검토 2회 REQUEST_CHANGES(남은 지적은 연구·안전 근거로 기각) · Gemini 심판: SSL 원인 = Norton Web/Mail Shield HTTPS 검사(Windows 가 신뢰하는 Norton 루트를 certifi 에 더해 실행 · 검증 끄지 않음) → 1차 FAIL(옛 사본 — 오탐) · 2차 FAIL 3건(빈 15분봉 커서 정지 · 갭 PBT · 멱등 PBT) 모두 수용·수정(bbaa6b5). 심판 2회 상한.
 
 ## 판정 계획
 - 그림자 2주(≈12/15) 뒤: SHORT·LONG 각각 거래 수 · 승 · 손익 · 최악 · 연구 대비 차이. 연구치(SHORT 건당 +14.7 · LONG +9.8)의 절반 이상이고 최악이 설계 한도 안이면 실주문 경로 설계(사장님 결정).
