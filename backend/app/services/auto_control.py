@@ -335,8 +335,7 @@ def _external_panels() -> list[Panel]:
         ctls = tuple(c for c in (
             _ctl_from(S, "pumpflip_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함)", "num", lo=0, hi=5000, off_means="0",
                       ref="services/pump_flip_live.py (MARGIN_MAX)"),
-            _ctl_from(S, "pumpflip_loss_breaker_usdt", "가족 7일 손실 한도 USDT (0 = 실주문 안 함)", "num", lo=0, hi=100000, off_means="0",
-                      ref="services/family_loss_breaker.py (limit_for)"),
+            # 가족 7일 손실 한도(pumpflip_loss_breaker_usdt)는 관제실이 모든 가족에 자동으로 붙이는 칸을 쓴다 (중복 금지)
             _ctl_from(S, "pumpflip_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
         ) if c is not None)
         out.append(Panel(fam="pumpflip", label="급등 정점 SHORT · 돌파 LONG 4시간 (Fix 498·501)", group=G_EXTERNAL, gate=gate,

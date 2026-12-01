@@ -163,3 +163,10 @@ def test_family_chart_gate_and_control_room():
 def test_loss_breaker_key_matches_setting():
     from app.services import family_loss_breaker as B
     assert B.usdt_key_for("pumpflip") == L.S_LOSS
+
+
+def test_pumpflip_panel_has_no_duplicate_controls():
+    from app.services import auto_control as AC
+    p = [x for x in AC.panels() if x.fam == "pumpflip"][0]
+    keys = [c.key for c in p.ctls]
+    assert len(keys) == len(set(keys)) and "pumpflip_loss_breaker_usdt" in keys and "pumpflip_margin_usdt" in keys
