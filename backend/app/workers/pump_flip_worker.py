@@ -207,12 +207,7 @@ def run_pump_flip_once() -> dict:
     with SessionLocal() as db:
         mode = _setting(db, "pumpflip_mode", "shadow").lower()
         stat["mode"] = mode
-        # 🧪 Fix 501: 기한(10일) 지난 실주문 포지션 정리는 모드와 관계없이 먼저 (켰다 끈 뒤 남은 것도)
-        from app.services import pump_flip_live as PL
-        try:
-            stat["expired_live"] = PL.expire_once(db)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("[pumpflip] 기한 정리 실패: %s", e)
+        from app.services import pump_flip_live as PL   # 🧪 Fix 501 실주문 (기한 정리 없음 — 사장님 「기간은 정하지 않아야 해」)
         if mode not in ("shadow", "on"):
             return stat
         live = PL.live_params(db) if mode == "on" else {"ok": False, "why": "그림자"}

@@ -52,12 +52,14 @@ def test_order_numbers():
             L.order_numbers(bad)
 
 
-def test_template_full_tp1_and_all_levels_set():
-    kw = L.template_kwargs("XUSDT", "SHORT", 100, 25.0, NOW)
+def test_template_uses_instance_ladder():
+    """익절 = 사장님 수동 전략과 같은 사다리 (TP1~5 = 10/15/20/25/30 · 25%씩 · TP6~ 자동 연장)."""
+    kw = L.template_kwargs("XUSDT", "SHORT", 100, NOW)
     assert kw["leverage"] == 2 and kw["stages_config"]["stages_count"] == 1 and kw["total_capital"] == Decimal("100")
-    assert kw["tp1_qty_ratio"] == Decimal("100") and all(kw[f"tp{n}_qty_ratio"] == 0 for n in range(2, 21))
-    assert all(kw[f"tp{n}_percent"] is not None for n in range(1, 21))   # v127 안전망이 TP1 100% 를 25% 로 바꾸지 않게
-    assert kw["tp1_percent"] == Decimal("25.0") and kw["strategy_type"] == "pump_flip"
+    assert [kw[f"tp{n}_percent"] for n in range(1, 6)] == [Decimal(str(v)) for v in (10, 15, 20, 25, 30)]
+    assert all(kw[f"tp{n}_qty_ratio"] == Decimal("25") for n in range(1, 5))
+    assert "tp6_percent" not in kw and kw["strategy_type"] == "pump_flip"
+    assert L.TP_START_ROI == 25.0
 
 
 class FakeSI(SimpleNamespace):
@@ -85,14 +87,19 @@ class FakeDB:
         pass
 
 
+created_si: list = []
+
+
 def _svc(created):
     class Svc:
         def __init__(self, db):
             pass
 
         def create_strategy_instance(self, **kw):
+            si = FakeSI(id=42, symbol=kw["symbol"], current_position_qty=None)
             created.append(kw)
-            return FakeSI(id=42, symbol=kw["symbol"], current_position_qty=None)
+            created_si.append(si)
+            return si
     return Svc
 
 
@@ -107,6 +114,9 @@ def test_open_live_creates_and_tags(monkeypatch):
     assert ok and why == "#42"
     kw = created[0]
     assert kw["entry_origin"] == "auto_pumpflip" and kw["leverage_override"] == 2 and kw["exchange_account_id"] == 3
+    si = created_si[-1]
+    assert si.tp1_pct_override == Decimal("25.0") and si.force_sl_roi_override == Decimal("40.0") and si.force_sl_enabled_override
+    assert si.entry_signal == "pumpflip" and "hold_until" not in si.entry_signal_meta
 
 
 def test_open_live_refuses(monkeypatch):
@@ -132,15 +142,9 @@ def test_open_live_refuses(monkeypatch):
     assert ok is False and db.rollbacks >= 1
 
 
-def test_expire_once_only_past_hold():
-    closed = []
-    old = FakeSI(id=1, symbol="A", current_position_qty=Decimal("-5"),
-                 entry_signal_meta={"hold_until": (NOW - timedelta(minutes=1)).isoformat()})
-    new = FakeSI(id=2, symbol="B", current_position_qty=Decimal("-5"),
-                 entry_signal_meta={"hold_until": (NOW + timedelta(days=1)).isoformat()})
-    flat = FakeSI(id=3, symbol="C", current_position_qty=None, entry_signal_meta={"hold_until": (NOW - timedelta(days=1)).isoformat()})
-    n = L.expire_once(FakeDB(), now=NOW, close_fn=lambda db, si: closed.append(si.id), active_fn=lambda db: [old, new, flat])
-    assert n == 1 and closed == [1]
+def test_no_time_expiry():
+    """사장님 「기간은 정하지 않아야 해」 — 기한 정리 함수가 없다."""
+    assert not hasattr(L, "expire_once") and not hasattr(L, "HOLD")
 
 
 def test_family_chart_gate_and_control_room():
@@ -154,14 +158,6 @@ def test_family_chart_gate_and_control_room():
     if panels:
         keys = {c.key for c in panels[0].ctls} | {panels[0].gate.key}
         assert {"pumpflip_mode", "pumpflip_margin_usdt", "pumpflip_loss_breaker_usdt", "pumpflip_max_concurrent"} <= keys
-
-
-def test_expiry_fallback_and_naive_dates():
-    started = NOW - timedelta(days=11)
-    assert L.expired({}, NOW, started) is True                       # 기한 정보 없음 → 시작 + 10일
-    assert L.expired({"hold_until": "garbage"}, NOW, NOW) is False
-    assert L.expired({"hold_until": "2026-12-14T00:00:00"}, NOW) is True   # 시간대 없는 문자열도 UTC 로
-    assert L.expired(None, NOW, None) is False
 
 
 def test_loss_breaker_key_matches_setting():

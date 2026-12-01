@@ -5,17 +5,18 @@
 
 진입: 그림자 판정(services/pump_flip.py)이 낸 「open」 사건 그대로 — 그 4H 봉 마감 직후 시장가 1단계.
   · 템플릿 1단계 · 레버리지 2배 고정 · 증거금 = pumpflip_margin_usdt
-  · 손절 = 엔진 강제 손절(force_sl_roi_override = 손절 가격폭 × 2) — 실시간(15초) · 판정 사건의 손절가와 같다
-  · 익절 = 엔진 TP1 전량(tp1_qty_ratio 100 · TP1~20 모두 명시 → v127 「옛 100% 잔재」 안전망이 25% 로 바꾸지 않음)
-           tp1 % = 익절 가격폭 × 2 (SHORT −12.5% → 25 · LONG +25% → 50)
-  · 기한 = 진입 뒤 10일 → 이 모듈이 전량 시장가 정리(expire_once)
+  · 손절 = 인스턴스 강제 손절 칸(force_sl_roi_override) 에 이 전략이 검증한 값 = 손절 가격폭 × 2
+  · 익절 = 인스턴스 기본 익절 사다리 그대로 (사장님 12/02 「전략인스턴스의 전략으로 해줘」) —
+           사장님 수동 전략과 같은 템플릿(TP1~5 = 10/15/20/25/30 · 25%씩 · 그 뒤 자동 연장) + 인스턴스 TP1 = 25 (「+25%부터 수익을 실현」)
+           → ROI +25% 부터 25%씩 나눠 정리 · 나머지는 엔진 추적 익절
+  · 기한 없음 (사장님 12/02 「기간은 정하지 않아야 해」)
 생성 관문은 공용 create_strategy_instance 가 그대로 건다: 자동매매 중단 · 가족 하루 최대(daily_max_pumpflip) ·
   차트 자리 게이트(이 가족 기본 off — 급등 종목은 정의상 그 게이트의 반대) · 손실 차단기 · 계정 동시 한도 · 킬스위치는 주문 단계.
 """
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable
 
@@ -28,7 +29,8 @@ LEVERAGE = 2
 S_MODE, S_MARGIN, S_MAXC, S_LOSS = "pumpflip_mode", "pumpflip_margin_usdt", "pumpflip_max_concurrent", "pumpflip_loss_breaker_usdt"
 MAXC_DEFAULT = 2            # Claude가 정함 — 동시 2개면 최악 동시 손실 ≈ 증거금 × 1.0
 MARGIN_MAX = 5000.0         # 오타 방지 상한 (사장님 숫자가 이보다 크면 거절)
-HOLD = timedelta(days=10)
+TP_START_ROI = 25.0          # 사장님 「+25%부터 수익을 실현」 (인스턴스 TP1)
+TEMPLATE_TPS = (10, 15, 20, 25, 30)   # 사장님 수동 전략 템플릿과 같은 사다리 (TP1 이 25 로 옮겨지면 25/30/35/40/45 …)
 MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판정 종가에서 이만큼 넘게 움직였으면 쫓지 않는다(손익 기준 유지)
 
 # 관제실 칸 (auto_control 이 이 표를 그대로 읽는다) — 값 · 설명 · 출처
@@ -90,8 +92,8 @@ def order_numbers(ev: dict) -> dict:
     return {"side": side, "sl_roi": round(sl_pct * LEVERAGE, 4), "tp_roi": round(tp_pct * LEVERAGE, 4)}
 
 
-def template_kwargs(symbol: str, side: str, margin: float, tp_roi: float, now: datetime) -> dict:
-    """1단계 · TP1 전량. TP2~20 도 값을 채워야 v127 안전망이 TP1 100% 를 25% 로 바꾸지 않는다(tp_sl_orchestrator)."""
+def template_kwargs(symbol: str, side: str, margin: float, now: datetime) -> dict:
+    """1단계 · 익절은 사장님 수동 전략과 같은 템플릿 사다리(TP1~5 = 10/15/20/25/30 · 25%씩 · TP6~ 자동 연장)."""
     D = lambda v: Decimal(str(v))      # noqa: E731
     kw: dict[str, Any] = {
         "name": f"PUMPFLIP_{symbol}_{side}_{now:%Y%m%d_%H%M%S_%f}", "strategy_type": STYPE, "side": side,
@@ -99,9 +101,10 @@ def template_kwargs(symbol: str, side: str, margin: float, tp_roi: float, now: d
         "stages_config": {"capitals": [float(margin)], "trigger_percents": [None], "stages_count": 1},
         "stage1_capital": D(margin), "stop_loss_percent_of_capital": D(90), "is_active": True,
     }
-    for n in range(1, 21):
-        kw[f"tp{n}_percent"] = D(round(tp_roi + (n - 1) * 0.01, 4))
-        kw[f"tp{n}_qty_ratio"] = D(100 if n == 1 else 0)
+    for n, v in enumerate(TEMPLATE_TPS, start=1):
+        kw[f"tp{n}_percent"] = D(v)
+    for n in range(1, 5):
+        kw[f"tp{n}_qty_ratio"] = D(25)
     return kw
 
 
@@ -181,7 +184,7 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
         svc_factory = StrategyService
     from app.models.strategy_template import StrategyTemplate
     try:
-        tpl = StrategyTemplate(**template_kwargs(symbol, nums["side"], p["margin"], nums["tp_roi"], now))
+        tpl = StrategyTemplate(**template_kwargs(symbol, nums["side"], p["margin"], now))
         db.add(tpl)
         db.flush()
         acc_id = _mainnet_account_id(db)
@@ -199,61 +202,12 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
         db.rollback()
         return False, f"생성 오류: {e}"
     tags = {"force_sl_enabled_override": True, "force_sl_roi_override": Decimal(str(nums["sl_roi"])),
-            "tp1_pct_override": Decimal(str(nums["tp_roi"])), "entry_signal": SIGNAL,
+            "tp1_pct_override": Decimal(str(TP_START_ROI)), "entry_signal": SIGNAL,
             "entry_signal_meta": {"fix": FIX, "side": nums["side"], "entry_ref": float(ev["price"]), "sl": float(ev["sl"]),
-                                  "tp": float(ev["tp"]), "sig_t": ev.get("sig_t"), "entry_t": ev.get("t"),
-                                  "hold_until": (now + HOLD).isoformat()}}
+                                  "tp": float(ev["tp"]), "sig_t": ev.get("sig_t"), "entry_t": ev.get("t"), "opened_at": now.isoformat()}}
     if not _tag(db, si, tags):
         _stop_untagged(db, si)
         return False, "표식 실패 → 멈춤"
-    logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 ROI %s", FIX, si.id, symbol, nums["side"],
-                   p["margin"], nums["sl_roi"], nums["tp_roi"])
+    logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 = 인스턴스 사다리 TP1 %s", FIX, si.id, symbol,
+                   nums["side"], p["margin"], nums["sl_roi"], TP_START_ROI)
     return True, f"#{si.id}"
-
-
-def _aware(d: datetime) -> datetime:
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
-
-
-def expired(meta: dict | None, now: datetime, started: datetime | None = None) -> bool:
-    """10일 기한. hold_until 이 없거나 깨졌으면 시작 시각 + 10일로 본다(영구 제외 방지 — 교차 감사)."""
-    try:
-        return _aware(now) >= _aware(datetime.fromisoformat(str((meta or {})["hold_until"])))
-    except (KeyError, TypeError, ValueError):
-        if started is None:
-            logger.warning("[%s] 기한 정보도 시작 시각도 없음 — 정리 판단 불가", FIX)
-            return False
-        return _aware(now) >= _aware(started) + HOLD
-
-
-def expire_once(db, *, now: datetime | None = None, close_fn: Callable[[Any, Any], None] | None = None,
-                active_fn: Callable[[Any], list] | None = None) -> int:
-    """10일 지난 실주문 포지션을 전량 시장가 정리. 모드와 관계없이 돈다(켰다 끈 뒤에도 남은 포지션을 정리)."""
-    now = now or datetime.now(timezone.utc)
-    n = 0
-    for si in (active_fn or _active)(db):
-        if not si.current_position_qty or not expired(si.entry_signal_meta, now,
-                                                         getattr(si, "started_at", None) or getattr(si, "created_at", None)):
-            continue
-        try:
-            (close_fn or _close)(db, si)
-            n += 1
-            logger.warning("[%s] ⏰ #%s %s 10일 기한 정리", FIX, si.id, si.symbol)
-        except Exception as e:  # noqa: BLE001
-            db.rollback()
-            from app.services.execution_service import is_no_position_error
-            if is_no_position_error(e):
-                continue
-            logger.warning("[%s] #%s 기한 정리 실패: %s", FIX, si.id, e)
-    return n
-
-
-def _close(db, si) -> None:
-    from app.core.crypto import decrypt_text
-    from app.models.exchange_account import ExchangeAccount
-    from app.services.execution_service import ExecutionService
-    acc = db.get(ExchangeAccount, si.exchange_account_id)
-    if acc is None or acc.is_testnet:
-        raise RuntimeError("실계정 아님 — 정리하지 않음")
-    ExecutionService(db, api_key=decrypt_text(acc.api_key_enc), api_secret=decrypt_text(acc.api_secret_enc),
-                     is_testnet=False).emergency_close_position(si.id, quantity=Decimal(str(si.current_position_qty)).copy_abs())
