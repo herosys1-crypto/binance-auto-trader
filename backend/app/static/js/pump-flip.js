@@ -27,9 +27,39 @@
     const open = (d.open || []).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${num(t.entry)}</td><td style="color:#ef4444">${num(t.sl)}</td><td style="color:#22c55e">${num(t.tp)}</td><td>${kst(t.opened_at)}</td></tr>`).join('');
     const watch = (d.watching || []).map(w => `<span style="border:1px solid #47556966;border-radius:6px;padding:1px 6px;margin:2px;display:inline-block">${esc(w.symbol)} · 7일 최고 ${num(w.hi7)} ${w.prior ? '<span style="color:#f59e0b">2차 급등(LONG 만)</span>' : '<span style="color:#94a3b8">SHORT 대기</span>'}</span>`).join('');
     const recent = (d.recent || []).slice(0, 8).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${esc(t.why)}</td><td style="color:${col(t.roi)}">${pnl(t.roi)}</td><td>${kst(t.closed_at)}</td></tr>`).join('');
-    body.innerHTML = liveLine + sumLine +
+    // 👀 Fix 506 감시 후보 표 (워커가 이미 계산한 값 · 15분마다 · 판정과 무관한 표시용)
+    const B = d.board || null;
+    let boardHtml = '';
+    if (B && Array.isArray(B.rows)) {
+      const next4 = B.next4 ? new Date(B.next4).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '—';
+      const cond = n => {
+        if (!n) return '<span style="color:#64748b">4H 대기</span>';
+        const tip = `48h 상승 ${n.rise ?? '—'}배 · 볼밴 폭 ${n.width ?? '—'} · RSI6 ${n.rsi3 ?? '—'} · 7일 고점 ${n.near_high ? '유지' : '아님'}`;
+        const c = n.met >= 4 ? '#f59e0b' : (n.met >= 3 ? '#e2e8f0' : '#64748b');
+        return `<span title="${esc(tip)}" style="color:${c}">${n.met}/4${n.met >= 4 ? ' · 다음 음봉이면 신호' : ''}</span>`;
+      };
+      const wait = r => {
+        if (r.pos) return `${sideTag(r.pos.side)} 보유 · 손절 ${num(r.pos.sl)} · 익절 ${num(r.pos.tp)}`;
+        if (r.watch) {
+          const w = r.watch;
+          const s = w.prior ? '<span style="color:#f59e0b">2차 급등 — SHORT 안 함</span>' : `SHORT: MACD 2봉 하락 기다림 (남은 ${w.short_left}봉${r.near ? ' · 지금 ' + (r.near.hist_down || 0) + '/2' : ''})`;
+          const l = `LONG: 4H 종가 ${num(w.hi7)} 돌파${w.long_gap_pct != null ? ' (' + (w.long_gap_pct >= 0 ? '+' : '') + w.long_gap_pct + '%)' : ''} · 남은 ${w.long_left}봉`;
+          return s + '<br>' + l;
+        }
+        if (r.cooldown) return '<span style="color:#64748b">같은 급등 신호 끝남(10일 쉼)</span>';
+        return '<span style="color:#94a3b8">정점 신호 기다림</span>';
+      };
+      const modeTag = m => m === 'WATCH' ? '<b style="color:#c4b5fd">대기</b>' : (m === 'SHORT' || m === 'LONG' ? '<b>보유</b>' : '감시');
+      const rows = B.rows.slice(0, 15).map(r => `<tr><td>${esc(r.sym)}</td><td>${modeTag(r.mode)}</td><td style="color:${col(r.chg24)}">${r.chg24 == null ? '—' : pnl(r.chg24) + '%'}</td><td>${cond(r.near)}</td><td>${wait(r)}</td><td style="color:#64748b">${r.arm_left_h == null ? '—' : r.arm_left_h + 'h'}</td></tr>`).join('');
+      const more = B.rows.length > 15 ? `<div style="color:#64748b">… 외 ${B.rows.length - 15}종목</div>` : '';
+      const LR = d.last_retry || null;
+      const retryTxt = LR && LR.at ? ` · 마감 직후 재시도 ${new Date(LR.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} (${LR.skipped ? '건너뜀 ' + esc(LR.skipped) : '밀린 ' + (LR.active || 0) + '종목'})` : '';
+      boardHtml = `<div style="overflow-x:auto;margin-top:6px"><div style="color:#c4b5fd">감시 후보 ${B.rows.length}종목 · 다음 4H 판정 ${next4}${retryTxt}</div>` +
+        `<table style="width:100%"><tr><th ${th}>종목</th><th ${th}>상태</th><th ${th}>24h</th><th ${th}>신호 조건</th><th ${th}>기다리는 것</th><th ${th}>감시 남음</th></tr>${rows || '<tr><td colspan=6 style="color:#94a3b8">없음</td></tr>'}</table>${more}</div>`;
+    }
+    body.innerHTML = liveLine + sumLine + boardHtml +
       `<div style="overflow-x:auto"><div style="color:#c4b5fd">열린 가상 포지션</div><table style="width:100%"><tr><th ${th}>종목</th><th ${th}>방향</th><th ${th}>진입</th><th ${th}>손절</th><th ${th}>익절</th><th ${th}>진입 시각</th></tr>${open || '<tr><td colspan=6 style="color:#94a3b8">없음</td></tr>'}</table></div>` +
-      `<div style="margin-top:6px"><div style="color:#c4b5fd">정점 신호 뒤 지켜보는 종목</div>${watch || '<span style="color:#94a3b8">없음</span>'}</div>` +
+      (boardHtml ? '' : `<div style="margin-top:6px"><div style="color:#c4b5fd">정점 신호 뒤 지켜보는 종목</div>${watch || '<span style="color:#94a3b8">없음</span>'}</div>`) +
       `<div style="overflow-x:auto;margin-top:6px"><div style="color:#c4b5fd">최근 마감</div><table style="width:100%"><tr><th ${th}>종목</th><th ${th}>방향</th><th ${th}>결과</th><th ${th}>손익</th><th ${th}>마감</th></tr>${recent || '<tr><td colspan=5 style="color:#94a3b8">없음</td></tr>'}</table></div>` +
       `<div style="color:#64748b;margin-top:4px">※ 표는 가상 기록(판정 기준) — 실주문은 관제실 「급등 정점 SHORT · 돌파 LONG」 칸에서 사장님이 켠다. 판정 12/15 (마감 8건 이상).</div>`;
   }

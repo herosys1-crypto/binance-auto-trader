@@ -1087,6 +1087,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="1,16,31,46"),
         id="pump_flip", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🔁 Fix 507 (2026-12-02 사장님 「A, B 둘 다 개발해줘」): 4H 마감 직후 재시도 — :01 회차를 놓친(배포·IP 차단·봉 지연) 종목만
+    #   :04 · :08 에 한 번 더 본다. 티커 안 받음 · 이미 처리된 종목은 요청 0. 4H 봉은 UTC 기준이라 시간대를 UTC 로 고정.
+    def _pump_flip_retry():
+        from app.workers.pump_flip_worker import run_pump_flip_once
+        run_pump_flip_once(retry=True)
+    scheduler.add_job(
+        guarded_job("pump_flip_retry", 150, _pump_flip_retry),
+        trigger=CronTrigger(hour="0,4,8,12,16,20", minute="4,8", timezone="UTC"),
+        id="pump_flip_retry", replace_existing=True, max_instances=1, coalesce=True,
+    )
 
     # 🏔 Fix 475 (2026-10-21 사장님 「a b로 해줘」): 시총·유통 비율 캐시 — 공개 CoinGecko 8쪽(키 없음, 거래소 IP 무게 0)
     #   → Redis coin:mcap:v1 (3일). 정상 추세 눌림 LONG(대형) 이 시총 10억$ 이상만 본다. 매일 KST 08:50 + 시작 90초 뒤 한 번.

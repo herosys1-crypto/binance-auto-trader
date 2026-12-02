@@ -169,6 +169,7 @@ function item(p) {
         <div class="desc">${[p.job ? '워커 ' + esc(p.job) : '', (p.every && p.every !== '—') ? esc(p.every) + '마다' : '',
           p.fam ? '<span class="keyref">' + esc(p.fam) + '</span>' : ''].filter(Boolean).join(' · ')}
           ${p.note ? '<br>' + esc(p.note) : ''}
+          ${p.watch_line ? '<br><span title="Fix 506 감시 후보 — 메인 🧪 카드에 종목별 표">' + esc(p.watch_line) + '</span>' : ''}
           ${p.breaker ? `<br>손실 차단기: 최근 ${p.breaker.days}일 실현 <b>${Number(p.breaker.pnl).toFixed(1)}</b> USDT (${p.breaker.n}건) · 기준 −${p.breaker.limit}${p.breaker.tripped ? ' · <b style="color:#fca5a5">막는 중</b>' : ''}` : ''}</div>
         ${main ? `<div class="fields">${main}</div>` : ''}
         ${gates.length ? `<div class="sub">진입 전 확인 (게이트)</div><div class="fields">${gates.map(x => ctlField(x)).join('')}</div>` : ''}

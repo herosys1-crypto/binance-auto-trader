@@ -110,8 +110,9 @@ def _last_price(bc, sym: str) -> float | None:
         return None
 
 
-def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params) -> tuple[dict, list[dict]]:
-    """한 종목 처리 (네트워크는 fetch(sym, interval, limit, start_ms) 만). 4H 마감과 15분봉을 시간순으로 섞어 넣는다."""
+def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: dict | None = None) -> tuple[dict, list[dict]]:
+    """한 종목 처리 (네트워크는 fetch(sym, interval, limit, start_ms) 만). 4H 마감과 15분봉을 시간순으로 섞어 넣는다.
+    info(선택 · Fix 506 감시 표): 4H 지표를 계산한 회차면 near(다음 신호까지 사전 조건)·c(마지막 종가)를 채운다 — 판정과 무관."""
     events: list[dict] = []
     st = dict(st)
     last4 = int(st.pop("last4", 0) or 0)        # 판정 함수는 이 두 키를 모른다 — 워커가 따로 들고 다닌다
@@ -133,6 +134,11 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params) -> tupl
             if not _contiguous(bars4, H4):
                 logger.info("[pumpflip] %s 4H 봉 사이 빈 곳 — 있는 봉으로 판정", sym)
             b4 = PF.indicators(bars4)
+            if info is not None:
+                try:
+                    info["near"], info["c"] = PF.near_signal(b4, p), b4[-1]["c"]
+                except Exception:   # noqa: BLE001 — 표시용 계산이 판정을 막지 않게
+                    pass
             if last4 == 0:
                 todo4 = [len(b4) - 1]           # 처음 본 종목은 마지막 마감 봉 하나만
             else:
@@ -201,31 +207,121 @@ def _record(db, sym: str, ev: dict, mode: str) -> str | None:
     return None
 
 
-def run_pump_flip_once() -> dict:
+RUN_LOCK = "pumpflip:running"     # Fix 507: 정상 회차·재시도가 같은 종목을 동시에 처리하지 않게(잡 잠금은 TTL 로만 풀려 서로 못 막는다)
+RUN_LOCK_TTL = {False: 600, True: 240}
+MAIN_LOCK_WAIT_S = 120
+RETRY_WINDOW_MS = 15 * 60_000     # 재시도는 4H 마감 15분 안에서만 (실주문 창 30분 안 · :16 정상 회차 전)
+NEAR_TTL = 86_400
+WATCH_TTL = 3 * 86_400
+
+
+def pending_4h(st: dict, now_ms: int) -> bool:
+    """Fix 507: 최신 마감 4H 를 아직 처리 안 했나(새 종목 포함) — process_symbol 의 new4 와 같은 식."""
+    return int((st or {}).get("last4", 0) or 0) < now_ms // H4 * H4 - H4
+
+
+def _acquire(r, token: str, wait_s: float, ttl: int) -> bool:
+    import time
+    end = time.time() + wait_s
+    while True:
+        if r.set(RUN_LOCK, token, nx=True, ex=ttl):
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(2)
+
+
+def _release(r, token: str) -> None:
+    """자기 토큰일 때만 푼다(만료 뒤 다른 회차가 잡은 잠금을 지우지 않게)."""
+    try:
+        cur = r.get(RUN_LOCK)
+        if (cur.decode() if isinstance(cur, bytes) else cur) == token:
+            r.delete(RUN_LOCK)
+    except Exception:  # noqa: BLE001 — TTL 로 풀린다
+        pass
+
+
+def build_board(rows: list[dict], now_ms: int, p: PF.Params) -> dict:
+    """Fix 506 감시 후보 표 (순수 함수 · 표시용). rows = [{sym, st, near, c, chg24, arm_left_s}] → 정렬된 표."""
+    out = []
+    for x in rows:
+        st = x.get("st") or {}
+        mode = st.get("mode", "IDLE")
+        row = {"sym": x["sym"], "mode": mode, "chg24": x.get("chg24"),
+               "arm_left_h": round(x["arm_left_s"] / 3600, 1) if (x.get("arm_left_s") or 0) > 0 else None,
+               "near": x.get("near"), "c": x.get("c"), "watch": None, "pos": None}
+        last_sig = st.get("last_sig_t")
+        row["cooldown"] = bool(mode == "IDLE" and last_sig and now_ms - int(last_sig) < p.cooldown_ms)
+        if mode == "WATCH":
+            hi7, c, bars = st.get("hi7"), x.get("c"), int(st.get("bars") or 0)
+            row["watch"] = {"bars": bars, "hi7": hi7, "prior": bool(st.get("prior")), "sig_t": st.get("sig_t"),
+                            "short_left": None if st.get("prior") else max(0, p.e3_window - bars),
+                            "long_left": max(0, p.watch_bars - bars),
+                            "long_gap_pct": round((hi7 / c - 1) * 100, 2) if hi7 and c else None}
+        elif mode in ("SHORT", "LONG"):
+            row["pos"] = {"side": mode, "entry": st.get("entry"), "sl": st.get("sl"), "tp": st.get("tp"), "entry_t": st.get("entry_t")}
+        out.append(row)
+    rank = {"SHORT": 0, "LONG": 0, "WATCH": 1}
+    out.sort(key=lambda z: (rank.get(z["mode"], 2), -((z.get("near") or {}).get("met") or 0), -(z.get("chg24") or 0), z["sym"]))
+    return {"at": now_ms, "next4": now_ms // H4 * H4 + H4, "rows": out}
+
+
+def run_pump_flip_once(retry: bool = False) -> dict:
+    """정상 회차(15분마다) · retry=True 는 Fix 507 4H 마감 직후 재시도(:04·:08 UTC 4시간마다 — 밀린 종목만, 티커 안 받음)."""
     stat = {"mode": None, "armed": 0, "active": 0, "events": 0, "skipped": None}
+    if retry:
+        stat["retry"] = True
     r = get_redis_client()
+    last_key = "pumpflip:last_retry" if retry else "pumpflip:last"
+    if retry and _now_ms() % H4 > RETRY_WINDOW_MS:
+        stat["skipped"] = "window"
+        return stat
+    import uuid
+    token = uuid.uuid4().hex
+    if not _acquire(r, token, 0 if retry else MAIN_LOCK_WAIT_S, RUN_LOCK_TTL[retry]):
+        stat["skipped"] = "locked"
+        r.setex(last_key, 3 * 86_400, json.dumps({"at": _now_ms(), **stat}))
+        return stat
+    try:
+        wrote = _run(r, stat, retry)
+    finally:
+        _release(r, token)
+    if wrote:
+        r.setex(last_key, 3 * 86_400, json.dumps({"at": _now_ms(), **stat}))
+    return stat
+
+
+def _run(r, stat: dict, retry: bool) -> bool:
     with SessionLocal() as db:
         mode = _setting(db, "pumpflip_mode", "shadow").lower()
         stat["mode"] = mode
         from app.services import pump_flip_live as PL   # 🧪 Fix 501 실주문 (기한 정리 없음 — 사장님 「기간은 정하지 않아야 해」)
         if mode not in ("shadow", "on"):
-            return stat
+            return False
         live = PL.live_params(db) if mode == "on" else {"ok": False, "why": "그림자"}
         stat["live"] = live.get("why") or "준비됨"
         from app.integrations.binance.client import BinanceClient, get_ip_ban_remaining_sec
         if get_ip_ban_remaining_sec() > 0:
             stat["skipped"] = "ip_ban"
-            return stat
+            return False
         bc = BinanceClient(api_key="", api_secret="", is_testnet=False)   # 공개 시세만 — 키 없음(서명 요청 안 함)
         p = _params(db)
         tg = _setting(db, "pumpflip_telegram", "1").lower() not in ("0", "false", "off")
         now = _now_ms()
-        try:
-            tickers = bc.get_24hr_ticker()
-            for sym in _armed_from_tickers(tickers if isinstance(tickers, list) else []):
-                r.setex(_k_arm(sym), ARM_TTL, "1")
-        except Exception as e:                  # noqa: BLE001 — 새 무장만 건너뛰고 기존 상태 종목은 계속
-            stat["skipped"] = f"ticker:{type(e).__name__}"
+        chg24: dict[str, float] = {}
+        if not retry:                           # 재시도는 티커를 받지 않는다(무게 0) — 이미 무장된 종목만
+            try:
+                tickers = bc.get_24hr_ticker()
+                tickers = tickers if isinstance(tickers, list) else []
+                for sym in _armed_from_tickers(tickers):
+                    r.setex(_k_arm(sym), ARM_TTL, "1")
+                for t in tickers:
+                    try:
+                        chg24[str(t.get("symbol"))] = float(t.get("priceChangePercent") or 0)
+                    except (TypeError, ValueError, AttributeError):
+                        pass
+            except Exception as e:                  # noqa: BLE001 — 새 무장만 건너뛰고 기존 상태 종목은 계속
+                stat["skipped"] = f"ticker:{type(e).__name__}"
         dec = lambda k: k.decode() if isinstance(k, bytes) else k
         armed = {dec(k).split(":", 2)[2] for k in r.scan_iter("pumpflip:arm:*")}
         stated = {dec(k).split(":", 2)[2] for k in r.scan_iter("pumpflip:state:*")}
@@ -239,10 +335,14 @@ def run_pump_flip_once() -> dict:
         loaded = {s: _load(s) for s in armed | stated}
         busy = sorted(s for s, v in loaded.items() if v.get("mode", "IDLE") != "IDLE")
         idle = sorted(s for s, v in loaded.items() if v.get("mode", "IDLE") == "IDLE" and s in armed)
-        rot = int(r.incr("pumpflip:rot") or 0) if idle else 0
-        if idle:
-            k = (rot * IDLE_CAP) % len(idle)
-            idle = (idle[k:] + idle[:k])[:IDLE_CAP]
+        if retry:                               # 최신 마감 4H 를 아직 처리 못 한 종목만 (정상 회차가 끝냈으면 요청 0)
+            busy = [s for s in busy if pending_4h(loaded[s], now)]
+            idle = [s for s in idle if pending_4h(loaded[s], now)][:IDLE_CAP]
+        else:
+            rot = int(r.incr("pumpflip:rot") or 0) if idle else 0
+            if idle:
+                k = (rot * IDLE_CAP) % len(idle)
+                idle = (idle[k:] + idle[:k])[:IDLE_CAP]
         order = busy + idle
         stat["armed"], stat["active"] = len(armed), len(order)
 
@@ -256,8 +356,9 @@ def run_pump_flip_once() -> dict:
         lines = []
         for sym in order:
             st0 = loaded[sym]
+            info: dict = {}
             try:
-                st, evs = process_symbol(sym, st0, fetch, now, p)
+                st, evs = process_symbol(sym, st0, fetch, now, p, info)
             except Banned:
                 stat["skipped"] = "ip_ban_mid"
                 break
@@ -272,12 +373,19 @@ def run_pump_flip_once() -> dict:
                 if ev["type"] == "open" and live.get("ok") and 0 <= now - int(ev["t"]) <= 2 * M15:
                     # 💰 Fix 501 실주문: 방금 마감한 4H 봉의 진입만(밀린 옛 사건·미래 시각 사건은 쫓지 않는다)
                     ok, why = PL.open_live(db, sym, ev, live, price_now=_last_price(bc, sym))
-                    lines.append(f"💰 실주문 {sym} {ev['side']} — {'진입 ' + why if ok else '안 함: ' + why}")
+                    lines.append(f"💰 실주문 {sym} {ev['side']} — {'진입 ' + why if ok else '안 함: ' + why}"
+                                 + (" (4H 마감 직후 재시도)" if retry else ""))
                 if line:
                     lines.append(line)
                 stat["events"] += 1
             db.commit()                          # 기록 먼저 — 상태 저장이 실패해도 다음 회차 재처리는 유니크·OPEN 조건으로 무해
             r.setex(_k_state(sym), STATE_TTL, json.dumps(st))
+            loaded[sym] = st
+            if info.get("near") is not None:
+                try:
+                    r.setex(f"pumpflip:near:{sym}", NEAR_TTL, json.dumps({**info, "at": now}))
+                except Exception:   # noqa: BLE001
+                    pass
         if tg and lines:
             try:
                 from app.services.notification_service import NotificationService
@@ -285,5 +393,40 @@ def run_pump_flip_once() -> dict:
                 db.commit()
             except Exception as e:              # noqa: BLE001
                 logger.warning("[pumpflip] 텔레그램 실패: %s", e)
-    r.setex("pumpflip:last", 3 * 86_400, json.dumps({"at": _now_ms(), **stat}))
-    return stat
+        if not retry:
+            _write_board(r, loaded, armed, chg24, now, p)
+    return True
+
+
+def _write_board(r, loaded: dict, armed: set, chg24: dict, now: int, p: PF.Params) -> None:
+    """Fix 506: 감시 후보 표 스냅숏 `pumpflip:watch` — 이미 가진 값만(새 시세 요청 없음). 실패는 경고만."""
+    try:
+        rows = []
+        for sym in sorted(s for s, v in loaded.items() if s in armed or v.get("mode", "IDLE") != "IDLE"):
+            raw = r.get(f"pumpflip:near:{sym}")
+            try:
+                nr = json.loads(raw) if raw else {}
+            except ValueError:
+                nr = {}
+            ttl = r.ttl(_k_arm(sym)) if sym in armed else None
+            rows.append({"sym": sym, "st": loaded[sym], "near": nr.get("near"), "c": nr.get("c"),
+                         "chg24": chg24.get(sym), "arm_left_s": ttl if isinstance(ttl, int) and ttl > 0 else None})
+        r.setex("pumpflip:watch", WATCH_TTL, json.dumps(build_board(rows, now, p)))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[pumpflip] 감시 표 쓰기 실패: %s", e)
+
+
+def board_summary(board: dict | None) -> str | None:
+    """Fix 506: 관제실 ⓪ 줄 한 줄 요약 (순수 함수)."""
+    if not board or not isinstance(board.get("rows"), list):
+        return None
+    rows = board["rows"]
+    pos = [r["sym"] for r in rows if r.get("mode") in ("SHORT", "LONG")]
+    wat = [r["sym"] for r in rows if r.get("mode") == "WATCH"]
+    ready = [r["sym"] for r in rows if r.get("mode") == "IDLE" and ((r.get("near") or {}).get("met") or 0) >= 4]
+    nm = lambda xs: f"{len(xs)}" + (f"({', '.join(x.removesuffix('USDT') for x in xs[:3])}{'…' if len(xs) > 3 else ''})" if xs else "")
+    nxt = ""
+    if board.get("next4"):
+        t = datetime.fromtimestamp(int(board["next4"]) / 1000 + 9 * 3600, timezone.utc)
+        nxt = f" · 다음 4H 판정 {t:%H:%M} KST"
+    return f"👀 감시 {len(rows)}종목 · 보유 {nm(pos)} · 대기 {nm(wat)} · 조건 4/4 {nm(ready)}{nxt}"

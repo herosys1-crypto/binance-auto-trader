@@ -139,6 +139,30 @@ def is_e3(b: list[dict], k: int) -> bool:
     return k >= 2 and b[k]["hist"] < b[k - 1]["hist"] < b[k - 2]["hist"]
 
 
+def near_signal(b: list[dict], p: Params) -> dict:
+    """감시 후보 표시용(Fix 506 · 판정에 안 쓴다): 마지막 마감 봉 i 를 「다음 봉의 직전 봉」으로 보고
+    다음 4H 마감에 정점 신호가 나려면 필요한 사전 조건 4개 값·충족 수. 다섯째(다음 봉 음봉 마감)는 아직 모른다."""
+    out = {"rise": None, "width": None, "rsi3": None, "near_high": None, "met": 0, "hist_down": 0}
+    i = len(b) - 1
+    if i >= 2:
+        h0, h1, h2 = (b[i - k].get("hist") for k in (0, 1, 2))
+        if None not in (h0, h1, h2):
+            out["hist_down"] = 2 if h0 < h1 < h2 else (1 if h0 < h1 else 0)
+    if i < 41:                    # 다음 봉 j=i+1 이 is_peak_signal 의 j ≥ 42 를 만족하는 첫 시점과 같게 (Gemini 심판)
+        return out
+    x = b[i]
+    rise = x["c"] / b[i - 12]["c"] if b[i - 12]["c"] > 0 else None
+    width = (x["up"] - x["dn"]) / x["mb"] if x.get("mb") else None
+    rsi3 = max((b[k].get("rsi6") or 0.0) for k in range(i - 2, i + 1))   # 결측 = 0 (is_peak_signal 과 똑같이)
+    # 7일 고점: 다음 봉 자신의 고가는 아직 모른다 → 지금까지 3봉으로만 본다(다음 봉이 새 고점을 찍으면 그걸로도 충족)
+    near_high = max(b[k]["h"] for k in range(i - 2, i + 1)) >= max(b[k]["h"] for k in range(i - 41, i - 2))
+    out.update(rise=None if rise is None else round(rise, 3), width=None if width is None else round(width, 3),
+               rsi3=None if rsi3 is None else round(rsi3, 1), near_high=near_high,
+               met=sum((rise is not None and rise >= p.rise48, width is not None and width >= p.width,
+                        rsi3 is not None and rsi3 >= p.rsi, near_high)))   # 충족 판정은 반올림 전 값으로 (is_peak_signal 과 같은 비교)
+    return out
+
+
 def roi_pct(side: str, entry: float, exit_: float, leverage: int) -> float:
     move = (entry - exit_) / entry if side == "SHORT" else (exit_ - entry) / entry
     return round(move * leverage * 100 - FEE_ROUND_TRIP_PCT * leverage, 4)

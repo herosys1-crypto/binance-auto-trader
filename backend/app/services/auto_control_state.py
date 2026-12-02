@@ -180,6 +180,15 @@ def build(db: Any) -> dict:
             _exempt = {o.removeprefix("auto_") for o in FAMILY_EXEMPT_ORIGINS if family_exempt(db, o)}
         except Exception:  # noqa: BLE001
             _exempt = set()
+    _watch_line = None                     # 👀 Fix 506: 급등 정점 감시 후보 한 줄 (워커 스냅숏 읽기만)
+    try:
+        import json as _json
+        from app.core.redis_client import get_redis_client
+        from app.workers.pump_flip_worker import board_summary
+        _raw = get_redis_client().get("pumpflip:watch")
+        _watch_line = board_summary(_json.loads(_raw)) if _raw else None
+    except Exception:  # noqa: BLE001 — 화면이 죽지 않게
+        _watch_line = None
     for p in ps:
         gate = _ctl_dict(p.gate, vals) if p.gate is not None else None
         state = "no_gate"
@@ -201,6 +210,7 @@ def build(db: Any) -> dict:
             "id": line_id(p),
             "legacy_hidden": bool(p.job and p.job in _hidden_jobs),
             "halt_exempt": bool(p.fam and p.fam in _exempt),
+            "watch_line": _watch_line if p.fam == "pumpflip" else None,
             "order": order.get(line_id(p), (999, SECTION_REST))[0],
             "section": order.get(line_id(p), (999, SECTION_REST))[1],
         })

@@ -24,12 +24,18 @@ def _f(x):
 @router.get("/status")
 def pump_flip_status(db: Session = Depends(get_db), user_id: int = Depends(get_current_user_id)) -> dict:
     from app.models.pump_flip_trade import PumpFlipTrade
-    res: dict = {"last": None, "watching": [], "open": [], "recent": [], "summary": {}}
+    res: dict = {"last": None, "last_retry": None, "board": None, "watching": [], "open": [], "recent": [], "summary": {}}
     try:
         from app.core.redis_client import get_redis_client
         r = get_redis_client()
         raw = r.get("pumpflip:last")
         res["last"] = json.loads(raw) if raw else None
+        for key, name in (("pumpflip:last_retry", "last_retry"), ("pumpflip:watch", "board")):   # Fix 507 재시도 · Fix 506 감시 후보 표
+            try:
+                v = r.get(key)
+                res[name] = json.loads(v) if v else None
+            except ValueError:
+                res[name] = None
         for k in r.scan_iter("pumpflip:state:*"):
             sym = (k.decode() if isinstance(k, bytes) else k).split(":", 2)[2]
             try:
