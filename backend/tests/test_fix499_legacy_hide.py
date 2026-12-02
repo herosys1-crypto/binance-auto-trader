@@ -56,7 +56,7 @@ def test_office_board_shows_hidden_as_off():
 def test_index_cards_marked_and_manual_cards_untouched():
     html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
     for cid in ("live-pump-dump-card", "strategy-suggestions-card", "learn-analyze-combined-card", "strategy-council-card",
-                "ichikijun-lab-card", "pump-bb-alerts-card", "reentry-alerts-card"):
+                "ichikijun-lab-card", "pump-bb-alerts-card", "reentry-alerts-card", "unified-15m-monitoring-card"):
         assert f'id="{cid}" data-legacy="1"' in html
     for cid in ("live-status-card", "ema-pullback-card", "managed-symbols-card"):
         assert f'id="{cid}" data-legacy' not in html

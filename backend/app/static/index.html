@@ -1114,7 +1114,7 @@
 
       <!-- 🎯 v219 사장님 (2026-08-23!): 정점 SHORT 모니터링 & 세팅 = 「지금 운영 상태」 바로 아래! (2번째!) -->
       <!-- = 7중 정점 SHORT (4H BB 최상단 + OBV/MACD/RSI/CCI 최고점 + 24h≥+15%) 자동 진입! -->
-      <div id="unified-15m-monitoring-card" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(236,72,153,0.15),rgba(168,85,247,0.15));border:1px solid rgba(236,72,153,0.5)">
+      <div id="unified-15m-monitoring-card" data-legacy="1" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(236,72,153,0.15),rgba(168,85,247,0.15));border:1px solid rgba(236,72,153,0.5)">
         <details id="unified-15m-details" open>
           <summary style="cursor:pointer;list-style:none;">
             <div class="flex items-center justify-between flex-wrap gap-1">
@@ -1572,7 +1572,7 @@
       <div id="pump-flip-card" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(239,68,68,0.10),rgba(34,197,94,0.10));border:1px solid rgba(148,163,184,0.4)">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
           <div style="font-weight:600">🧪 급등 정점 SHORT · 돌파 LONG <span class="text-xs" style="color:#94a3b8">(그림자 · 주문 없음)</span></div>
-          <div id="pump-flip-meta" class="text-xs" style="color:#94a3b8"></div>
+          <div style="display:flex;gap:8px;align-items:center"><div id="pump-flip-meta" class="text-xs" style="color:#94a3b8"></div><button type="button" onclick="openAutoControl()" class="btn-ghost btn text-xs" style="padding:2px 8px" title="관제실 → ⑥ 외부 매매법 → 급등 정점 SHORT · 돌파 LONG 4시간">⚙ 설정</button></div>
         </div>
         <div id="pump-flip-body" class="text-xs" style="margin-top:6px">불러오는 중…</div>
       </div>
