@@ -30,7 +30,7 @@ STYPE = "pump_flip"
 LEVERAGE = 2
 S_MODE, S_MARGIN, S_MAXC, S_LOSS = "pumpflip_mode", "pumpflip_margin_usdt", "pumpflip_max_concurrent", "pumpflip_loss_breaker_usdt"
 MAXC_DEFAULT = 3            # 사장님 12/02 「3번으로」 — 160일 재생 동시 보유 최대 2 · 3 이면 놓치는 진입 0 · 최악 동시 손실 ≈ 증거금 × 1.5
-MARGIN_MAX = 5000.0         # 오타 방지 상한 (사장님 숫자가 이보다 크면 거절)
+MARGIN_MAX = 15000.0        # 사장님 12/02 「최대 15000까지」 — 이보다 크면 거절(오타 방지)
 TP_START_ROI = 25.0          # 사장님 「+25%부터 수익을 실현」 (인스턴스 TP1)
 TEMPLATE_TPS = (10, 15, 20, 25, 30)   # 사장님 수동 전략 템플릿과 같은 사다리 (TP1 이 25 로 옮겨지면 25/30/35/40/45 …)
 MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판정 종가에서 이만큼 넘게 움직였으면 쫓지 않는다(손익 기준 유지)
@@ -39,7 +39,7 @@ MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판�
 SETTINGS: dict[str, tuple[str, str, str]] = {
     S_MODE: ("shadow", "off | shadow(가상 기록만) | on(실주문 — 아래 증거금·손실 한도가 0 이면 안 나감 · 준비되면 자동매매 전면 중단 중에도 이 가족만 통과(Fix 502))",
              "사장님 12/01 「가상매매를 진행」 · 실주문 켜기는 사장님"),
-    S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 2배 고정). 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),
+    S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 2배 고정 · 최대 15,000). 0 = 실주문 안 함 · 처음 100 으로 시작", "사장님이 정함 — 아직 0 (12/02 「처음이라 100으로」)"),
     S_LOSS: ("0", "이 가족 최근 7일 실현 손실 한도 USDT (손실 차단기). 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),
     S_MAXC: (str(MAXC_DEFAULT), "동시에 들고 있는 실주문 종목 수 상한", "사장님 12/02 「3번으로」"),
 }

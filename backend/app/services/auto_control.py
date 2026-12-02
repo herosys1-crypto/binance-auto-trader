@@ -333,7 +333,7 @@ def _external_panels() -> list[Panel]:
     gate = _ctl_from(S, "pumpflip_mode", "모드", "mode3", ref="services/pump_flip_live.py (live_params)")
     if gate is not None:
         ctls = tuple(c for c in (
-            _ctl_from(S, "pumpflip_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함)", "num", lo=0, hi=5000, off_means="0",
+            _ctl_from(S, "pumpflip_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 최대 15,000)", "num", lo=0, hi=15000, off_means="0",
                       ref="services/pump_flip_live.py (MARGIN_MAX)"),
             # 가족 7일 손실 한도(pumpflip_loss_breaker_usdt)는 관제실이 모든 가족에 자동으로 붙이는 칸을 쓴다 (중복 금지)
             _ctl_from(S, "pumpflip_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),

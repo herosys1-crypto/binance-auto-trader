@@ -32,8 +32,10 @@ def test_live_params_fail_closed(settings):
     assert p["ok"] is False and "pumpflip_margin_usdt" in p["why"] and "pumpflip_loss_breaker_usdt" in p["why"]
     settings.update({"pumpflip_margin_usdt": "0", "pumpflip_loss_breaker_usdt": "150"})
     assert L.live_params(None)["ok"] is False                       # 0 = 실주문 안 함
-    settings.update({"pumpflip_margin_usdt": "99999"})
-    assert L.live_params(None)["ok"] is False                       # 오타 상한
+    settings.update({"pumpflip_margin_usdt": "15001"})
+    assert L.live_params(None)["ok"] is False                       # 오타 상한 (최대 15,000)
+    settings.update({"pumpflip_margin_usdt": "15000"})
+    assert L.live_params(None)["ok"] is True
     settings.update({"pumpflip_margin_usdt": "100"})
     p = L.live_params(None)
     assert p["ok"] and p["margin"] == 100 and p["max_concurrent"] == L.MAXC_DEFAULT
