@@ -30,9 +30,11 @@ def test_numbers_are_contiguous():
 
 
 def test_doctrine_first():
-    assert [s for s, _ in AC.LINE_ORDER][:2] == ["① 사장님 핵심", "② 볼밴 계열"]
-    first = AC.LINE_ORDER[0][1]
-    assert first[:2] == ("top_short", "bottom_long"), "사장님 사상 ① 급등 정점 SHORT · ② 저점 LONG 이 맨 앞"
+    # 🧪 Fix 505 (2026-12-02 사장님 「새 전략은 맨 위 묶음으로」): ⓪ 새 전략(급등 정점 SHORT·돌파 LONG)이 맨 위, 그 다음 ① 사장님 핵심
+    assert [s for s, _ in AC.LINE_ORDER][:3] == ["⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", "① 사장님 핵심", "② 볼밴 계열"]
+    assert AC.LINE_ORDER[0][1] == ("pumpflip",)
+    first = AC.LINE_ORDER[1][1]
+    assert first[:2] == ("top_short", "bottom_long"), "사장님 사상 ① 급등 정점 SHORT · ② 저점 LONG 이 그 다음"
 
 
 def test_overview_is_sorted_with_sections(monkeypatch):
@@ -43,9 +45,10 @@ def test_overview_is_sorted_with_sections(monkeypatch):
     ov = S.build(None)
     orders = [p["order"] for p in ov["panels"]]
     assert orders == sorted(orders) and orders[0] == 1 and 999 not in orders
-    assert ov["sections"][:6] == [s for s, _ in AC.LINE_ORDER]
+    assert ov["sections"][:len(AC.LINE_ORDER)] == [s for s, _ in AC.LINE_ORDER]
     assert all(p["section"] in ov["sections"] for p in ov["panels"])
-    assert ov["panels"][0]["id"] == "top_short"
+    assert ov["panels"][0]["id"] == "pumpflip"        # 🧪 Fix 505 새 전략이 맨 위
+    assert ov["panels"][1]["id"] == "top_short"
 
 
 def test_screen_is_one_line_with_dropdown():

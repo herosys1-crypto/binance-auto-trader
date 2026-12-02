@@ -160,6 +160,13 @@ def build(db: Any) -> dict:
 
     out_panels = []
     order = line_order()                    # 🗂 Fix 381: 한 줄씩 순서대로
+    # 🙈 Fix 505: 감춘 기존 로직(Fix 499)이 돌리는 줄 표시 — 「기존 로직 · 실행 안 함」
+    try:
+        import time as _t
+        from app.services import legacy_logic as _LG
+        _hidden_jobs = frozenset() if _LG.is_visible() else _LG.hidden_jobs(int(_t.time() * 1000))
+    except Exception:  # noqa: BLE001
+        _hidden_jobs = frozenset()
     try:                                    # ⛔ Fix 384: 가족별 손실 차단 상태 (쿼리 한 번)
         from app.services.family_loss_breaker import all_states
         breakers = all_states(db, [p.fam for p in ps if p.fam])
@@ -185,6 +192,7 @@ def build(db: Any) -> dict:
             "shadow": shadow.get(p.fam) if p.fam else None,
             "breaker": breakers.get(p.fam) if p.fam else None,
             "id": line_id(p),
+            "legacy_hidden": bool(p.job and p.job in _hidden_jobs),
             "order": order.get(line_id(p), (999, SECTION_REST))[0],
             "section": order.get(line_id(p), (999, SECTION_REST))[1],
         })

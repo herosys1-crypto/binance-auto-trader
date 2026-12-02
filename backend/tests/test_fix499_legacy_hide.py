@@ -91,3 +91,19 @@ def test_p2_only_explicit_truthy_shows(raw):
     """명시적 참만 보임 — 나머지는 감춤(fail-closed)."""
     want = isinstance(raw, (str, int)) and not isinstance(raw, bool) and str(raw).strip().lower() in ("1", "true", "on", "yes")
     assert LG.parse_visible(raw) == want
+
+
+def test_fix505_control_room_marks_hidden_legacy(monkeypatch):
+    """관제실 줄: 감춘 기존 로직 잡은 legacy_hidden=True · 새 전략(pump_flip)은 False · 보이기 켜면 전부 False."""
+    from app.services import auto_control_state as S
+    monkeypatch.setattr(S, "_rows", lambda db, keys: {})
+    monkeypatch.setattr(S, "_family_counts", lambda db: ({}, {}, None))
+    monkeypatch.setattr(S, "_shadow_counts", lambda: {})
+    monkeypatch.setattr(S, "_kill_switches", lambda db: [])
+    monkeypatch.setattr(LG, "is_visible", lambda now=None: False)
+    ov = S.build(None)
+    by = {p["id"]: p for p in ov["panels"]}
+    assert by["pumpflip"]["legacy_hidden"] is False
+    assert any(p["legacy_hidden"] for p in ov["panels"] if p["job"] in LG.LEGACY_JOBS)
+    monkeypatch.setattr(LG, "is_visible", lambda now=None: True)
+    assert not any(p["legacy_hidden"] for p in S.build(None)["panels"])

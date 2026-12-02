@@ -469,6 +469,8 @@ def panels() -> list[Panel]:
 #   줄 식별자 = 가족키, 가족키가 없는 줄은 켜기 스위치 키. 여기 없는 줄은 맨 끝 「기타」로 간다 (테스트가 빠짐을 잡는다).
 # ══════════════════════════════════════════════════════════════════════
 LINE_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
+    # 🧪 Fix 505 (2026-12-02 사장님 「새 전략은 맨 위 묶음으로」 · 「못찾겠어」): 지금 운영하는 새 전략을 맨 위에
+    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip",)),
     ("① 사장님 핵심", ("top_short", "bottom_long", "surge_ladder")),
     ("② 볼밴 계열", ("pump_split", "bb_swing", "bb_mid_line", "bb_break")),
     ("③ 재진입 · 추가", ("bb_reentry", "success_reentry", "managed_reentry", "ladder_restart_enabled",
@@ -480,7 +482,7 @@ LINE_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
                                       "rf_toprev", "rf_off8", "rf_s1_breakdown", "rf_wick_short", "rf_pullback_long",
                                       "rf_multiday_long", "rf_l1_hist_long", "rf_wick_long", "rf_zone_s4",
                                       "rf_consensus_long", "rf_pumptop30", "rf_pumptop_mid")),
-    ("⑥ 외부 매매법", ("fujimoto", "mach7", "emapb", "bbema", "bbwave", "trima", "trpb", "pds", "pumpflip")),
+    ("⑥ 외부 매매법", ("fujimoto", "mach7", "emapb", "bbema", "bbwave", "trima", "trpb", "pds")),
 )
 SECTION_REST = "⑦ 기타"
 

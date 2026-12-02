@@ -155,7 +155,7 @@ function item(p) {
   return `<div class="item is-${esc(p.state)}${open}" id="${esc(id)}">
       <div class="line" onclick="toggleItem('${esc(id)}')" role="button" aria-expanded="${open ? 'true' : 'false'}">
         <span class="no">${p.order < 999 ? p.order : '·'}</span>
-        ${stateBadge(p)}${p.breaker && p.breaker.tripped ? '<span class="badge b-wait" title="최근 손실로 새 전략을 막는 중">⛔ 손실 차단</span>' : ''}
+        ${stateBadge(p)}${p.legacy_hidden ? '<span class="badge b-off" title="기존 자동 로직 — 감춤 스위치(legacy_logic_visible=0)로 이 워커는 돌지 않는다. 켬으로 바꿔도 주문이 나가지 않는다.">기존 로직 · 실행 안 함</span>' : ''}${p.breaker && p.breaker.tripped ? '<span class="badge b-wait" title="최근 손실로 새 전략을 막는 중">⛔ 손실 차단</span>' : ''}
         <span class="name" title="${esc(p.label)}">${esc(p.label)}</span>
         <span class="mini">${cnt}</span>
         <span class="quick" onclick="event.stopPropagation()">${isSwitchable(p) ? inputFor(p.gate, 'quick') : ''}</span>
