@@ -111,3 +111,11 @@ def test_p_gate_invariants(origin, signal, ready, manual_only, manual_action):
         H.FORCE_HALT = prev_halt          # conftest 값으로 되돌림
     want = manual_action or (not manual_only and (origin == "manual_modal" or (origin == "auto_pumpflip" and signal == "pumpflip" and ready)))
     assert passed == want
+
+
+def test_chart_gate_screen_default_matches_engine():
+    """관제실 「차트 자리 게이트」 기본 표시 = 엔진 판정(mode_for) 가족 기본 (12/02 화면에 「적용」으로 보이던 오류)."""
+    from app.services import auto_control as AC
+    from app.services.chart_gate_live import FAMILY_DEFAULT
+    seen = [c for p in AC.panels() for c in p.ctls if p.fam in FAMILY_DEFAULT and c.key == f"{p.fam}_chart_gate"]
+    assert seen and all(c.default == FAMILY_DEFAULT[c.key[:-len("_chart_gate")]] for c in seen)

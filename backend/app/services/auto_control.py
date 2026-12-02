@@ -421,6 +421,9 @@ def _with_live_gate(p: Panel) -> Panel:
                "전략을 만들지 않는다. 행이 없으면 chart_gate_default → on.",
                source="사장님 2026-09-17 「실매매 워커에도 차트 게이트 적용해줘」 · 숫자 Claude가 정함",
                ref="services/chart_gate_live.py (mode_for)")
+    from app.services.chart_gate_live import FAMILY_DEFAULT as _GATE_FAM_DEFAULT
+    if p.fam in _GATE_FAM_DEFAULT:          # 가족 기본(급등 정점 = off)을 화면 기본값에도 그대로 (실제 판정 mode_for 와 같게)
+        gate = replace(gate, default=_GATE_FAM_DEFAULT[p.fam])
     if p.fam == "success_reentry":
         gate = replace(gate, help="이 칸은 「익절 뒤 재진입」으로 **새 전략을 만들 때**만 본다. "
                                   "기존 포지션에 붙는 피라미딩 추가 주문은 새 전략이 아니라 이 게이트를 지나지 않는다.")
