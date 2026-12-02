@@ -173,6 +173,13 @@ def build(db: Any) -> dict:
     except Exception as e:  # noqa: BLE001
         logger.warning("[%s] 손실 차단 상태 조회 실패 (화면은 계속): %s", FIX, e)
         breakers = {}
+    _exempt: set[str] = set()              # 🧪 Fix 505c: 전면 중단 중에도 통과하는 가족(Fix 502) — 「ON·중단 대기」 대신 「ON·중단 예외」
+    if halted:
+        try:
+            from app.services.auto_trading_halt import FAMILY_EXEMPT_ORIGINS, family_exempt
+            _exempt = {o.removeprefix("auto_") for o in FAMILY_EXEMPT_ORIGINS if family_exempt(db, o)}
+        except Exception:  # noqa: BLE001
+            _exempt = set()
     for p in ps:
         gate = _ctl_dict(p.gate, vals) if p.gate is not None else None
         state = "no_gate"
@@ -193,6 +200,7 @@ def build(db: Any) -> dict:
             "breaker": breakers.get(p.fam) if p.fam else None,
             "id": line_id(p),
             "legacy_hidden": bool(p.job and p.job in _hidden_jobs),
+            "halt_exempt": bool(p.fam and p.fam in _exempt),
             "order": order.get(line_id(p), (999, SECTION_REST))[0],
             "section": order.get(line_id(p), (999, SECTION_REST))[1],
         })

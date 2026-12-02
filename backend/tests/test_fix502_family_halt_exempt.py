@@ -119,3 +119,12 @@ def test_chart_gate_screen_default_matches_engine():
     from app.services.chart_gate_live import FAMILY_DEFAULT
     seen = [c for p in AC.panels() for c in p.ctls if p.fam in FAMILY_DEFAULT and c.key == f"{p.fam}_chart_gate"]
     assert seen and all(c.default == FAMILY_DEFAULT[c.key[:-len("_chart_gate")]] for c in seen)
+
+
+def test_control_state_marks_exempt_family(halted, monkeypatch):
+    """관제실 줄 표시: 중단 중 예외 가족은 halt_exempt=True (화면 「ON·중단 예외」)."""
+    src = (ROOT / "app/services/auto_control_state.py").read_text(encoding="utf-8")
+    assert '"halt_exempt"' in src and "family_exempt(db, o)" in src
+    assert {o.removeprefix("auto_") for o in H.FAMILY_EXEMPT_ORIGINS if H.family_exempt(None, o)} == {"pumpflip"}
+    js = (ROOT / "app/static/js/auto-control.js").read_text(encoding="utf-8")
+    assert "p.halt_exempt" in js and "ON·중단 예외" in js

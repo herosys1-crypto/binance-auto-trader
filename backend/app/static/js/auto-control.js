@@ -127,6 +127,9 @@ function render() {
 function stateBadge(p) {
   if (p.state === 'gate_only') return '<span class="badge b-off">게이트만</span>';
   if (p.state === 'on') {
+    if (STATE.halted && p.halt_exempt) {
+      return '<span class="badge b-on" title="전면 중단 중에도 이 가족만 실주문 (Fix 502 가족 단독 예외)">ON·중단 예외</span>';
+    }
     return STATE.halted ? '<span class="badge b-wait" title="실주문 ON 이지만 전면 중단 중이라 대기">ON·중단 대기</span>'
                         : '<span class="badge b-on">실주문 ON</span>';
   }
