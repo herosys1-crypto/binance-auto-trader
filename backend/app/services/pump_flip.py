@@ -25,11 +25,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 FEE_ROUND_TRIP_PCT = 0.10     # 수수료 0.05% × 2 (명목 기준) — 결과 ROI 에서 뺀다
-_FRACTIONS = {"short_peak_buf", "short_max_sl", "short_tp", "long_sl", "long_tp"}
+_FRACTIONS = {"short_peak_buf", "short_max_sl", "short_tp", "long_sl", "long_tp", "long_max_dip", "short_min_drop"}
 _BOUNDS = {"rise48": (1.1, 20.0), "width": (0.1, 10.0), "rsi": (50.0, 100.0), "e3_window": (1, 60), "watch_bars": (1, 180),
            "prior_lookback": (24, 180), "prior_rise": (1.1, 10.0), "hold_ms": (3_600_000, 30 * 86_400_000),
            "cooldown_ms": (0, 60 * 86_400_000),
-           "short_max_sl": (0.01, 0.25), "long_sl": (0.01, 0.15)}   # 손절 폭은 검증한 한도 안에서만 좁힐 수 있다
+           "short_max_sl": (0.01, 0.25), "long_sl": (0.01, 0.15),
+           "long_max_dip": (0.05, 0.9), "short_min_drop": (0.01, 0.6)}   # 손절 폭은 검증한 한도 안에서만 좁힐 수 있다
+_OFF_ZERO = {"long_max_dip", "short_min_drop"}
 _FIXED = {"leverage"}   # 레버리지 2배 고정(D-144 사장님) — 설정으로 바꾸지 않는다
 
 
@@ -50,6 +52,12 @@ class Params:
     hold_ms: int = 10 * 86_400_000
     leverage: int = 2
     cooldown_ms: int = 10 * 86_400_000
+    # Fix 511 손절 줄이기 (0 = 끔 · 사장님 「손절한 경우을 분석하고 그런 문제가 없거나 적게 전략을 만들어줘」 · 180일 재생 근거
+    #   scripts/entry_condition_study/pump_sl_study_2026_12_04.py · 값은 Claude가 정함):
+    #   long_max_dip   — 감시 중 최저가가 hi7 아래 이 비율보다 깊게 빠졌다가 hi7 를 되찾은 LONG 은 하지 않는다(무너진 뒤 재돌파 = 손절 잦음)
+    #   short_min_drop — SHORT 진입가가 감시 중 최고가 아래 이 비율 미만이면 하지 않는다(정점에 너무 붙은 진입 = 손절 잦음)
+    long_max_dip: float = 0.0
+    short_min_drop: float = 0.0
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Params":
@@ -64,6 +72,9 @@ class Params:
             try:
                 nv = type(cur)(v)
             except (TypeError, ValueError):
+                continue
+            if k in _OFF_ZERO and nv == 0:                                    # Fix 511 필터는 0 = 끔을 설정으로 줄 수 있다
+                kw[k] = 0.0
                 continue
             if nv != nv or nv in (float("inf"), float("-inf")) or nv <= 0:   # NaN·무한·0 이하는 기본값 유지
                 continue
@@ -191,7 +202,7 @@ def on_4h_close(state: dict, b: list[dict], p: Params, tf_ms: int = 4 * 3_600_00
         if is_peak_signal(b, i, p) and (last is None or x["t"] - last >= p.cooldown_ms):
             hi7 = max(y["h"] for y in b[i - 42:i + 1])
             st = {"mode": "WATCH", "sig_t": x["t"], "last_sig_t": x["t"], "hi7": hi7, "peak": hi7, "bars": 0,
-                  "prior": had_prior_pump(b, i, p)}
+                  "prior": had_prior_pump(b, i, p), "low": x["l"]}
             ev.append({"type": "signal", "t": x["t"], "hi7": hi7, "prior": st["prior"]})
             mode = "WATCH"
         else:
@@ -202,14 +213,28 @@ def on_4h_close(state: dict, b: list[dict], p: Params, tf_ms: int = 4 * 3_600_00
         if x["t"] != st["sig_t"]:
             st["bars"] += 1
             st["peak"] = max(st["peak"], x["h"])
+            if st.get("low") is None:      # Fix 511 배포 전 WATCH: 신호 봉부터의 저가를 받은 봉에서 되살린다
+                lows = [y["l"] for y in b if y["t"] >= st["sig_t"]]
+                st["low"] = min(lows) if lows else None
+            else:
+                st["low"] = min(st["low"], x["l"])
             if x["c"] > st["hi7"]:
                 e = x["c"]
+                dip = 1 - st["low"] / st["hi7"] if st.get("low") is not None and st["hi7"] else None
+                if p.long_max_dip > 0 and dip is not None and dip > p.long_max_dip:
+                    # Fix 511: 연구에선 이 LONG 이 끝날 때까지 종목이 막혀 있었다 → 감시를 끝내 같은 뜻(재신호는 cooldown 이 막는다)
+                    ev.append({"type": "skip", "side": "LONG", "t": x["t"], "why": f"dip {dip * 100:.1f}% > {p.long_max_dip * 100:.0f}%", **meta})
+                    return new_state(st), ev
                 st = {"mode": "LONG", "entry": e, "entry_t": x["t"] + tf_ms,
                       "sl": e * (1 - p.long_sl), "tp": e * (1 + p.long_tp), "sig_t": st["sig_t"], "last_sig_t": st["sig_t"]}
                 ev.append({"type": "open", "side": "LONG", "price": e, "t": st["entry_t"], "sl": st["sl"], "tp": st["tp"], **meta})
                 return st, ev
         if (not st["prior"] and st["bars"] <= p.e3_window and is_e3(b, i)):
             e = x["c"]
+            drop = 1 - e / st["peak"] if st["peak"] else None
+            if p.short_min_drop > 0 and drop is not None and drop < p.short_min_drop:
+                ev.append({"type": "skip", "side": "SHORT", "t": x["t"], "why": f"drop {drop * 100:.1f}% < {p.short_min_drop * 100:.0f}%", **meta})
+                return new_state(st), ev
             sl = min(st["peak"] * (1 + p.short_peak_buf), e * (1 + p.short_max_sl))
             st = {"mode": "SHORT", "entry": e, "entry_t": x["t"] + tf_ms, "sl": sl,
                   "tp": e * (1 - p.short_tp), "sig_t": st["sig_t"], "last_sig_t": st["sig_t"]}
