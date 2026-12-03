@@ -109,10 +109,15 @@ EV = {"type": "open", "side": "SHORT", "price": 100.0, "sl": 120.0, "tp": 87.5, 
 OK = {"ok": True, "margin": 100.0, "loss_limit": 150.0, "max_concurrent": 2, "why": ""}
 
 
+from types import SimpleNamespace as _NS508
+_START_OK = lambda db, acc: _NS508(start_stage1=lambda sid, force_market=False: None)   # Fix 508: 시작 성공 가짜
+
+
 def test_open_live_creates_and_tags(monkeypatch):
     monkeypatch.setattr(L, "_mainnet_account_id", lambda db: 3)
     created, db = [], FakeDB()
-    ok, why = L.open_live(db, "XUSDT", EV, OK, svc_factory=_svc(created), active_fn=lambda db: [], now=NOW, price_now=101.0)
+    ok, why = L.open_live(db, "XUSDT", EV, OK, svc_factory=_svc(created), active_fn=lambda db: [], now=NOW, price_now=101.0,
+                          exec_factory=_START_OK)
     assert ok and why == "#42"
     kw = created[0]
     assert kw["entry_origin"] == "auto_pumpflip" and kw["leverage_override"] == 2 and kw["exchange_account_id"] == 3

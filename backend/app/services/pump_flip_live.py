@@ -120,7 +120,7 @@ def _active(db) -> list:
     from sqlalchemy import select
     from app.core.strategy_status import ACTIVE_LIKE
     from app.models.strategy_instance import StrategyInstance as SI
-    return db.execute(select(SI).where(SI.entry_signal == SIGNAL, SI.status.in_(tuple(ACTIVE_LIKE)))).scalars().all()
+    return db.execute(select(SI).where(SI.entry_signal == SIGNAL, (SI.status.in_(tuple(ACTIVE_LIKE)) | ((SI.status == "WAITING") & SI.is_archived.is_(False)))))   # Fix 508: 결과 불명으로 남은 WAITING 도 보유로 센다(중복 진입 방지).scalars().all()
 
 
 def _tag(db, si, tags: dict) -> bool:
@@ -160,7 +160,7 @@ def _stop_untagged(db, si) -> None:
 
 def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any], Any] | None = None,
               active_fn: Callable[[Any], list] | None = None, now: datetime | None = None,
-              price_now: float | None = None) -> tuple[bool, str]:
+              price_now: float | None = None, exec_factory: Callable[[Any, int], Any] | None = None) -> tuple[bool, str]:
     """그림자 「open」 사건 하나를 실주문 인스턴스로. 반환 (만들었나, 이유). 예외를 밖으로 던지지 않는다.
     price_now = 주문 직전 현재가(없으면 진입 안 함) — 판정 종가에서 MAX_DRIFT_PCT 넘게 움직였으면 쫓지 않는다(교차 감사)."""
     if not p.get("ok"):
@@ -210,6 +210,11 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     if not _tag(db, si, tags):
         _stop_untagged(db, si)
         return False, "표식 실패 → 멈춤"
-    logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 = 인스턴스 사다리 TP1 %s", FIX, si.id, symbol,
-                   nums["side"], p["margin"], nums["sl_roi"], TP_START_ROI)
-    return True, f"#{si.id}"
+    # 🚀 Fix 508: 만들기만 하면 WAITING 에 멈춘다(#4665) — 표식(전면 중단 예외·손절) 뒤 바로 1단계 시장가 시작
+    from app.services.auto_entry_start import start_or_stop
+    res, why = start_or_stop(db, si, acc_id, code="PUMPFLIP_START_FAILED", exec_factory=exec_factory)
+    if res == "stopped":
+        return False, f"#{si.id} 1단계 시작 실패 → 주문 없이 멈춤: {why}"
+    logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 = 인스턴스 사다리 TP1 %s%s", FIX, si.id, symbol,
+                   nums["side"], p["margin"], nums["sl_roi"], TP_START_ROI, "" if res == "started" else f" · 🚨 확인 필요: {why}")
+    return True, f"#{si.id}" + ("" if res == "started" else f" (🚨 1단계 주문 확인 필요: {why})")

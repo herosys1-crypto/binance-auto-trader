@@ -198,7 +198,8 @@ def _is_manual(template_name: object) -> bool:
 #   되돌리려면 `entry_rank_gate_exempt_prefixes` 를 빈 문자열로 두면 된다.
 # ═══════════════════════════════════════════════════════════════════════════
 SETTING_EXEMPT = "entry_rank_gate_exempt_prefixes"
-EXEMPT_DEFAULT = "RF_BOTTOM,RF_WICKLONG,RF_MULTIDAY,RF_CONSENSUS"     # 「Claude가 정함」 — 위 실측 3종 + 🤝 Fix 437 합의 LONG(같은 LONG 반전 규칙들의 겹침 · 측정에 순위 게이트 없음)
+EXEMPT_DEFAULT = "RF_BOTTOM,RF_WICKLONG,RF_MULTIDAY,RF_CONSENSUS,PUMPFLIP"     # 「Claude가 정함」 — 위 실측 3종 + 🤝 Fix 437 합의 LONG(같은 LONG 반전 규칙들의 겹침 · 측정에 순위 게이트 없음)
+#   + 🚀 Fix 508 급등 정점(PUMPFLIP_* 템플릿): 160일 검증·그림자에 순위 게이트가 없다 — 진입은 급등 며칠 뒤(LONG 돌파 최대 10일)라 순위 밖일 수 있어 실주문만 막히면 그림자와 어긋난다(차트 자리 게이트 기본 off 와 같은 이유)
 
 
 def exempt_prefixes(db) -> tuple[str, ...]:

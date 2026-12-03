@@ -102,14 +102,14 @@ def _active(db) -> list:
     from sqlalchemy import select
     from app.core.strategy_status import ACTIVE_LIKE
     from app.models.strategy_instance import StrategyInstance as SI
-    rows = db.execute(select(SI).where(SI.entry_signal == SIGNAL, SI.status.in_(tuple(ACTIVE_LIKE)))).scalars().all()
+    rows = db.execute(select(SI).where(SI.entry_signal == SIGNAL, (SI.status.in_(tuple(ACTIVE_LIKE)) | ((SI.status == "WAITING") & SI.is_archived.is_(False)))))   # Fix 508: 결과 불명으로 남은 WAITING 도 보유로 센다(중복 진입 방지).scalars().all()
     return [si for si in rows if not (si.entry_signal_meta or {}).get("exit_done")]
 
 
 def open_positions(db, candidates: list[dict], p: dict, *, svc_factory: Callable[[Any], Any] | None = None,
                    active_fn: Callable[[Any], list] | None = None, price_of: Callable[[str], Any] | None = None,
-                   now: datetime | None = None) -> dict:
-    """후보 → 인스턴스 생성. 반환 stat."""
+                   now: datetime | None = None, exec_factory: Callable[[Any, int], Any] | None = None) -> dict:
+    """후보 → 인스턴스 생성 → 1단계 시장가 시작(Fix 508). 반환 stat."""
     stat: dict[str, Any] = {"mode": p["mode"], "candidates": len(candidates), "opened": [], "skipped": {}}
     if p["mode"] != "on" or not candidates:
         return stat
@@ -153,7 +153,8 @@ def open_positions(db, candidates: list[dict], p: dict, *, svc_factory: Callable
                 user_id=1, exchange_account_id=1, strategy_template_id=tpl.id, symbol=sym, side="SHORT",
                 start_price=start, leverage_override=int(p["lev"]), capital_management_mode=STAGE_LADDER_MODE,
                 entry_origin="auto_pds")
-            # ⚠️ 생성 함수는 안에서 커밋한다(기본 손절 −25%·기본 익절이 붙은 채) — 1단계 주문은 그 뒤 엔진 주기에 나간다.
+            # ⚠️ 생성 함수는 안에서 커밋한다(기본 손절 −25%·기본 익절이 붙은 채) — WAITING 은 어떤 엔진도 시작하지 않는다(Fix 508):
+            #   표식 뒤 아래 start_or_stop 이 1단계를 직접 낸다.
             #   표식(손절 −30/−40 · 엔진 익절 끔 · pds)을 붙이는 커밋이 실패하면 한 번 더, 그래도 실패면 1단계 전에 멈춘다(교차 감사).
             tags = {"force_sl_roi_override": Decimal(str(round(plan.loss_frac * 100, 4))), "tp1_pct_override": Decimal("0"),
                     "entry_signal": SIGNAL,
@@ -163,6 +164,12 @@ def open_positions(db, candidates: list[dict], p: dict, *, svc_factory: Callable
             if not _tag(db, si, tags):
                 _stop_untagged(si)
                 skip("표식 실패 → 멈춤")
+                continue
+            from app.services.auto_entry_start import start_or_stop   # 🚀 Fix 508
+            res, why = start_or_stop(db, si, 1, code="PDS_START_FAILED", exec_factory=exec_factory)
+            if res == "stopped":
+                skip("시작 실패 → 멈춤")
+                logger.warning("[%s] %s #%s 1단계 시작 실패 → 멈춤: %s", FIX, sym, getattr(si, "id", "?"), why)
                 continue
             busy.add(sym)
             slots -= 1

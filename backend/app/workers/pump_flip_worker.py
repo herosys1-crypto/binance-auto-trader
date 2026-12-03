@@ -395,6 +395,11 @@ def _run(r, stat: dict, retry: bool) -> bool:
                 logger.warning("[pumpflip] 텔레그램 실패: %s", e)
         if not retry:
             _write_board(r, loaded, armed, chg24, now, p)
+            try:                                # 🚨 Fix 508: 자동 실주문 인스턴스가 만들어졌는데 시작 안 된 채 남으면 알림(#4665 재발 감시)
+                from app.services.auto_entry_start import alert_unstarted
+                stat["unstarted"] = len(alert_unstarted(db, r))
+            except Exception as e:              # noqa: BLE001
+                logger.warning("[pumpflip] 시작 안 된 인스턴스 점검 실패: %s", e)
     return True
 
 

@@ -66,14 +66,14 @@ def _p(**kw):
 
 def test_off_or_shadow_opens_nothing():
     for mode in ("off", "shadow"):
-        st = L.open_positions(_DB(), [_cand("AUSDT")], _p(mode=mode), svc_factory=_Svc, active_fn=lambda db: [], now=NOW)
+        st = L.open_positions(_DB(), [_cand("AUSDT")], _p(mode=mode), svc_factory=_Svc, exec_factory=_START_OK, active_fn=lambda db: [], now=NOW)
         assert st["opened"] == [] and _Svc.made == []
 
 
 def test_concurrency_dup_order_and_settings():
     active = [NS(symbol="BUSDT"), NS(symbol="CUSDT")]
     cands = [_cand("XUSDT", surge=40), _cand("BUSDT", whale=True), _cand("WUSDT", whale=True, surge=35), _cand("YUSDT", surge=90)]
-    st = L.open_positions(_DB(), cands, _p(max_concurrent=3), svc_factory=_Svc, active_fn=lambda db: active, now=NOW)
+    st = L.open_positions(_DB(), cands, _p(max_concurrent=3), svc_factory=_Svc, exec_factory=_START_OK, active_fn=lambda db: active, now=NOW)
     assert [o["symbol"] for o in st["opened"]] == ["WUSDT"]              # 🐋 먼저 · 이미 보유(B) 건너뜀 · 상한 3 - 활성 2 = 1
     si = _Svc.made[0]
     assert si.side == "SHORT" and si.leverage_override == 1 and si.capital_management_mode == "stage_ladder" and si.entry_origin == "auto_pds"
@@ -83,8 +83,8 @@ def test_concurrency_dup_order_and_settings():
 
 
 def test_entry_window():
-    late = L.open_positions(_DB(), [_cand("AUSDT")], _p(), svc_factory=_Svc, active_fn=lambda db: [], now=NOW + timedelta(hours=7))
-    early = L.open_positions(_DB(), [_cand("AUSDT")], _p(), svc_factory=_Svc, active_fn=lambda db: [], now=NOW - timedelta(hours=1))
+    late = L.open_positions(_DB(), [_cand("AUSDT")], _p(), svc_factory=_Svc, exec_factory=_START_OK, active_fn=lambda db: [], now=NOW + timedelta(hours=7))
+    early = L.open_positions(_DB(), [_cand("AUSDT")], _p(), svc_factory=_Svc, exec_factory=_START_OK, active_fn=lambda db: [], now=NOW - timedelta(hours=1))
     assert late["opened"] == [] and early["opened"] == [] and late["skipped"] == {"진입 창 밖": 1}
 
 
@@ -98,6 +98,10 @@ def test_template_kwargs_plans():
     assert b["strategy_type"] == "pump_dump_short" and b["name"].startswith("PDS_B_BUSDT_")
 
 
+from types import SimpleNamespace as _NS508
+_START_OK = lambda db, acc: _NS508(start_stage1=lambda sid, force_market=False: None)   # Fix 508: 시작 성공 가짜
+
+
 def test_gate_error_skips_and_continues():
     from app.services import auto_family_registry as AF
     msg = "가족 하루 최대"
@@ -106,7 +110,7 @@ def test_gate_error_skips_and_continues():
     AF.is_limit_error = lambda e: str(e) == msg
     try:
         db = _DB()
-        st = L.open_positions(db, [_cand("AUSDT", surge=99), _cand("BUSDT")], _p(), svc_factory=_Svc, active_fn=lambda db: [], now=NOW)
+        st = L.open_positions(db, [_cand("AUSDT", surge=99), _cand("BUSDT")], _p(), svc_factory=_Svc, exec_factory=_START_OK, active_fn=lambda db: [], now=NOW)
     finally:
         AF.is_limit_error = orig
     assert [o["symbol"] for o in st["opened"]] == ["BUSDT"] and st["skipped"] == {"생성 게이트": 1} and db.rollbacks == 1
@@ -193,7 +197,7 @@ def test_tag_failure_stops_before_stage1(monkeypatch):
             raise RuntimeError("db down")
     stopped = []
     monkeypatch.setattr(L, "_stop_untagged", lambda si: stopped.append(si.symbol))
-    st = L.open_positions(BadDB(), [_cand("AUSDT")], _p(), svc_factory=_Svc, active_fn=lambda db: [], now=NOW)
+    st = L.open_positions(BadDB(), [_cand("AUSDT")], _p(), svc_factory=_Svc, exec_factory=_START_OK, active_fn=lambda db: [], now=NOW)
     assert st["opened"] == [] and stopped == ["AUSDT"] and st["skipped"] == {"표식 실패 → 멈춤": 1}
 
 
