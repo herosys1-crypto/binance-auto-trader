@@ -197,7 +197,7 @@ def _record(db, sym: str, ev: dict, mode: str) -> str | None:
                 f"손절 {ev['sl']:.6g} · 익절 {ev['tp']:.6g}")
     if ev["type"] == "close":
         row = db.execute(select(PumpFlipTrade).where(
-            PumpFlipTrade.symbol == sym, PumpFlipTrade.side == ev["side"], PumpFlipTrade.entry_ts == ev["entry_t"],
+            PumpFlipTrade.mode == mode, PumpFlipTrade.symbol == sym, PumpFlipTrade.side == ev["side"], PumpFlipTrade.entry_ts == ev["entry_t"],
             PumpFlipTrade.status == "OPEN")).scalar_one_or_none()
         if row is None:
             return None

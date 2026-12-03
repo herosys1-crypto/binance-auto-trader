@@ -63,7 +63,32 @@ def pump_flip_status(db: Session = Depends(get_db), user_id: int = Depends(get_c
                             func.count(PumpFlipTrade.roi_pct).filter(PumpFlipTrade.roi_pct > 0), func.min(PumpFlipTrade.roi_pct))
                      .where(*base, PumpFlipTrade.status == "CLOSED").group_by(PumpFlipTrade.side)).all()
     res["summary"] = summarize_agg([(side, int(n or 0), _f(sm), int(w or 0), _f(mn)) for side, n, sm, w, mn in agg])
+    res["tf"] = tf_families(db)
     return res
+
+
+def tf_families(db: Session) -> dict:
+    """🧪 Fix 509 1시간봉·일봉 그림자 가족 — 가족별 마지막 회차 · 열린 가상 포지션 · 마감 합계 (읽기 전용)."""
+    from app.models.pump_flip_trade import PumpFlipTrade
+    out: dict = {}
+    for name, mode, prefix in (("1h", "shadow1h", "pumpflip1h"), ("1d", "shadow1d", "pumpflip1d")):
+        fam: dict = {"last": None, "open": [], "summary": {}}
+        try:
+            from app.core.redis_client import get_redis_client
+            raw = get_redis_client().get(f"{prefix}:last")
+            fam["last"] = json.loads(raw) if raw else None
+        except Exception:  # noqa: BLE001 — 화면이 죽지 않게
+            pass
+        rows = db.execute(select(PumpFlipTrade).where(PumpFlipTrade.mode == mode, PumpFlipTrade.status == "OPEN")
+                          .order_by(PumpFlipTrade.opened_at.desc())).scalars()
+        fam["open"] = [{"symbol": t.symbol, "side": t.side, "entry": _f(t.entry_price), "sl": _f(t.sl_price), "tp": _f(t.tp_price),
+                        "opened_at": t.opened_at.isoformat() if t.opened_at else None} for t in rows]
+        agg = db.execute(select(PumpFlipTrade.side, func.count(PumpFlipTrade.roi_pct), func.sum(PumpFlipTrade.roi_pct),
+                                func.count(PumpFlipTrade.roi_pct).filter(PumpFlipTrade.roi_pct > 0), func.min(PumpFlipTrade.roi_pct))
+                         .where(PumpFlipTrade.mode == mode, PumpFlipTrade.status == "CLOSED").group_by(PumpFlipTrade.side)).all()
+        fam["summary"] = summarize_agg([(side, int(n or 0), _f(sm), int(w or 0), _f(mn)) for side, n, sm, w, mn in agg])
+        out[name] = fam
+    return out
 
 
 def summarize_agg(rows: list[tuple]) -> dict:

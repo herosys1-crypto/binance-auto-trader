@@ -1097,6 +1097,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(hour="0,4,8,12,16,20", minute="4,8", timezone="UTC"),
         id="pump_flip_retry", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 509 (2026-12-03 사장님 「그림자로 1시간봉 일봉 감시 개발해줘」): 급등 정점 1시간봉·일봉 그림자 — 주문 없음.
+    #   :06 :21 :36 :51 (4H :01 · 재시도 :04·:08 과 겹치지 않게). 끄기 = pumpflip1h_mode / pumpflip1d_mode = off.
+    def _pump_flip_tf():
+        from app.workers.pump_flip_tf_worker import run_pump_flip_tf_once
+        run_pump_flip_tf_once()
+    scheduler.add_job(
+        guarded_job("pump_flip_tf", 600, _pump_flip_tf),
+        trigger=CronTrigger(minute="6,21,36,51"),
+        id="pump_flip_tf", replace_existing=True, max_instances=1, coalesce=True,
+    )
 
     # 🏔 Fix 475 (2026-10-21 사장님 「a b로 해줘」): 시총·유통 비율 캐시 — 공개 CoinGecko 8쪽(키 없음, 거래소 IP 무게 0)
     #   → Redis coin:mcap:v1 (3일). 정상 추세 눌림 LONG(대형) 이 시총 10억$ 이상만 본다. 매일 KST 08:50 + 시작 90초 뒤 한 번.

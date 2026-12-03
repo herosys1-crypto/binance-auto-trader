@@ -1,0 +1,257 @@
+"""🧪 Fix 509 급등 정점 — 1시간봉·일봉 그림자 감시 가족 (2026-12-03 사장님 「그림자로 1시간봉 일봉 감시 개발해줘」).
+
+근거: 판정·측정 「급등 정점 여러 봉 감시 연구 2026-12-03」 — 같은 정점 규칙을 1시간봉(48봉 상승 ×1.5)·일봉(×2.0)에 적용하면
+180일 재생에서 4H 와 겹치지 않는 진입이 1시간봉 35번 +210 · 일봉 59번 +168. 실주문 전에 2주 그림자로 본다.
+
+🚫 주문 없음 — 가상 기록(pump_flip_trades · mode = shadow1h / shadow1d)과 텔레그램 한 줄만. 실주문·인스턴스 코드를 import 하지 않는다.
+   설정이 "on" 이어도 그림자로만 돈다(실주문은 그림자 판정 뒤 사장님 결정으로 따로 만든다).
+판정은 4H 가족과 같은 순수 함수(app/services/pump_flip.py) — 봉 길이만 tf_ms 로 넘긴다(봉 수 기준은 봉 수 그대로 = 연구와 같음).
+4H 워커(pump_flip_worker)의 실주문 경로는 건드리지 않고, 공용 도우미(봉 변환·설정 읽기·무장·기록)만 가져다 쓴다.
+
+15분마다(:06 :21 :36 :51 — 4H 워커 :01·재시도 :04·:08 과 겹치지 않게) 두 가족을 차례로:
+  · 1h — 감시 종목 = 24h 티커 무장(24h +30% 또는 고가/저가 1.5배, 3일 · 12시간 ×1.5 상승은 24h 범위에 반드시 걸린다) + 상태 있는 종목.
+  · 1d — 감시 종목 = 거래 중인 USDT 무기한 전 종목(exchangeInfo, 하루 캐시) — 12일 ×2 상승은 24h 티커로 못 잡는다.
+         일봉 마감 직후(UTC 00:00~01:00)는 IDLE 종목 봉 조회를 하지 않는다(그 시간 서버 IP 무게가 튄다) — 포지션·WATCH 는 계속.
+  · IDLE 종목은 「최신 마감 봉을 아직 처리 안 한 종목」만, 한 회차 최대 idle_cap 개(일봉 전 종목은 몇 회차에 나눠).
+상태 = Redis `<접두>:state:{sym}` (15일, 회차마다 다시 씀) · 마지막 회차 `<접두>:last`.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass
+
+from app.core.database import SessionLocal
+from app.core.redis_client import get_redis_client
+from app.services import pump_flip as PF
+from app.workers import pump_flip_worker as W
+
+logger = logging.getLogger(__name__)
+H1 = 3_600_000
+D1 = 86_400_000
+M15 = W.M15
+BARS = 200               # 4H 와 같은 지표 길이(Claude가 정함 — 1시간봉 200 = 8일, 일봉 200 = 연구 180일과 비슷)
+MAX_15M = W.MAX_15M
+STATE_TTL = W.STATE_TTL
+ARM_TTL = W.ARM_TTL
+UNIVERSE_TTL = 86_400
+
+
+@dataclass(frozen=True)
+class Fam:
+    name: str
+    interval: str
+    tf_ms: int
+    prefix: str
+    db_mode: str             # pump_flip_trades.mode (varchar 8)
+    defaults: tuple          # 파라미터 기본 덮어쓰기 ((키, 값), ...)
+    universe: str            # "armed" = 24h 티커 무장 · "all" = 전 종목
+    idle_cap: int            # 한 회차 IDLE 종목 최대 (Claude가 정함)
+    quiet_utc: tuple | None  # IDLE 조회 쉬는 UTC 시각 [시작, 끝)
+
+    @property
+    def mode_key(self) -> str: return f"{self.prefix}_mode"
+    @property
+    def params_key(self) -> str: return f"{self.prefix}_params"
+
+
+FAMS: dict[str, Fam] = {
+    # 상승 배수 1.5 = 연구 「tf1h ×1.5」 (×1.3 과 결과 같음 — 묶는 조건은 밴드 폭·RSI)
+    "1h": Fam("1h", "1h", H1, "pumpflip1h", "shadow1h", (("rise48", 1.5),), "armed", 150, None),
+    "1d": Fam("1d", "1d", D1, "pumpflip1d", "shadow1d", (), "all", 130, (0, 1)),
+}
+LIVE_MODES_IGNORED = ("on",)   # 표시용 — "on" 도 그림자
+
+
+def _k(fam: Fam, kind: str, sym: str = "") -> str:
+    return f"{fam.prefix}:{kind}:{sym}" if sym else f"{fam.prefix}:{kind}"
+
+
+def params_of(fam: Fam, raw: str | None) -> PF.Params:
+    """가족 기본(defaults) 위에 설정 JSON 을 덮는다. 깨진 JSON·범위 밖 값은 무시(Params.from_dict)."""
+    d = dict(fam.defaults)
+    try:
+        user = json.loads(raw) if raw else None
+    except ValueError:
+        user = None
+    if isinstance(user, dict):
+        d.update(user)
+    return PF.Params.from_dict(d)
+
+
+def pending(st: dict, now_ms: int, tf_ms: int) -> bool:
+    """최신 마감 봉을 아직 처리 안 했나 (새 종목 포함)."""
+    return int((st or {}).get("lastb", 0) or 0) < now_ms // tf_ms * tf_ms - tf_ms
+
+
+def in_quiet(fam: Fam, now_ms: int) -> bool:
+    if not fam.quiet_utc:
+        return False
+    h = (now_ms % D1) // H1
+    return fam.quiet_utc[0] <= h < fam.quiet_utc[1]
+
+
+def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fam) -> tuple[dict, list[dict]]:
+    """4H 워커 process_symbol 과 같은 순서를 봉 길이 tf 로 — 새 마감 봉과 15분봉을 시간순으로 섞어 넣는다.
+    네트워크는 fetch(sym, interval, limit, start_ms) 만."""
+    tf = fam.tf_ms
+    events: list[dict] = []
+    st = dict(st)
+    lastb = int(st.pop("lastb", 0) or 0)
+    last15 = int(st.pop("last15", 0) or 0)
+    in_pos = st.get("mode") in ("SHORT", "LONG")
+    cur = now_ms // tf * tf
+    b: list[dict] = []
+    todo: list[int] = []
+    if lastb < cur - tf:
+        bars = W._rows_to_bars(fetch(sym, fam.interval, BARS, None), tf, now_ms)
+        if bars and bars[-1]["t"] == cur - tf:          # 최신 마감 봉이 와야 판정 (묵은 응답이면 다음 회차)
+            if not W._contiguous(bars, tf):
+                logger.info("[pumpflip%s] %s 봉 사이 빈 곳 — 있는 봉으로 판정", fam.name, sym)
+            b = PF.indicators(bars)
+            todo = [len(b) - 1] if lastb == 0 else [i for i, x in enumerate(b) if x["t"] > lastb]
+    need15 = in_pos or (len(todo) > 1 and st.get("mode") == "WATCH")
+    b15: list[dict] = []
+    if need15:
+        start = last15 + M15 if last15 else (b[todo[0]]["t"] if todo else now_ms - 20 * M15)
+        start = max(start, now_ms - MAX_15M * M15)
+        limit = min(1500, max(2, (now_ms - start) // M15 + 2))
+        b15 = [x for x in W._rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if x["t"] > last15]
+
+    j = 0
+
+    def run15(until: int | None) -> None:
+        nonlocal j, st, last15
+        while j < len(b15) and (until is None or b15[j]["t"] + M15 <= until):
+            if st.get("mode") in ("SHORT", "LONG"):
+                st, ev = PF.on_15m_bar(st, b15[j], p)
+                events.extend(ev)
+            last15 = b15[j]["t"]
+            j += 1
+
+    for i in todo:
+        run15(b[i]["t"] + tf)                            # 이 봉 마감까지의 15분봉 청산 먼저
+        st, ev = PF.on_4h_close(st, b[:i + 1], p, tf_ms=tf)
+        events.extend(ev)
+        if any(e["type"] == "open" for e in ev):         # 진입 전 15분봉으로 청산 판정하지 않게
+            last15 = max(last15, int(st["entry_t"]) - M15)
+            while j < len(b15) and b15[j]["t"] <= last15:
+                j += 1
+        lastb = b[i]["t"]
+    run15(None)
+    st["lastb"], st["last15"] = lastb, last15
+    return st, events
+
+
+def _universe_all(r, fam: Fam, bc) -> set[str]:
+    raw = r.get(_k(fam, "universe"))
+    if raw:
+        try:
+            return set(json.loads(raw))
+        except ValueError:
+            pass
+    info = bc.get_exchange_info() or {}
+    syms = sorted(s["symbol"] for s in info.get("symbols", [])
+                  if s.get("quoteAsset") == "USDT" and s.get("contractType") == "PERPETUAL" and s.get("status") == "TRADING")
+    if syms:
+        r.setex(_k(fam, "universe"), UNIVERSE_TTL, json.dumps(syms))
+    return set(syms)
+
+
+def run_family(fam_name: str) -> dict:
+    fam = FAMS[fam_name]
+    stat: dict = {"fam": fam.name, "mode": None, "watch": 0, "active": 0, "events": 0, "skipped": None}
+    r = get_redis_client()
+    with SessionLocal() as db:
+        mode = W._setting(db, fam.mode_key, "shadow").lower()
+        stat["mode"] = mode
+        if mode in ("off", "0", "false"):
+            stat["skipped"] = "off"
+            return stat
+        from app.integrations.binance.client import BinanceClient, get_ip_ban_remaining_sec
+        if get_ip_ban_remaining_sec() > 0:
+            stat["skipped"] = "ip_ban"
+            r.setex(_k(fam, "last"), 3 * 86_400, json.dumps({"at": W._now_ms(), **stat}))
+            return stat
+        bc = BinanceClient(api_key="", api_secret="", is_testnet=False)   # 공개 시세만 — 키 없음
+        p = params_of(fam, W._setting(db, fam.params_key, ""))
+        tg = W._setting(db, "pumpflip_tf_telegram", "1").lower() not in ("0", "false", "off")
+        now = W._now_ms()
+        dec = lambda k: k.decode() if isinstance(k, bytes) else k
+        try:
+            if fam.universe == "armed":
+                tickers = bc.get_24hr_ticker()
+                for sym in W._armed_from_tickers(tickers if isinstance(tickers, list) else []):
+                    r.setex(_k(fam, "arm", sym), ARM_TTL, "1")
+                watch = {dec(k).split(":", 2)[2] for k in r.scan_iter(f"{fam.prefix}:arm:*")}
+            else:
+                watch = _universe_all(r, fam, bc)
+        except Exception as e:                           # noqa: BLE001 — 새 감시만 건너뛰고 상태 종목은 계속
+            stat["skipped"] = f"universe:{type(e).__name__}"
+            watch = {dec(k).split(":", 2)[2] for k in r.scan_iter(f"{fam.prefix}:arm:*")} if fam.universe == "armed" else set()
+        stated = {dec(k).split(":", 2)[2] for k in r.scan_iter(f"{fam.prefix}:state:*")}
+
+        def _load(sym):
+            raw = r.get(_k(fam, "state", sym))
+            try:
+                return json.loads(raw) if raw else PF.new_state()
+            except ValueError:
+                return PF.new_state()
+        loaded = {s: _load(s) for s in watch | stated}
+        busy = sorted(s for s, v in loaded.items() if v.get("mode", "IDLE") != "IDLE")
+        idle = [] if in_quiet(fam, now) else sorted(
+            (s for s, v in loaded.items() if v.get("mode", "IDLE") == "IDLE" and s in watch and pending(v, now, fam.tf_ms)),
+            key=lambda s: (int(loaded[s].get("lastb", 0) or 0), s))[:fam.idle_cap]   # 오래 못 본 종목부터
+        order = busy + idle
+        stat["watch"], stat["active"] = len(watch), len(order)
+        if in_quiet(fam, now):
+            stat["skipped"] = "quiet_idle"
+
+        def fetch(sym, interval, limit, start_ms):
+            if get_ip_ban_remaining_sec() > 0:
+                raise W.Banned()
+            if start_ms:
+                return bc.get_klines(symbol=sym, interval=interval, limit=limit, start_time=start_ms) or []
+            return bc.get_klines(symbol=sym, interval=interval, limit=limit) or []
+
+        lines = []
+        for sym in order:
+            try:
+                st, evs = process_symbol(sym, loaded[sym], fetch, now, p, fam)
+            except W.Banned:
+                stat["skipped"] = "ip_ban_mid"
+                break
+            except Exception as e:                       # noqa: BLE001 — 한 종목 실패는 상태를 바꾸지 않는다
+                logger.warning("[pumpflip%s] %s 건너뜀: %s", fam.name, sym, e)
+                continue
+            for ev in evs:
+                if ev["type"] == "signal":
+                    r.lpush(_k(fam, "signals"), json.dumps({"sym": sym, **ev}))
+                    r.ltrim(_k(fam, "signals"), 0, 499)
+                line = W._record(db, sym, ev, fam.db_mode)
+                if line:
+                    lines.append(f"[{fam.name}] {line}")
+                stat["events"] += 1
+            db.commit()                                  # 기록 먼저 — 재처리는 유니크·OPEN 조건으로 무해
+            r.setex(_k(fam, "state", sym), STATE_TTL, json.dumps(st))
+        if tg and lines:
+            try:
+                from app.services.notification_service import NotificationService
+                NotificationService(db).send_system_alert(title=f"🧪 급등 정점 {fam.name} 봉 감시 (그림자 · 주문 없음)",
+                                                          body="\n".join(lines))
+                db.commit()
+            except Exception as e:                       # noqa: BLE001
+                logger.warning("[pumpflip%s] 텔레그램 실패: %s", fam.name, e)
+    r.setex(_k(fam, "last"), 3 * 86_400, json.dumps({"at": now, **stat}))
+    return stat
+
+
+def run_pump_flip_tf_once() -> dict:
+    out = {}
+    for name in FAMS:
+        try:
+            out[name] = run_family(name)
+        except Exception as e:                           # noqa: BLE001 — 한 가족 실패가 다른 가족을 막지 않게
+            logger.warning("[pumpflip%s] 회차 실패: %s", name, e)
+            out[name] = {"error": type(e).__name__}
+    return out

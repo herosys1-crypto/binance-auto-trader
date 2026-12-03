@@ -174,8 +174,10 @@ def new_state(prev: dict | None = None) -> dict:
     return {"mode": "IDLE", "last_sig_t": last} if last is not None else {"mode": "IDLE"}
 
 
-def on_4h_close(state: dict, b: list[dict], p: Params) -> tuple[dict, list[dict]]:
-    """b = 지표 붙은 4H 마감 봉 리스트(마지막이 방금 마감). 상태 전이와 사건 목록을 돌려준다."""
+def on_4h_close(state: dict, b: list[dict], p: Params, tf_ms: int = 4 * 3_600_000) -> tuple[dict, list[dict]]:
+    """b = 지표 붙은 마감 봉 리스트(마지막이 방금 마감). 상태 전이와 사건 목록을 돌려준다.
+    tf_ms = 봉 길이(기본 4H · Fix 509 1시간봉·일봉 그림자 가족이 다른 값으로 부른다) — 진입 시각 = 봉 시작 + tf_ms.
+    봉 수 기준(42봉·13봉·e3_window·watch_bars·prior_lookback)은 봉 길이와 무관하게 봉 수 그대로(연구와 같음)."""
     st = dict(state)
     ev: list[dict] = []
     i = len(b) - 1
@@ -202,14 +204,14 @@ def on_4h_close(state: dict, b: list[dict], p: Params) -> tuple[dict, list[dict]
             st["peak"] = max(st["peak"], x["h"])
             if x["c"] > st["hi7"]:
                 e = x["c"]
-                st = {"mode": "LONG", "entry": e, "entry_t": x["t"] + 4 * 3_600_000,
+                st = {"mode": "LONG", "entry": e, "entry_t": x["t"] + tf_ms,
                       "sl": e * (1 - p.long_sl), "tp": e * (1 + p.long_tp), "sig_t": st["sig_t"], "last_sig_t": st["sig_t"]}
                 ev.append({"type": "open", "side": "LONG", "price": e, "t": st["entry_t"], "sl": st["sl"], "tp": st["tp"], **meta})
                 return st, ev
         if (not st["prior"] and st["bars"] <= p.e3_window and is_e3(b, i)):
             e = x["c"]
             sl = min(st["peak"] * (1 + p.short_peak_buf), e * (1 + p.short_max_sl))
-            st = {"mode": "SHORT", "entry": e, "entry_t": x["t"] + 4 * 3_600_000, "sl": sl,
+            st = {"mode": "SHORT", "entry": e, "entry_t": x["t"] + tf_ms, "sl": sl,
                   "tp": e * (1 - p.short_tp), "sig_t": st["sig_t"], "last_sig_t": st["sig_t"]}
             ev.append({"type": "open", "side": "SHORT", "price": e, "t": st["entry_t"], "sl": sl, "tp": st["tp"], **meta})
             return st, ev

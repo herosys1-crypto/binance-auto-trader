@@ -15,10 +15,10 @@ from app.db.base import Base
 
 class PumpFlipTrade(Base):
     __tablename__ = "pump_flip_trades"
-    __table_args__ = (UniqueConstraint("symbol", "side", "entry_ts", name="uq_pumpflip_entry"),)
+    __table_args__ = (UniqueConstraint("mode", "symbol", "side", "entry_ts", name="uq_pumpflip_mode_entry"),)   # Fix 509 (alembic 0044)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    mode: Mapped[str] = mapped_column(String(8), nullable=False, default="shadow")
+    mode: Mapped[str] = mapped_column(String(8), nullable=False, default="shadow")   # shadow = 4H · shadow1h · shadow1d (Fix 509)
     symbol: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
     side: Mapped[str] = mapped_column(String(5), nullable=False)                    # SHORT / LONG
     signal_ts: Mapped[int] = mapped_column(BigInteger, nullable=False)               # 정점 신호 4H 봉 open(ms)
