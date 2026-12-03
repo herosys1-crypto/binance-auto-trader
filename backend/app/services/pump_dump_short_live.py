@@ -102,7 +102,7 @@ def _active(db) -> list:
     from sqlalchemy import select
     from app.core.strategy_status import ACTIVE_LIKE
     from app.models.strategy_instance import StrategyInstance as SI
-    rows = db.execute(select(SI).where(SI.entry_signal == SIGNAL, (SI.status.in_(tuple(ACTIVE_LIKE)) | ((SI.status == "WAITING") & SI.is_archived.is_(False)))))   # Fix 508: 결과 불명으로 남은 WAITING 도 보유로 센다(중복 진입 방지).scalars().all()
+    rows = db.execute(select(SI).where(SI.entry_signal == SIGNAL, (SI.status.in_(tuple(ACTIVE_LIKE)) | ((SI.status == "WAITING") & SI.is_archived.is_(False))))).scalars().all()   # Fix 508: 결과 불명으로 남은 WAITING 도 보유로 센다(중복 진입 방지) · Fix 510: 주석에 먹혔던 .scalars().all() 복구
     return [si for si in rows if not (si.entry_signal_meta or {}).get("exit_done")]
 
 
