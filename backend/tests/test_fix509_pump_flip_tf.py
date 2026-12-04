@@ -57,7 +57,7 @@ def test_params_family_defaults_and_override():
     assert T.params_of(T.FAMS["1h"], '{"rise48": 1.8, "leverage": 10}').rise48 == 1.8
     assert T.params_of(T.FAMS["1h"], '{"rise48": 1.8}').leverage == 2   # 레버리지는 고정
     assert T.params_of(T.FAMS["1h"], "{broken").rise48 == 1.5
-    assert T.params_of(T.FAMS["1d"], "[1,2]") == PF.Params(long_max_dip=0.30)   # Fix 511 일봉 기본
+    assert T.params_of(T.FAMS["1d"], "[1,2]") == PF.Params(long_max_brk=0.08)   # Fix 512 일봉 기본(dip 대신 brk)
 
 
 def test_quiet_and_pending():

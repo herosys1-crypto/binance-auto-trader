@@ -1,4 +1,4 @@
-"""Fix 511 손절 줄이기 필터 불변식 (Hypothesis).
+"""Fix 511 손절 줄이기 필터 + Fix 512 돌파 과열(long_max_brk) 불변식 (Hypothesis).
 
 F1 필터는 막기만 한다: 같은 봉을 필터 끔/켬으로 이어 돌리면 첫 「skip」 전까지 사건·상태가 완전히 같고,
    skip 이 난 봉에서 끔 쪽은 같은 방향 「open」 을 냈다(필터가 새 진입을 만들거나 가격·손절·익절을 바꾸지 않는다).
@@ -28,10 +28,10 @@ def _bars(steps):
 
 
 @settings(max_examples=60, deadline=None)
-@given(SERIES, st.sampled_from([0.05, 0.1, 0.3]), st.sampled_from([0.0, 0.05, 0.12, 0.3]))
-def test_f1_f2_filter_only_blocks(steps, dip, drop):
+@given(SERIES, st.sampled_from([0.05, 0.1, 0.3]), st.sampled_from([0.0, 0.05, 0.12, 0.3]), st.sampled_from([0.0, 0.01, 0.05, 0.2]))
+def test_f1_f2_filter_only_blocks(steps, dip, drop, brk):
     b = _bars(steps)
-    p0, p1 = PF.Params(), PF.Params(long_max_dip=dip, short_min_drop=drop)
+    p0, p1 = PF.Params(), PF.Params(long_max_dip=dip, short_min_drop=drop, long_max_brk=brk)
     s0, s1 = PF.new_state(), PF.new_state()
     for i in range(42, len(b)):
         s0, e0 = PF.on_4h_close(s0, b[:i + 1], p0)

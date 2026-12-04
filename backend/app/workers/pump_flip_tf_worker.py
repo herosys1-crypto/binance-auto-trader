@@ -58,7 +58,8 @@ class Fam:
 FAMS: dict[str, Fam] = {
     # 상승 배수 1.5 = 연구 「tf1h ×1.5」 (×1.3 과 결과 같음 — 묶는 조건은 밴드 폭·RSI)
     "1h": Fam("1h", "1h", H1, "pumpflip1h", "shadow1h", (("rise48", 1.5), ("long_max_dip", 0.30), ("short_min_drop", 0.12)), "armed", 150, None),
-    "1d": Fam("1d", "1d", D1, "pumpflip1d", "shadow1d", (("long_max_dip", 0.30),), "all", 130, (0, 1)),
+    # Fix 512: 일봉 LONG 은 dip 대신 brk(돌파 봉이 hi7 위 8% 초과 마감이면 안 함) — 일봉에선 dip 30% 가 좋은 LONG 을 더 버린다
+    "1d": Fam("1d", "1d", D1, "pumpflip1d", "shadow1d", (("long_max_dip", 0.0), ("long_max_brk", 0.08)), "all", 130, (0, 1)),
 }
 LIVE_MODES_IGNORED = ("on",)   # 표시용 — "on" 도 그림자
 

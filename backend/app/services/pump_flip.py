@@ -25,13 +25,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 FEE_ROUND_TRIP_PCT = 0.10     # 수수료 0.05% × 2 (명목 기준) — 결과 ROI 에서 뺀다
-_FRACTIONS = {"short_peak_buf", "short_max_sl", "short_tp", "long_sl", "long_tp", "long_max_dip", "short_min_drop"}
+_FRACTIONS = {"short_peak_buf", "short_max_sl", "short_tp", "long_sl", "long_tp", "long_max_dip", "short_min_drop", "long_max_brk"}
 _BOUNDS = {"rise48": (1.1, 20.0), "width": (0.1, 10.0), "rsi": (50.0, 100.0), "e3_window": (1, 60), "watch_bars": (1, 180),
            "prior_lookback": (24, 180), "prior_rise": (1.1, 10.0), "hold_ms": (3_600_000, 30 * 86_400_000),
            "cooldown_ms": (0, 60 * 86_400_000),
            "short_max_sl": (0.01, 0.25), "long_sl": (0.01, 0.15),
-           "long_max_dip": (0.05, 0.9), "short_min_drop": (0.01, 0.6)}   # 손절 폭은 검증한 한도 안에서만 좁힐 수 있다
-_OFF_ZERO = {"long_max_dip", "short_min_drop"}
+           "long_max_dip": (0.05, 0.9), "short_min_drop": (0.01, 0.6), "long_max_brk": (0.01, 0.9)}   # 손절 폭은 검증한 한도 안에서만 좁힐 수 있다
+_OFF_ZERO = {"long_max_dip", "short_min_drop", "long_max_brk"}
 _FIXED = {"leverage"}   # 레버리지 2배 고정(D-144 사장님) — 설정으로 바꾸지 않는다
 
 
@@ -58,6 +58,10 @@ class Params:
     #   short_min_drop — SHORT 진입가가 감시 중 최고가 아래 이 비율 미만이면 하지 않는다(정점에 너무 붙은 진입 = 손절 잦음)
     long_max_dip: float = 0.0
     short_min_drop: float = 0.0
+    # Fix 512 (2026-12-05 사장님 「감시하고 이전 거래를 분석해서 수익이 있는 로직으로 만들어줘」 · 값은 Claude가 정함):
+    #   long_max_brk — 돌파 봉 종가가 hi7 위로 이 비율보다 크게 올라 마감한 LONG 은 하지 않는다(과열 봉 종가 추격 = 손절 잦음)
+    #   근거 scripts/entry_condition_study/ana_next_2026_12_05.py · 일봉 LONG 8% 초과 13건 −233 / 이하 9건 +128 (두 반기 같은 방향)
+    long_max_brk: float = 0.0
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Params":
@@ -224,6 +228,12 @@ def on_4h_close(state: dict, b: list[dict], p: Params, tf_ms: int = 4 * 3_600_00
                 if p.long_max_dip > 0 and dip is not None and dip > p.long_max_dip:
                     # Fix 511: 연구에선 이 LONG 이 끝날 때까지 종목이 막혀 있었다 → 감시를 끝내 같은 뜻(재신호는 cooldown 이 막는다)
                     ev.append({"type": "skip", "side": "LONG", "t": x["t"], "why": f"dip {dip * 100:.1f}% > {p.long_max_dip * 100:.0f}%", **meta})
+                    return new_state(st), ev
+                brk = e / st["hi7"] - 1 if st["hi7"] else None
+                # 경계는 가격으로 비교한다(108/100-1 = 0.08000000000000007 이라 비율 비교면 정확히 8% 도 막힌다 · /duel 감사)
+                if p.long_max_brk > 0 and brk is not None and e > st["hi7"] * (1 + p.long_max_brk):
+                    # Fix 512: 고점을 너무 크게 뚫고 마감 = 과열 봉 종가 추격 → 감시를 끝낸다(dip 과 같은 뜻)
+                    ev.append({"type": "skip", "side": "LONG", "t": x["t"], "why": f"brk {brk * 100:.1f}% > {p.long_max_brk * 100:.0f}%", **meta})
                     return new_state(st), ev
                 st = {"mode": "LONG", "entry": e, "entry_t": x["t"] + tf_ms,
                       "sl": e * (1 - p.long_sl), "tp": e * (1 + p.long_tp), "sig_t": st["sig_t"], "last_sig_t": st["sig_t"]}

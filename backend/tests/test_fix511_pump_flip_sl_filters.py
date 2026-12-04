@@ -89,7 +89,7 @@ def test_params_bounds_and_family_defaults():
     assert PF.Params.from_dict({"long_max_dip": 30}).long_max_dip == 0.0          # 비율 아님(≥1) → 무시
     assert PF.Params.from_dict({"short_min_drop": 0.9}).short_min_drop == 0.0     # 범위 밖 → 무시
     p1, pd = T.params_of(T.FAMS["1h"], ""), T.params_of(T.FAMS["1d"], "")
-    assert (p1.long_max_dip, p1.short_min_drop, pd.long_max_dip, pd.short_min_drop) == (0.30, 0.12, 0.30, 0.0)
+    assert (p1.long_max_dip, p1.short_min_drop, pd.long_max_dip, pd.short_min_drop) == (0.30, 0.12, 0.0, 0.0)          # Fix 512: 일봉은 dip 대신 brk
     assert PF.Params().long_max_dip == 0.0 and PF.Params().short_min_drop == 0.0  # 4H(실주문) 기본 끔
 
 
