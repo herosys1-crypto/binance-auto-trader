@@ -36,6 +36,37 @@
     return `🧭 관리 <b style="color:${c}">${lvl} ${sc}/6</b>${on ? ' (' + esc(on) + ')' : ''} · ${advTxt} · ${zone}`;
   }
 
+  // 📊 Fix 518 위험 막대: 유리 목표 vs 불리 한계 먼저 닿을 확률 + 추가·청산 가격 칸 + 차트 표시(참고)
+  const pct = x => (x >= 0 ? '+' : '') + Number(x).toFixed(1) + '%';
+  function riskHtml(k) {
+    if (!k) return '';
+    const R = k.risk, out = [];
+    if (R) {
+      const dc = R.danger === '위험' ? '#ef4444' : (R.danger === '주의' ? '#f59e0b' : '#94a3b8');
+      const pf = Math.max(0, Math.min(100, Number(R.p_fav)));
+      const bar = `<span style="display:inline-flex;width:220px;height:12px;border-radius:3px;overflow:hidden;vertical-align:middle;background:#334155">` +
+        `<span style="width:${pf}%;background:#16a34a"></span><span style="width:${100 - pf}%;background:#dc2626"></span></span>`;
+      out.push(`📊 ${bar} <b style="color:#4ade80">${esc(R.fav.name)} 먼저 ${R.p_fav}%</b> · <b style="color:#f87171">${esc(R.adv.name)} 먼저 ${R.p_adv}%</b>` +
+        ` <span style="color:#64748b" title="거리 공식(과거 522종목 검증) · 오르는 장/내리는 장에 따라 이 범위">(장세 따라 ${R.lo}~${R.hi}%)</span>` +
+        ` <b style="color:${dc}">${esc(R.danger)}</b>`);
+    }
+    const lv = (k.levels || []).map(x => {
+      const c = x.kind === 'fav' ? '#4ade80' : (x.kind === 'adv' ? '#f87171' : '#fbbf24');
+      const ic = x.kind === 'add' ? '➕' : (x.kind === 'fav' ? '🎯' : '🛑');
+      return `<span style="color:${c}">${ic} ${esc(x.name)} ${num(x.price)} (${pct(x.dist)})</span>`;
+    });
+    if (lv.length) out.push(`<span style="color:#64748b">현재 ${num(k.px)}${k.px_src === '1h' ? '(1H 종가)' : ''} · ROI ${pct(k.roi)}</span> · ` + lv.join(' · ') +
+      (k.force_sl_off && !(k.levels || []).some(x => x.kind === 'add') ? ' <span style="color:#f59e0b">· 강제손절 꺼짐·남은 추가 단계 없음</span>' : ''));
+    const C = k.chart;
+    if (C) {
+      const up = (C.bull || []).map(esc).join('·'), dn = (C.bear || []).map(esc).join('·');
+      out.push(`<span style="color:#64748b" title="차트 근거는 방향 확률을 못 맞춘다(과거 검증 47~51%) — 확률에 섞지 않고 참고로만">차트(참고):</span> ` +
+        (up ? `<span style="color:#4ade80">▲ ${up}</span> ` : '') + (dn ? `<span style="color:#f87171">▼ ${dn}</span> ` : '') +
+        `<span style="color:#94a3b8">24h ${C.chg24 == null ? '—' : pct(C.chg24)} · 7일 ${C.chg7d == null ? '—' : pct(C.chg7d)}</span>`);
+    }
+    return out.join('<br>');
+  }
+
   function noteHtml(n) {
     if (!n) return '';
     return `<span style="color:#94a3b8">${ago(n.at)}</span> <span style="color:#c4b5fd">${esc(n.title)}</span>` +
@@ -53,6 +84,8 @@
       const notes = (d.notes || {})[sid] || [];
       const m = tr.dataset.fam === 'pumpflip' ? mgr[`${tr.dataset.sym}:${tr.dataset.side}`] : null;
       const lines = [];
+      const rk = riskHtml((d.risk || {})[sid]);
+      if (rk) lines.push(rk);
       if (m) lines.push(mgrText(m));
       // 목록이 5초마다 다시 그려지므로 접는 칸 대신 최근 2건을 바로 보여준다
       notes.slice(0, 2).forEach((n, i) => lines.push((i ? '<span style="color:#475569">↳</span> ' : '📨 ') + noteHtml(n)));
@@ -103,5 +136,5 @@
     window.activityRowHtml = activityRowHtml;
     document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStrategyActivity(); });
   }
-  if (typeof module !== 'undefined') module.exports = { mgrText, activityRowHtml };
+  if (typeof module !== 'undefined') module.exports = { mgrText, activityRowHtml, riskHtml };
 })();

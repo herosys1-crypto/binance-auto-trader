@@ -7,6 +7,7 @@
     → notes: {인스턴스 id: [{at, title, line, ok}] 최근 3건(7일)} — notifications 표(텔레그램 보낸 기록) 그대로
       mgr:   급등 정점 관리 현황판(pumpmgr:board) 줄 — 화면이 실주문 인스턴스(가족 pumpflip)와 종목·방향으로 맞춘다
       shadow: 인스턴스가 없는 그림자 가족의 열린 가상 포지션 + 그 종목이 들어간 최근 그림자 알림 한 줄
+      risk:  📊 Fix 518 포지션 위험 막대 — 유리 목표 vs 불리 한계 먼저 닿을 확률(거리 공식·장세 범위) + 추가·청산 가격 칸 + 차트 표시
 """
 from __future__ import annotations
 
@@ -104,7 +105,7 @@ def strategy_activity(ids: str | None = Query(None), db: Session = Depends(get_d
     from app.models.pump_flip_trade import PumpFlipTrade
     from app.models.strategy_instance import StrategyInstance
 
-    res: dict = {"notes": {}, "mgr": [], "shadow": [], "at": datetime.now(timezone.utc).isoformat()}
+    res: dict = {"notes": {}, "mgr": [], "shadow": [], "risk": {}, "at": datetime.now(timezone.utc).isoformat()}
     want = parse_ids(ids)
     if want:
         own = [i for (i,) in db.execute(select(StrategyInstance.id).where(
@@ -120,6 +121,10 @@ def strategy_activity(ids: str | None = Query(None), db: Session = Depends(get_d
             rows = db.execute(select(sub.c.sid, sub.c.title, sub.c.body, sub.c.created_at, sub.c.send_status)
                               .where(sub.c.rn <= NOTES_PER_ID).order_by(sub.c.created_at.desc())).all()
             res["notes"] = {str(k): v for k, v in group_notes(rows).items()}
+            try:
+                res["risk"] = position_risks(db, own)
+            except Exception as e:  # noqa: BLE001 — 막대가 실패해도 알림 줄은 보인다
+                logger.warning("[strategy-activity] 위험 막대 실패: %s", type(e).__name__)
 
     r = None
     try:
@@ -162,3 +167,100 @@ def strategy_activity(ids: str | None = Query(None), db: Session = Depends(get_d
                 break
         res["shadow"].append(item)
     return res
+
+
+CHART_TTL = 900            # 차트 표시 캐시 15분 (1H 봉 마감보다 촘촘할 필요 없음)
+CHART_MAX_FETCH = 12       # 한 번 조회에 새로 받는 종목 수 상한 (IP 무게 보호)
+
+
+def _chart(r, sym: str, budget: list[int]) -> dict | None:
+    """종목 차트 표시 — Redis 15분 캐시, 없으면 공개 1H klines 720개(무게 5) · IP 차단 중이면 안 받음."""
+    from app.services import position_risk as PR
+    key = f"posrisk:chart:{sym}"
+    if r is not None:
+        v = _redis_json(r, key)
+        if isinstance(v, dict):
+            return v
+    if budget[0] <= 0:
+        return None
+    try:
+        import app.integrations.binance.client as C
+        if C.get_ip_ban_remaining_sec() > 0:
+            return None
+        budget[0] -= 1
+        now = int(datetime.now(timezone.utc).timestamp() * 1000)
+        raw = C.BinanceClient(api_key="", api_secret="", is_testnet=False).get_klines(symbol=sym, interval="1h", limit=721)
+        rows = []
+        for x in raw or []:
+            t = int(x[0])
+            if t + PR.H1 <= now:
+                rows.append({"t": t, "o": float(x[1]), "h": float(x[2]), "l": float(x[3]), "c": float(x[4]), "qv": float(x[7])})
+        out = PR.chart_flags(rows)
+        if out is None and rows:                                  # 봉이 모자라 지표는 못 내도 현재가 대체값은 남긴다 (pair 검토)
+            out = {"bull": [], "bear": [], "chg24": None, "chg7d": None, "t": rows[-1]["t"] + PR.H1, "c": rows[-1]["c"]}
+        if out is not None and r is not None:
+            r.setex(key, CHART_TTL, json.dumps(out))
+        return out
+    except Exception:  # noqa: BLE001 — 표시용
+        return None
+
+
+def position_risks(db: Session, ids: list[int]) -> dict:
+    """보유 중인 인스턴스마다 위험 막대 자료 (읽기 전용)."""
+    from app.models.strategy_instance import StrategyInstance
+    from app.models.strategy_stage_plan import StrategyStagePlan
+    from app.models.strategy_template import StrategyTemplate
+    from app.services import position_risk as PR
+    from app.services.auto_family_registry import family_for
+    from app.services.mark_price_cache import get_mark_prices_bulk
+    insts = db.execute(select(StrategyInstance).where(StrategyInstance.id.in_(ids),
+                                                      StrategyInstance.current_position_qty != 0)).scalars().all()
+    if not insts:
+        return {}
+    marks = {}
+    try:
+        marks = {k.upper(): float(v) for k, v in get_mark_prices_bulk([s.symbol for s in insts]).items()}
+    except Exception:  # noqa: BLE001
+        marks = {}
+    plans: dict[int, list[tuple[int, float | None]]] = {}
+    for p in db.execute(select(StrategyStagePlan).where(StrategyStagePlan.strategy_instance_id.in_([s.id for s in insts]),
+                                                        StrategyStagePlan.is_enabled.is_(True), StrategyStagePlan.is_triggered.is_(False))
+                        .order_by(StrategyStagePlan.stage_no)).scalars():
+        lst = plans.setdefault(p.strategy_instance_id, [])
+        if len(lst) < 2:
+            lst.append((p.stage_no, float(p.trigger_price) if p.trigger_price else None))
+    tpls = {t.id: t for t in db.execute(select(StrategyTemplate).where(
+        StrategyTemplate.id.in_({s.strategy_template_id for s in insts}))).scalars()}
+    r = None
+    try:
+        from app.core.redis_client import get_redis_client
+        r = get_redis_client()
+    except Exception:  # noqa: BLE001
+        r = None
+    budget = [CHART_MAX_FETCH]
+    out: dict = {}
+    for s in insts:
+        chart = _chart(r, s.symbol, budget)
+        px = marks.get(s.symbol.upper()) or (chart or {}).get("c")          # 표시가 없으면 마지막 1H 종가
+        avg = float(s.avg_entry_price or 0)
+        if not px or avg <= 0:
+            continue
+        tpl = tpls.get(s.strategy_template_id)
+        fam = family_for(strategy_type=getattr(tpl, "strategy_type", None), template_name=getattr(tpl, "name", None),
+                         entry_origin=getattr(s, "entry_origin", None))
+        pf_tp = pf_sl = None
+        if fam is not None and fam.key == "pumpflip" and r is not None:
+            st = _redis_json(r, f"pumpflip:state:{s.symbol}")
+            if isinstance(st, dict) and st.get("mode") == s.side:
+                pf_tp, pf_sl = st.get("tp"), st.get("sl")
+        lv = PR.levels_for(s.side, px, avg, s.leverage,
+                           tp1_roi=float(s.tp1_pct_override) if s.tp1_pct_override is not None else None,
+                           force_sl_on=s.force_sl_enabled_override,
+                           force_sl_roi=float(s.force_sl_roi_override) if s.force_sl_roi_override is not None else None,
+                           liq=float(s.liquidation_price) if s.liquidation_price else None,
+                           next_stages=plans.get(s.id, []), pf_tp=pf_tp, pf_sl=pf_sl)
+        out[str(s.id)] = {"px": px, "avg": avg, "roi": round((px / avg - 1) * (1 if s.side == "LONG" else -1) * s.leverage * 100, 1),
+                          "levels": lv, "risk": PR.risk_for(s.side, px, lv), "chart": chart,
+                          "px_src": "mark" if marks.get(s.symbol.upper()) else "1h",
+                          "force_sl_off": s.force_sl_enabled_override is False}
+    return out
