@@ -1117,6 +1117,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="11,26,41,56"),
         id="pump_flip_add", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 515 (2026-12-07 사장님 「그림자 가족으로 개발 진행해줘」): 장기 하락 뒤 급등 초입 LONG 일봉 그림자 — 주문 없음.
+    #   :09 :24 :39 :54. 끄기 = prepump_mode = off.
+    def _prepump_long():
+        from app.workers.prepump_long_worker import run_prepump_long_once
+        run_prepump_long_once()
+    scheduler.add_job(
+        guarded_job("prepump_long", 600, _prepump_long),
+        trigger=CronTrigger(minute="9,24,39,54"),
+        id="prepump_long", replace_existing=True, max_instances=1, coalesce=True,
+    )
 
     # 🏔 Fix 475 (2026-10-21 사장님 「a b로 해줘」): 시총·유통 비율 캐시 — 공개 CoinGecko 8쪽(키 없음, 거래소 IP 무게 0)
     #   → Redis coin:mcap:v1 (3일). 정상 추세 눌림 LONG(대형) 이 시총 10억$ 이상만 본다. 매일 KST 08:50 + 시작 90초 뒤 한 번.
