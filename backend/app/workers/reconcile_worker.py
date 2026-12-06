@@ -52,6 +52,19 @@ RECONCILE_LOCK_KEY = "lock:reconcile_worker"
 RECONCILE_LOCK_TTL = 60  # 한 사이클 최대 60초 (정상 30초 cycle 의 2배 헤드룸)
 
 
+def _record_external_close(db, client, strategy) -> None:
+    """💥 Fix 513: 외부 청산 손익 기록 (예외는 삼킨다 — STOPPED 처리를 막지 않는다)."""
+    try:
+        from app.core.api_backoff import is_account_banned
+        if is_account_banned(strategy.exchange_account_id):   # 계정 API 차단 중이면 조회하지 않는다 (요구 3 · Gemini 심판)
+            logger.info("[Fix513] #%s 계정 차단 중 — 외부 청산 손익 조회 건너뜀", strategy.id)
+            return
+        from app.services.external_close_pnl import record_external_close_pnl
+        record_external_close_pnl(db, client, strategy, now_ms=int(datetime.now(timezone.utc).timestamp() * 1000))
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("[Fix513] #%s 외부 청산 손익 기록 건너뜀: %s", getattr(strategy, "id", "?"), type(_e).__name__)
+
+
 def run_position_reconcile_once(decrypt_func) -> None:
     try:
         redis_client = get_redis_client()
@@ -236,6 +249,9 @@ def _do_reconcile(decrypt_func) -> None:
                     # *_OPEN orphan 자동 정리 — 1~10단계 + TP 1~10 PARTIAL.
                     # 2026-05-14 Phase 1 centralize: OPEN_LIKE_FOR_ORPHAN_CHECK 사용.
                     if strategy.status in OPEN_LIKE_FOR_ORPHAN_CHECK:
+                        # 💥 Fix 513 (2026-12-07 사장님 「강제청산 손익 기록 결함 고쳐줘」): STOPPED 로 바꾸기 전에
+                        #   거래소 강제청산·앱 청산 체결(우리 Order 아님) 손익을 realized_pnl 에 더한다. 실패해도 STOPPED 는 진행.
+                        _record_external_close(db, client, strategy)
                         # 🌟 2026-06-18 사장님 critical: realized_pnl_sync_worker 가 매 1분 = Binance trades 동기화 = OK!
                         # 사장님 ESPORTSUSDT #182 = Binance +30.26 USDT (= But DB = +15.21 = silent bug 발견!)
                         # = 신 fix: STOPPED 마킹 시 = Telegram 사장님 안내 (= "Binance 실제 손익 확인!")
@@ -334,6 +350,8 @@ def _do_reconcile(decrypt_func) -> None:
                     or strategy.status in OPEN_LIKE_FOR_ORPHAN_CHECK
                 ):
                     _is_stopping = strategy.status == "STOPPING"
+                    if not _is_stopping:
+                        _record_external_close(db, client, strategy)  # 💥 Fix 513 (위와 같음 · STOPPING 은 우리 주문으로 이미 기록)
                     db.add(RiskEvent(
                         strategy_instance_id=strategy.id,
                         event_type="RECONCILE_FLAT_POSITION_CLEANUP",
