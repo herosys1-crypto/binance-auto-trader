@@ -60,6 +60,11 @@ FAMS: dict[str, Fam] = {
     "1h": Fam("1h", "1h", H1, "pumpflip1h", "shadow1h", (("rise48", 1.5), ("long_max_dip", 0.30), ("short_min_drop", 0.12)), "armed", 150, None),
     # Fix 512: 일봉 LONG 은 dip 대신 brk(돌파 봉이 hi7 위 8% 초과 마감이면 안 함) — 일봉에선 dip 30% 가 좋은 LONG 을 더 버린다
     "1d": Fam("1d", "1d", D1, "pumpflip1d", "shadow1d", (("long_max_dip", 0.0), ("long_max_brk", 0.08)), "all", 130, (0, 1)),
+    # 🧪 Fix 514 (2026-12-07 사장님 「둘 다 그림자로 만들어줘고 로직을 만들어 준비해줘」): 4시간봉 조건 완화 그림자.
+    #   180일 재생 scripts/entry_condition_study/pump_add_study_2026_12_07.py — 상승 ×1.5 · RSI 75 · 밴드 폭 0.8 = 진입 67 → 136,
+    #   합계 +921 → +1,155 (두 반기 +). LONG dip 30% 는 실주문 4H 와 같게. 값은 Claude가 정함. 감시 종목 = 4H 실주문 가족 무장 그대로.
+    "4hx": Fam("4hx", "4h", W.H4, "pumpflip4hx", "shadow4x",
+               (("rise48", 1.5), ("rsi", 75.0), ("width", 0.8), ("long_max_dip", 0.30)), "armed4h", 150, None),
 }
 LIVE_MODES_IGNORED = ("on",)   # 표시용 — "on" 도 그림자
 
@@ -180,7 +185,9 @@ def run_family(fam_name: str) -> dict:
         now = W._now_ms()
         dec = lambda k: k.decode() if isinstance(k, bytes) else k
         try:
-            if fam.universe == "armed":
+            if fam.universe == "armed4h":                 # Fix 514: 4H 실주문 가족이 이미 건 무장 키를 그대로 (티커 재조회 없음)
+                watch = {dec(k).split(":", 2)[2] for k in r.scan_iter("pumpflip:arm:*")}
+            elif fam.universe == "armed":
                 tickers = bc.get_24hr_ticker()
                 for sym in W._armed_from_tickers(tickers if isinstance(tickers, list) else []):
                     r.setex(_k(fam, "arm", sym), ARM_TTL, "1")
@@ -189,7 +196,8 @@ def run_family(fam_name: str) -> dict:
                 watch = _universe_all(r, fam, bc)
         except Exception as e:                           # noqa: BLE001 — 새 감시만 건너뛰고 상태 종목은 계속
             stat["skipped"] = f"universe:{type(e).__name__}"
-            watch = {dec(k).split(":", 2)[2] for k in r.scan_iter(f"{fam.prefix}:arm:*")} if fam.universe == "armed" else set()
+            arm_pat = "pumpflip:arm:*" if fam.universe == "armed4h" else f"{fam.prefix}:arm:*"
+            watch = {dec(k).split(":", 2)[2] for k in r.scan_iter(arm_pat)} if fam.universe in ("armed", "armed4h") else set()
         stated = {dec(k).split(":", 2)[2] for k in r.scan_iter(f"{fam.prefix}:state:*")}
 
         def _load(sym):

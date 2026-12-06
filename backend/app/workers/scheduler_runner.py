@@ -1107,6 +1107,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="6,21,36,51"),
         id="pump_flip_tf", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 514 (2026-12-07 사장님 「둘 다 그림자로 만들어줘고 로직을 만들어 준비해줘」): 급등 정점 SHORT 한 번 추가(2~3배) 그림자 — 주문 없음.
+    #   :11 :26 :41 :56. 끄기 = pumpflip_add_mode = off. (조건 완화 4H 그림자는 위 pump_flip_tf 의 4hx 가족 · 끄기 pumpflip4hx_mode)
+    def _pump_flip_add():
+        from app.workers.pump_flip_add_worker import run_pump_flip_add_once
+        run_pump_flip_add_once()
+    scheduler.add_job(
+        guarded_job("pump_flip_add", 300, _pump_flip_add),
+        trigger=CronTrigger(minute="11,26,41,56"),
+        id="pump_flip_add", replace_existing=True, max_instances=1, coalesce=True,
+    )
 
     # 🏔 Fix 475 (2026-10-21 사장님 「a b로 해줘」): 시총·유통 비율 캐시 — 공개 CoinGecko 8쪽(키 없음, 거래소 IP 무게 0)
     #   → Redis coin:mcap:v1 (3일). 정상 추세 눌림 LONG(대형) 이 시총 10억$ 이상만 본다. 매일 KST 08:50 + 시작 90초 뒤 한 번.
