@@ -971,8 +971,10 @@ async function refreshStrategies() {
         <td class="num">${qty}</td>
         <td class="num">${pnl}</td>
         <td>${stopBtn}</td>
-      </tr>${showBinanceCompare ? _binanceCompareRow(s) : ''}`;
+      </tr>${showBinanceCompare ? _binanceCompareRow(s) : ''}${(!isTerminal && typeof activityRowHtml === 'function') ? activityRowHtml(s) : ''}`;
     }).join('');
+    // 📨 Fix 517: 인스턴스 줄 아래 최근 텔레그램·진행 (60초에 한 번 조회, 다시 그릴 땐 마지막 값)
+    if (typeof loadStrategyActivity === 'function') loadStrategyActivity();
     // 🩹 Fix 395: 상한에 걸린 나머지는 버튼으로 (한 번에 다 그리면 브라우저가 멈춘다).
     if (_hiddenByCap > 0) {
       tbody.insertAdjacentHTML('beforeend',

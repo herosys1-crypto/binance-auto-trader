@@ -14,6 +14,7 @@ from app.api.v1.ema_pullback import router as ema_pullback_router  # 🗓 Fix 42
 from app.api.v1.ichikijun_lab import router as ichikijun_lab_router  # 🗾 Fix 465 일목 기준선 변형 실험실 순위표
 from app.api.v1.strategy_council import router as strategy_council_router  # 🧑‍⚖️ Fix 430 전략 운영팀 성적표
 from app.api.v1.pump_flip import router as pump_flip_router  # 🧪 Fix 500 급등 정점 그림자 현황
+from app.api.v1.strategy_activity import router as strategy_activity_router  # 📨 Fix 517 인스턴스 알림·진행
 from app.api.v1.strategy_suggestions import router as strategy_suggestions_router  # 🌟 v132 전략 제안!
 from app.api.v1.suggestion_profiles import router as suggestion_profiles_router  # 🌟 v132 프로필!
 from app.api.v1.analysis import router as analysis_router  # 🌟 v133c 심볼/전략 상세 분석!
@@ -47,6 +48,7 @@ api_router.include_router(ema_pullback_router)  # 🗓 Fix 424
 api_router.include_router(ichikijun_lab_router)  # 🗾 Fix 465
 api_router.include_router(strategy_council_router)  # 🧑‍⚖️ Fix 430
 api_router.include_router(pump_flip_router)  # 🧪 Fix 500
+api_router.include_router(strategy_activity_router)  # 📨 Fix 517
 api_router.include_router(strategy_suggestions_router)  # 🌟 v132 전략 제안!
 api_router.include_router(suggestion_profiles_router)  # 🌟 v132 제안 프로필!
 api_router.include_router(analysis_router)  # 🌟 v133c 심볼/전략 상세 분석!
