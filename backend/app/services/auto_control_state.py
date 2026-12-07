@@ -158,6 +158,11 @@ def build(db: Any) -> dict:
     halt_val = vals.get(halt.key)
     halted = halt_val is None or str(halt_val).strip().lower() not in OFF_WORDS
 
+    try:                                    # 🗄 Fix 528: 보관(사용 안 함) 줄 — 목록이 손상이면 화면에 알리고 보관 없음으로 그린다(막는 판정은 생성 관문이 fail-closed)
+        from app.services.strategy_shelf import read as _shelf_read
+        shelf, shelf_err = _shelf_read(db), None
+    except Exception as e:  # noqa: BLE001
+        shelf, shelf_err = set(), f"보관 목록 읽기 실패: {type(e).__name__}"
     out_panels = []
     order = line_order()                    # 🗂 Fix 381: 한 줄씩 순서대로
     # 🙈 Fix 505: 감춘 기존 로직(Fix 499)이 돌리는 줄 표시 — 「기존 로직 · 실행 안 함」
@@ -213,6 +218,7 @@ def build(db: Any) -> dict:
             "watch_line": _watch_line if p.fam == "pumpflip" else None,
             "order": order.get(line_id(p), (999, SECTION_REST))[0],
             "section": order.get(line_id(p), (999, SECTION_REST))[1],
+            "shelved": line_id(p) in shelf,
         })
     out_panels.sort(key=lambda x: (x["order"], x["label"]))
 
@@ -224,15 +230,18 @@ def build(db: Any) -> dict:
         "globals": [_ctl_dict(c, vals) for c in global_ctls()],
         "shared_rule": [_ctl_dict(c, vals) for c in _shared_rule_ctls()],
         "panels": out_panels,
+        "shelf": sorted(shelf),
+        "shelf_error": shelf_err,
         "detectors": [{"job": j, "note": n} for j, n in DETECTORS],
         "groups": list(GROUPS),
         "sections": [s for s, _ids in LINE_ORDER] + [SECTION_REST],
         "count_error": count_err,
-        "summary": {
-            "on": sum(1 for p in out_panels if p["state"] == "on"),
-            "shadow": sum(1 for p in out_panels if p["state"] == "shadow"),
-            "off": sum(1 for p in out_panels if p["state"] == "off"),
-            "total": len(out_panels),
+        "summary": {                        # 🗄 Fix 528: 숫자는 사용 중인 줄만 (보관 줄은 shelved)
+            "on": sum(1 for p in out_panels if p["state"] == "on" and not p["shelved"]),
+            "shadow": sum(1 for p in out_panels if p["state"] == "shadow" and not p["shelved"]),
+            "off": sum(1 for p in out_panels if p["state"] == "off" and not p["shelved"]),
+            "total": sum(1 for p in out_panels if not p["shelved"]),
+            "shelved": sum(1 for p in out_panels if p["shelved"]),
             "entered_today": sum(today.values()),
             "live_now": sum(live.values()),
         },
@@ -255,6 +264,12 @@ def apply(db: Any, changes: dict[str, Any], *, user_id: int | None = None) -> di
         raise ValueError(f"관제실에서 다룰 수 없는 설정입니다: {', '.join(sorted(unknown)[:5])}")
 
     cleaned = {k: wl[k].clean(v) for k, v in changes.items()}      # 여기서 ValueError → 저장 전 중단
+    # 🗄 Fix 528: 보관(사용 안 함)된 줄의 켜기 칸은 바꾸지 않는다 — 먼저 「다시 사용」. 목록을 못 읽으면 저장하지 않는다.
+    from app.services.strategy_shelf import shelved_gate_keys
+    locked = shelved_gate_keys(db)
+    hit = sorted(k for k in cleaned if k in locked)
+    if hit:
+        raise ValueError(f"보관(사용 안 함)된 전략의 켜기 칸은 바꿀 수 없습니다 — 먼저 「다시 사용」: {', '.join(locked[k] for k in hit[:5])}")
 
     from app.services.system_settings_service import SystemSettingsService
     svc = SystemSettingsService(db)

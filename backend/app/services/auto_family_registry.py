@@ -261,7 +261,15 @@ def check(db, *, strategy_type: str | None, template_name: str | None, entry_ori
           lock: bool = False) -> AutoFamily | None:
     """한도가 찼으면 ValueError. 통과하면 가족(사람 전략 = None)을 돌려준다."""
     fam = family_for(strategy_type=strategy_type, template_name=template_name, entry_origin=entry_origin, created_at=created_at)
-    if fam is None or not enabled(db):
+    if fam is None:
+        return fam
+    # 🗄 Fix 528 (2026-12-08 사장님 「사용하지 않을 전략은 완전히 off 상태로 별도로 관리」): 보관(사용 안 함)된 가족은 하루 한도보다 먼저 막는다.
+    #   한도 끄기(auto_daily_limit_enabled=0)와 무관 · 보관 목록을 못 읽으면 막는다(fail-closed) · 사람 전략(fam None)은 위에서 통과.
+    from app.services.strategy_shelf import is_shelved
+    if is_shelved(db, fam.key):
+        logger.info("[%s] ⛔ %s %s 차단 — 보관(사용 안 함)", FIX, fam.label, where)
+        raise ValueError(f"⛔ [{BLOCK_TAG}] {fam.label} 보관(사용 안 함) 전략 — {where} 차단 (관제실 「🗄 사용 안 함」에서 「다시 사용」)")
+    if not enabled(db):
         return fam
     cap = daily_max(db, fam.key)
     if lock and not _try_family_lock(db, fam.key):

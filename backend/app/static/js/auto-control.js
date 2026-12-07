@@ -5,6 +5,10 @@
  *    → 전략 한 줄씩(번호 = 서버 auto_control.LINE_ORDER) · 줄을 누르면 그 아래로 설정이 펼쳐진다 · 펼친 줄은 기억한다.
  * 🔘 Fix 383 (2026-09-19 사장님) — "전체 켜고 끄기도 좋은데 각각 자동매매에서도 켜고 끄는 기능을 만들어줘"
  *    → 각 줄 오른쪽에 바로 켜기/끄기 칸 · 각 묶음 제목에 「이 묶음 끄기」「그림자로」 (켜기 일괄 없음 · 게이트는 건드리지 않음).
+ * 🗄 Fix 528 (2026-12-08 사장님) — "사용하지 않을 전략은 완전히 off 상태로 별도로 관리하고 사용가능한 전략만 자동매매 전략에 남겨두고
+ *    전체사용유무를 관리 … 모두 사용으로 on을 해도 개별적으로 off 해서 관리할수 있어야 해"
+ *    → 맨 위 「전체 사용」(= 전면 중단 스위치) · 줄마다 「사용」(켜기 칸) · 줄 펼침의 「🗄 보관」 → 맨 아래 「사용 안 함」 칸.
+ *      전체를 켜도 끈 줄·보관 줄은 그대로 꺼져 있다. 다시 사용은 목록으로만 돌아오고 켜기 칸은 끔 그대로.
  *
  * 규칙 (Fix 374 그대로):
  *  · 이 화면은 설정만 바꾼다. 주문·청산은 없다.
@@ -73,16 +77,19 @@ function render() {
     `전략 ${s.summary.total}개 · 한 줄씩 순서대로 · 줄을 누르면 설정이 펼쳐집니다 · 갱신 ${
       new Date(s.generated_at).toLocaleTimeString('ko-KR')}` + (s.count_error ? ' · ⚠ 건수 집계 실패' : '');
 
+  const exempt = s.panels.filter(p => !p.shelved && p.state === 'on' && p.halt_exempt).map(p => p.label);
   document.getElementById('status').innerHTML = s.halted
     ? `<div class="status halted">
-         <div><div class="big">⛔ 자동매매 전면 중단 중</div>
+         <div><div class="big">⛔ 자동매매 전체 사용: 끔 (전면 중단)</div>
            <div class="muted">사람이 만든 전략만 주문합니다${s.halt_reason ? ' · ' + esc(s.halt_reason) : ''}.
-             재개해도 아래에서 <b>실주문 ON</b> 인 전략만 주문합니다.</div></div>
-         <button class="btn btn-go" onclick="setHalt(false)">▶ 자동매매 재개</button>
+             ${exempt.length ? '예외로 도는 전략: <b>' + exempt.map(esc).join(', ') + '</b> · ' : ''}
+             전체를 켜도 아래에서 <b>사용(실주문 ON)</b> 으로 둔 전략만 주문하고, 끈 전략·🗄 보관 전략은 그대로 꺼져 있습니다.</div></div>
+         <button class="btn btn-go" onclick="setHalt(false)">▶ 전체 사용 켜기</button>
        </div>`
     : `<div class="status running">
-         <div class="big">▶ 자동매매 허용 중 — 실주문 ON ${s.summary.on}개가 주문합니다</div>
-         <button class="btn btn-danger" onclick="setHalt(true)">⛔ 전면 중단</button>
+         <div><div class="big">▶ 자동매매 전체 사용: 켬 — 실주문 ON ${s.summary.on}개가 주문합니다</div>
+           <div class="muted">개별로 끈 전략·🗄 보관 전략은 전체 사용과 상관없이 꺼져 있습니다.</div></div>
+         <button class="btn btn-danger" onclick="setHalt(true)">⛔ 전체 사용 끄기</button>
        </div>`;
 
   document.getElementById('ks').innerHTML = (s.kill_switches || []).length
@@ -93,7 +100,7 @@ function render() {
   const c = s.summary;
   document.getElementById('summary').innerHTML = [
     ['실주문 ON', c.on, 'var(--on)'], ['그림자', c.shadow, 'var(--shadow)'], ['끔', c.off, 'var(--off)'],
-    ['오늘 진입', c.entered_today, ''], ['지금 보유', c.live_now, ''],
+    ['오늘 진입', c.entered_today, ''], ['지금 보유', c.live_now, ''], ['🗄 보관', c.shelved || 0, 'var(--off)'],
   ].map(([l, v, col]) => `<span class="chip">${l} <b style="${col ? 'color:' + col : ''}">${v}</b></span>`).join('');
 
   const q = (document.getElementById('q').value || '').trim().toLowerCase();
@@ -104,7 +111,7 @@ function render() {
 
   let html = globalItem();
   (s.sections || []).forEach(sec => {
-    const list = s.panels.filter(p => p.section === sec).filter(match);
+    const list = s.panels.filter(p => p.section === sec && !p.shelved).filter(match);
     const shared = sec.startsWith('⑤') && !onlyOn && (!q || '공용 규칙 가족'.includes(q) ||
       (s.shared_rule || []).some(x => (x.key + x.label).toLowerCase().includes(q)));
     if (!list.length && !shared) return;
@@ -119,6 +126,8 @@ function render() {
     if (shared) html += sharedRuleItem();
   });
   if (!onlyOn && !q) html += detectorItem();
+  if (!onlyOn) html += shelfItems(match);
+  if (s.shelf_error) html = `<div class="ks">⚠ ${esc(s.shelf_error)} — 보관 전략도 목록에 보입니다. 생성 관문은 이 동안 자동 전략을 막습니다.</div>` + html;
   document.getElementById('list').innerHTML = html ||
     '<div class="muted" style="padding:12px">조건에 맞는 전략이 없습니다.</div>';
   syncSaveBar();
@@ -174,8 +183,59 @@ function item(p) {
         ${main ? `<div class="fields">${main}</div>` : ''}
         ${gates.length ? `<div class="sub">진입 전 확인 (게이트)</div><div class="fields">${gates.map(x => ctlField(x)).join('')}</div>` : ''}
         ${rest.length ? `<div class="sub">세부 값</div><div class="fields">${rest.map(x => ctlField(x)).join('')}</div>` : ''}
+        <div class="row" style="margin-top:8px"><button class="btn mini-btn" onclick="event.stopPropagation(); shelfAct('${esc(p.id)}', 'archive')"
+          title="켜기 칸을 끔으로 바꾸고 맨 아래 「사용 안 함」 칸으로 옮깁니다. 열린 포지션은 그대로 관리됩니다.">🗄 사용 안 함으로 보관</button></div>
       </div>
     </div>`;
+}
+
+/** 🗄 Fix 528: 맨 아래 「사용 안 함(보관)」 칸 — 접힌 한 줄씩, 「다시 사용」만. */
+function shelfItems(match) {
+  const list = STATE.panels.filter(p => p.shelved).filter(match);
+  const id = 'L__shelf';
+  const open = OPEN.has(id) ? ' open' : '';
+  return `<div class="sec-title"><span>🗄 사용 안 함 (보관) <span class="muted">${list.length}개 · 완전히 꺼짐 · 새 전략을 만들지 않음</span></span></div>
+    <div class="item${open}" id="${id}">
+      <div class="line" onclick="toggleItem('${id}')" role="button">
+        <span class="no">·</span><span class="badge b-off">보관</span>
+        <span class="name">보관된 전략 ${list.length}개</span><span class="mini">누르면 목록 · 「다시 사용」은 켜기 칸이 끔인 채로 돌아갑니다</span>
+        <span class="quick"></span><span class="arrow">▼</span>
+      </div>
+      <div class="drop">${list.length ? `<table class="det">${list.map(p => `<tr>
+          <td>${esc(p.label)}${p.live ? ` <span class="muted">· 보유 ${p.live}</span>` : ''}</td>
+          <td class="keyref">${esc(p.id)}</td>
+          <td><button class="btn mini-btn" onclick="shelfAct('${esc(p.id)}', 'restore')">↩ 다시 사용</button></td></tr>`).join('')}</table>`
+        : '<div class="muted">보관된 전략이 없습니다. 쓰지 않는 전략은 줄을 펼쳐 「🗄 사용 안 함으로 보관」 또는 전체 설정의 「꺼진 전략 모두 보관」.</div>'}</div>
+    </div>`;
+}
+
+async function shelfAct(id, action) {
+  const p = STATE.panels.find(x => x.id === id);
+  const name = p ? p.label : id;
+  const text = action === 'archive'
+    ? `「${name}」 을(를) 사용 안 함으로 보관합니다.\n\n켜기 칸을 끔으로 바꾸고(그림자 기록도 멈춤) 새 전략을 만들지 않습니다.\n열린 포지션은 그대로 관리됩니다.${p && p.live ? '\n지금 보유 ' + p.live + '건' : ''}\n\n계속할까요?`
+    : `「${name}」 을(를) 사용 목록으로 되돌립니다.\n켜기 칸은 끔 그대로입니다 — 쓰려면 줄에서 따로 켜세요.`;
+  if (!confirm(text)) return;
+  try {
+    await api('/auto-control/shelf', { method: 'POST', body: JSON.stringify({ id, action }) });
+    msg(action === 'archive' ? `🗄 ${name} 보관했습니다` : `↩ ${name} — 사용 목록으로 (켜기 칸은 끔)`, 'ok');
+    await load();
+  } catch (e) {
+    msg('❌ ' + e.message, 'err');
+  }
+}
+
+async function shelfArchiveOff() {
+  const offs = STATE.panels.filter(p => !p.shelved && p.state === 'off').map(p => p.order + '. ' + p.label);
+  if (!offs.length) { msg('꺼진 전략이 없습니다', 'ok'); return; }
+  if (!confirm(`지금 꺼진 전략 ${offs.length}개를 모두 「사용 안 함」으로 보관합니다 (켜진·그림자 전략은 그대로):\n\n${offs.join('\n')}\n\n계속할까요?`)) return;
+  try {
+    const out = await api('/auto-control/shelf/archive-off', { method: 'POST' });
+    msg(`🗄 ${out.archived.length}개 보관했습니다`, 'ok');
+    await load();
+  } catch (e) {
+    msg('❌ ' + e.message, 'err');
+  }
 }
 
 function globalItem() {
@@ -190,7 +250,10 @@ function globalItem() {
       </div>
       <div class="drop">
         <div class="fields">${STATE.globals.map(x => ctlField(x)).join('')}</div>
-        <div class="sub">한꺼번에 (켜기 일괄은 없습니다)</div>
+        <div class="sub">🗄 사용 안 함 정리</div>
+        <div class="row"><button class="btn" onclick="shelfArchiveOff()">꺼진 전략 모두 보관</button>
+          <span class="muted">꺼진 전략만 맨 아래 「사용 안 함」 칸으로 옮깁니다 — 켜진·그림자 전략은 그대로</span></div>
+        <div class="sub">한꺼번에 (켜기 일괄은 없습니다 · 보관 전략은 건너뜀)</div>
         <div class="row">${groups.map(g => `<span class="muted">${esc(g)}</span>
           <button class="btn" onclick="bulk('shadow', '${esc(g)}')">전부 그림자</button>
           <button class="btn" onclick="bulk('off', '${esc(g)}')">전부 끄기</button>`).join('<span style="width:10px"></span>')}</div>
@@ -254,7 +317,7 @@ function isSwitchable(p) {
 
 /** 묶음 한꺼번에 — 끄기(off) 또는 그림자(shadow)만. 저장은 아래 「💾 저장」으로 (켜기 일괄 없음). */
 function sectionSet(sec, target) {
-  const list = STATE.panels.filter(p => p.section === sec && isSwitchable(p));
+  const list = STATE.panels.filter(p => p.section === sec && !p.shelved && isSwitchable(p));
   let n = 0;
   list.forEach(p => {
     const c = p.gate;
@@ -398,12 +461,12 @@ async function save() {
 
 async function setHalt(halt) {
   if (!halt) {
-    const on = STATE.panels.filter(p => p.state === 'on').map(p => p.order + '. ' + p.label);
-    if (!confirm(`자동매매를 재개합니다.\n\n지금 실주문 ON 인 전략 ${on.length}개:\n${on.join('\n') || '(없음 — 재개해도 주문은 없습니다)'}\n\n계속할까요?`)) return;
+    const on = STATE.panels.filter(p => p.state === 'on' && !p.shelved).map(p => p.order + '. ' + p.label);
+    if (!confirm(`자동매매 전체 사용을 켭니다 (개별로 끈 전략·보관 전략은 그대로 꺼져 있습니다).\n\n지금 실주문 ON 인 전략 ${on.length}개:\n${on.join('\n') || '(없음 — 재개해도 주문은 없습니다)'}\n\n계속할까요?`)) return;
   }
   try {
     await api('/auto-control/halt', { method: 'POST', body: JSON.stringify({ halt: !!halt }) });
-    msg(halt ? '⛔ 전면 중단했습니다' : '▶ 자동매매를 재개했습니다', 'ok');
+    msg(halt ? '⛔ 전체 사용을 껐습니다 (전면 중단)' : '▶ 전체 사용을 켰습니다', 'ok');
     await load();
   } catch (e) {
     msg('❌ ' + e.message, 'err');

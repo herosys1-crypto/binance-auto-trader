@@ -107,8 +107,15 @@ def bulk(
     group = payload.get("group")
     changes: dict[str, str] = {}
     skipped: list[str] = []
+    from app.services.strategy_shelf import shelved_gate_keys     # 🗄 Fix 528: 보관 줄은 건너뜀 (그림자로 다시 켜지지 않게)
+    try:
+        locked = shelved_gate_keys(db)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"보관 목록을 읽지 못해 일괄 적용을 하지 않습니다: {type(e).__name__}") from None
     for p in panels():
         if p.gate is None or (group and p.group != group):
+            continue
+        if p.gate.key in locked:
             continue
         if p.gate.kind == "mode3":
             changes[p.gate.key] = target
@@ -127,3 +134,35 @@ def bulk(
         raise HTTPException(status_code=400, detail=str(e)) from None
     logger.warning("[Fix374] 일괄 %s (group=%s · %d칸 · user=%s)", target, group or "전체", out["changed"], user_id)
     return {**out, "skipped": skipped}
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 🗄 Fix 528 (2026-12-08 사장님 「사용하지 않을 전략은 완전히 off 상태로 별도로 관리하고 사용가능한 전략만 자동매매 전략에 남겨두고 …」)
+#   보관 = 켜기 칸 끔 + 「🗄 사용 안 함」 칸으로 · 다시 사용 = 목록에서만 뺌(켜기 칸은 끔 그대로 — 켜기는 줄에서 따로)
+# ══════════════════════════════════════════════════════════════════════
+@router.post("/shelf")
+def shelf(
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """`{"id": "<줄 id>", "action": "archive"|"restore"}`."""
+    from app.services import strategy_shelf as S
+    line = str((payload or {}).get("id") or "").strip()
+    action = str((payload or {}).get("action") or "").strip().lower()
+    if not line or action not in ("archive", "restore"):
+        raise HTTPException(status_code=400, detail="id 와 action(archive|restore) 이 필요합니다")
+    try:
+        return S.archive(db, line, user_id) if action == "archive" else S.restore(db, line, user_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+@router.post("/shelf/archive-off")
+def shelf_archive_off(db: Session = Depends(get_db), user_id: int = Depends(get_current_user_id)) -> dict:
+    """지금 꺼진 줄만 한꺼번에 보관 (켜진·그림자 줄은 그대로)."""
+    from app.services import strategy_shelf as S
+    try:
+        return S.archive_off(db, user_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
