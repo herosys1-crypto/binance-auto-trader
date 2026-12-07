@@ -64,7 +64,39 @@
         (up ? `<span style="color:#4ade80">▲ ${up}</span> ` : '') + (dn ? `<span style="color:#f87171">▼ ${dn}</span> ` : '') +
         `<span style="color:#94a3b8">24h ${C.chg24 == null ? '—' : pct(C.chg24)} · 7일 ${C.chg7d == null ? '—' : pct(C.chg7d)}</span>`);
     }
+    const sh = scenHtml(k._sid, k);
+    if (sh) out.push(sh);
     return out.join('<br>');
+  }
+
+  // ➕ Fix 519 추가 계산기: 지금 가격으로 더 넣으면 새 평단·본전·TP1·청산(근사)·먼저 닿을 확률·청산 때 잃는 증거금
+  const custom = {};                                         // 인스턴스 id → 직접 입력 결과 (목록이 다시 그려져도 유지)
+  const usd = x => Number(x).toLocaleString('ko-KR', { maximumFractionDigits: 0 });
+  function scenLine(x) {
+    const p = x.p_be ? `<b style="color:#4ade80">${x.p_be[0]}%</b><span style="color:#64748b">(${x.p_be[1]}~${x.p_be[2]})</span>` : '—';
+    const head = x.add > 0 ? `<b>+${usd(x.add)}</b> → 평단 ${num(x.avg)}` : '<b>추가 없음</b>';
+    return `${head} · 본전 ${pct(x.be_pct)} 먼저 ${p} · TP1 ${pct(x.tp1_pct)} · 청산 ${x.liq_pct == null ? '—' : pct(x.liq_pct)}` +
+      ` · <span style="color:#f87171">청산되면 ${usd(x.risk_margin)}</span>`;
+  }
+  function scenHtml(sid, k) {
+    const sc = (k.scen || []).slice();
+    if (custom[sid]) sc.push(custom[sid]);
+    if (!sc.length) return '';
+    const rows = sc.map(x => `<div style="padding-left:14px">${scenLine(x)}</div>`).join('');
+    return `<span style="color:#fbbf24">➕ 추가 계산</span> <span style="color:#64748b">(지금 가격·레버리지 그대로 · 청산가는 근사 · 주문 없음)</span> ` +
+      `<button onclick="event.stopPropagation(); posriskCustom(${Math.max(0, parseInt(sid, 10) || 0)})" style="background:#1e293b;color:#fbbf24;border:1px solid #475569;border-radius:3px;padding:0 6px;cursor:pointer">직접 입력</button>${rows}`;
+  }
+  async function posriskCustom(sid) {
+    const v = window.prompt('추가할 증거금(USDT)을 넣으세요 — 계산만 하고 주문은 나가지 않습니다', '3000');
+    if (v == null) return;
+    const add = Number(String(v).replace(/,/g, ''));
+    if (!isFinite(add) || add < 0 || add > 1000000) { alert('0 ~ 1,000,000 사이 숫자'); return; }
+    try {
+      const r = await api(`/strategy-activity/scenario?id=${sid}&add=${add}`);
+      if (!r.ok) { alert(r.why || '계산 불가'); return; }
+      custom[sid] = Object.assign({}, r.scen, { custom: true });
+      if (last) fill(last);
+    } catch (e) { alert('계산 실패'); }
   }
 
   function noteHtml(n) {
@@ -84,7 +116,7 @@
       const notes = (d.notes || {})[sid] || [];
       const m = tr.dataset.fam === 'pumpflip' ? mgr[`${tr.dataset.sym}:${tr.dataset.side}`] : null;
       const lines = [];
-      const rk = riskHtml((d.risk || {})[sid]);
+      const rk = riskHtml((d.risk || {})[sid] ? Object.assign({ _sid: sid }, d.risk[sid]) : null);
       if (rk) lines.push(rk);
       if (m) lines.push(mgrText(m));
       // 목록이 5초마다 다시 그려지므로 접는 칸 대신 최근 2건을 바로 보여준다
@@ -134,6 +166,7 @@
   if (typeof window !== 'undefined') {
     window.loadStrategyActivity = loadStrategyActivity;
     window.activityRowHtml = activityRowHtml;
+    window.posriskCustom = posriskCustom;
     document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStrategyActivity(); });
   }
   if (typeof module !== 'undefined') module.exports = { mgrText, activityRowHtml, riskHtml };

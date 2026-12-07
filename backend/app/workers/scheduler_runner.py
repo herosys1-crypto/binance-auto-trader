@@ -1127,6 +1127,26 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="9,24,39,54"),
         id="prepump_long", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🔔 Fix 519 (2026-12-07 사장님 「인스턴스에 추가 계산기 넣고 텔레그램 알림도 만들어줘」): 보유 포지션 상황 변화 알림.
+    #   :03 :18 :33 :48 (1H 마감 3분 뒤). 끄기 = posrisk_alert_mode = off. 주문 없음.
+    def _posrisk_alert():
+        from app.workers.posrisk_alert_worker import run_posrisk_alert_once
+        run_posrisk_alert_once()
+    scheduler.add_job(
+        guarded_job("posrisk_alert", 600, _posrisk_alert),
+        trigger=CronTrigger(minute="3,18,33,48"),
+        id="posrisk_alert", replace_existing=True, max_instances=1, coalesce=True,
+    )
+    # 🪁 Fix 520 (2026-12-07 사장님 「그림자로 트레일링 넓히는 규칙 만들어줘」·「그림자 워커 진행해줘」): 트레일링 청산 뒤
+    #   「고점 대비 5·10·15·20% 까지 들고 있었다면」 그림자 기록. :07 :22 :37 :52. 끄기 = trailwide_mode = off. 주문 없음.
+    def _trail_wide():
+        from app.workers.trail_wide_shadow_worker import run_trail_wide_once
+        run_trail_wide_once()
+    scheduler.add_job(
+        guarded_job("trail_wide", 600, _trail_wide),
+        trigger=CronTrigger(minute="7,22,37,52"),
+        id="trail_wide", replace_existing=True, max_instances=1, coalesce=True,
+    )
 
     # 🏔 Fix 475 (2026-10-21 사장님 「a b로 해줘」): 시총·유통 비율 캐시 — 공개 CoinGecko 8쪽(키 없음, 거래소 IP 무게 0)
     #   → Redis coin:mcap:v1 (3일). 정상 추세 눌림 LONG(대형) 이 시총 10억$ 이상만 본다. 매일 KST 08:50 + 시작 90초 뒤 한 번.

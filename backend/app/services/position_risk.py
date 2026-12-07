@@ -164,3 +164,82 @@ def chart_flags(rows: list[dict]) -> dict | None:
     chg = lambda n: round((c[-1] / c[-1 - n] - 1) * 100, 1) if len(c) > n and c[-1 - n] > 0 else None
     return {"bull": [BULL[i] for i in range(6) if bull[i]], "bear": [BEAR[i] for i in range(6) if bear[i]],
             "chg24": chg(24), "chg7d": chg(168), "t": rows[-1]["t"] + H1, "c": c[-1]}
+
+
+# ---- ➕ Fix 519 추가 계산기 (표시 전용 · 주문 없음) ----
+def add_scenario(side: str, px: float, avg: float, qty: float, liq: float | None, lev: int, add_margin: float,
+                 tp1_roi: float | None = None, fee: float = 0.0005) -> dict | None:
+    """지금 가격으로 add_margin USDT(레버리지 lev) 를 더 넣으면 → 새 평단·본전·TP1·새 청산(근사)·먼저 닿을 확률·청산 때 잃는 증거금.
+    유효 증거금은 거래소 청산가에서 역산(유지증거금 무시) — 사장님이 넣은 증거금 추가까지 반영된다."""
+    vals = (px, avg, qty, add_margin)
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in vals) or px <= 0 or avg <= 0 or qty <= 0 or add_margin < 0:
+        return None
+    sgn = 1 if side == "LONG" else -1
+    # 저레버리지 격리 LONG 은 거래소 청산가가 0 일 수 있다 → 0 허용(M = avg×qty). SHORT 는 청산가가 꼭 있어야 한다.
+    if liq is None or not isinstance(liq, (int, float)) or not math.isfinite(liq) or liq < 0 or (sgn < 0 and liq <= 0):
+        return None
+    lev = max(1, int(lev or 1))
+    m = (avg - liq) * qty * sgn
+    if m <= 0:
+        return None
+    q = add_margin * lev / px
+    qn = qty + q
+    a = (avg * qty + px * q) / qn
+    mn = m + add_margin
+    if not all(math.isfinite(v) and v > 0 for v in (m, q if add_margin else 1.0, qn, a, mn)):
+        return None                                                   # 극단 입력 오버플로 → 계산 불가
+    liq_n = a - sgn * mn / qn
+    if liq_n <= 0:
+        liq_n = None
+    tp = tp1_roi if tp1_roi is not None else 15
+    be = a * (1 + sgn * 2 * fee)
+    tp1 = a * (1 + sgn * tp / lev / 100)
+
+    def first(target):
+        if liq_n is None:
+            return None
+        if side == "LONG":
+            return p_up_first(px, target, liq_n) if target > px else (100.0, 100.0, 100.0)
+        r = p_up_first(px, liq_n, target) if target < px else (0.0, 0.0, 0.0)
+        return None if r is None else (round(100 - r[0], 1), round(100 - r[2], 1), round(100 - r[1], 1))
+    if not all(math.isfinite(v) for v in (be, tp1, be / px, tp1 / px)):
+        return None
+    pct = lambda x: round((x / px - 1) * 100, 1)
+    return {"add": add_margin, "avg": a, "qty": qn, "be": be, "be_pct": pct(be), "tp1": tp1, "tp1_pct": pct(tp1),
+            "liq": liq_n, "liq_pct": None if liq_n is None else pct(liq_n), "p_be": first(be), "p_tp1": first(tp1),
+            "risk_margin": round(mn, 2), "upnl": round((px - avg) * qty * sgn, 2)}
+
+
+DEFAULT_ADD_AMOUNTS = (2000.0, 5000.0, 10000.0)      # Claude가 정함 — 설정 posrisk_add_amounts 로 덮음
+ADD_MAX = 1_000_000.0
+
+
+def parse_amounts(raw: str | None) -> list[float]:
+    """설정 "2000,5000,10000" 또는 JSON 배열 → 0 < x ≤ ADD_MAX 인 값 최대 4개(중복 제거, 오름차순). 없으면 기본."""
+    import json as _j
+    vals: list = []
+    try:
+        v = _j.loads(raw) if raw and raw.strip().startswith("[") else str(raw or "").split(",")
+        vals = list(v) if isinstance(v, list) else []
+    except ValueError:
+        vals = []
+    out: list[float] = []
+    for x in vals:
+        try:
+            f = float(x)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(f) and 0 < f <= ADD_MAX and f not in out:
+            out.append(f)
+    return sorted(out)[:4] or list(DEFAULT_ADD_AMOUNTS)
+
+
+def instance_view(*, side: str, px: float, avg: float, qty: float, lev: int, tp1_roi: float | None, force_sl_on: bool | None,
+                  force_sl_roi: float | None, liq: float | None, next_stages: list[tuple[int, float | None]],
+                  pf_tp: float | None = None, pf_sl: float | None = None, amounts: list[float] | None = None) -> dict:
+    """화면(API)과 알림 워커가 같은 계산을 쓰도록 한 곳에서: 가격 칸 · 위험 막대 · ROI · 추가 시나리오."""
+    lv = levels_for(side, px, avg, lev, tp1_roi=tp1_roi, force_sl_on=force_sl_on, force_sl_roi=force_sl_roi, liq=liq,
+                    next_stages=next_stages, pf_tp=pf_tp, pf_sl=pf_sl)
+    scen = [x for x in (add_scenario(side, px, avg, qty, liq, lev, a, tp1_roi) for a in [0.0] + list(amounts or [])) if x is not None]
+    return {"px": px, "avg": avg, "roi": round((px / avg - 1) * (1 if side == "LONG" else -1) * max(1, int(lev or 1)) * 100, 1),
+            "levels": lv, "risk": risk_for(side, px, lv), "scen": scen}

@@ -35,6 +35,11 @@ SHADOW_MODES = {
     "shadow": "급등 정점 4H", "shadow4x": "급등 정점 4H 완화", "shadow1h": "급등 정점 1H", "shadow1d": "급등 정점 일봉",
     "prepump": "급등 초입 LONG",
 }
+# Fix 521: 가족마다 자기 알림 제목만 붙인다 (예전엔 종목만 맞으면 다른 가족 알림 — 급등 정점 SHORT 줄에 급등 초입 LONG 알림이 붙었다)
+NOTE_KEYS = {
+    "shadow": ("급등 정점 SHORT", "급등 정점 포지션 관리"), "shadow4x": ("급등 정점 4hx", "급등 정점 포지션 관리"),
+    "shadow1h": ("급등 정점 1h",), "shadow1d": ("급등 정점 1d",), "prepump": ("급등 초입",),
+}
 CHILD_MODES = {"add4h": ("shadow", "불리 추가"), "add4x": ("shadow4x", "불리 추가"),
                "pyr4h": ("shadow", "유리 추가"), "pyr4x": ("shadow4x", "유리 추가")}
 
@@ -160,7 +165,10 @@ def strategy_activity(ids: str | None = Query(None), db: Session = Depends(get_d
                 "entry": _f(t.entry_price), "sl": _f(t.sl_price), "tp": _f(t.tp_price), "opened_at": _iso(t.opened_at),
                 "kids": kids.get((t.mode, t.symbol, t.side, int(t.signal_ts)), []),
                 "mgr": mgr_by.get((t.mode, t.symbol, t.side)), "note": None}
+        keys = NOTE_KEYS.get(t.mode, ())
         for title, body, at in sys_notes:
+            if not any(k in (title or "") for k in keys):
+                continue
             ln = symbol_line(body, t.symbol)
             if ln:
                 item["note"] = {"at": _iso(at), "title": note_line(title, 80), "line": ln}
@@ -206,61 +214,74 @@ def _chart(r, sym: str, budget: list[int]) -> dict | None:
 
 
 def position_risks(db: Session, ids: list[int]) -> dict:
-    """보유 중인 인스턴스마다 위험 막대 자료 (읽기 전용)."""
-    from app.models.strategy_instance import StrategyInstance
-    from app.models.strategy_stage_plan import StrategyStagePlan
-    from app.models.strategy_template import StrategyTemplate
+    """보유 중인 인스턴스마다 위험 막대 자료 (읽기 전용 · 계산은 services.position_view 와 알림 워커가 공유)."""
     from app.services import position_risk as PR
-    from app.services.auto_family_registry import family_for
+    from app.services import position_view as PV
     from app.services.mark_price_cache import get_mark_prices_bulk
-    insts = db.execute(select(StrategyInstance).where(StrategyInstance.id.in_(ids),
-                                                      StrategyInstance.current_position_qty != 0)).scalars().all()
-    if not insts:
-        return {}
-    marks = {}
-    try:
-        marks = {k.upper(): float(v) for k, v in get_mark_prices_bulk([s.symbol for s in insts]).items()}
-    except Exception:  # noqa: BLE001
-        marks = {}
-    plans: dict[int, list[tuple[int, float | None]]] = {}
-    for p in db.execute(select(StrategyStagePlan).where(StrategyStagePlan.strategy_instance_id.in_([s.id for s in insts]),
-                                                        StrategyStagePlan.is_enabled.is_(True), StrategyStagePlan.is_triggered.is_(False))
-                        .order_by(StrategyStagePlan.stage_no)).scalars():
-        lst = plans.setdefault(p.strategy_instance_id, [])
-        if len(lst) < 2:
-            lst.append((p.stage_no, float(p.trigger_price) if p.trigger_price else None))
-    tpls = {t.id: t for t in db.execute(select(StrategyTemplate).where(
-        StrategyTemplate.id.in_({s.strategy_template_id for s in insts}))).scalars()}
     r = None
     try:
         from app.core.redis_client import get_redis_client
         r = get_redis_client()
     except Exception:  # noqa: BLE001
         r = None
+    items = PV.held(db, ids, r)
+    if not items:
+        return {}
+    try:
+        marks = {k.upper(): float(v) for k, v in get_mark_prices_bulk([it["s"].symbol for it in items]).items()}
+    except Exception:  # noqa: BLE001
+        marks = {}
     budget = [CHART_MAX_FETCH]
+    amounts = PR.parse_amounts(_setting_str(db, "posrisk_add_amounts"))
     out: dict = {}
-    for s in insts:
+    for it in items:
+        s = it["s"]
         chart = _chart(r, s.symbol, budget)
         px = marks.get(s.symbol.upper()) or (chart or {}).get("c")          # 표시가 없으면 마지막 1H 종가
-        avg = float(s.avg_entry_price or 0)
-        if not px or avg <= 0:
+        v = PV.view(it, px, amounts) if px else None
+        if v is None:
             continue
-        tpl = tpls.get(s.strategy_template_id)
-        fam = family_for(strategy_type=getattr(tpl, "strategy_type", None), template_name=getattr(tpl, "name", None),
-                         entry_origin=getattr(s, "entry_origin", None))
-        pf_tp = pf_sl = None
-        if fam is not None and fam.key == "pumpflip" and r is not None:
-            st = _redis_json(r, f"pumpflip:state:{s.symbol}")
-            if isinstance(st, dict) and st.get("mode") == s.side:
-                pf_tp, pf_sl = st.get("tp"), st.get("sl")
-        lv = PR.levels_for(s.side, px, avg, s.leverage,
-                           tp1_roi=float(s.tp1_pct_override) if s.tp1_pct_override is not None else None,
-                           force_sl_on=s.force_sl_enabled_override,
-                           force_sl_roi=float(s.force_sl_roi_override) if s.force_sl_roi_override is not None else None,
-                           liq=float(s.liquidation_price) if s.liquidation_price else None,
-                           next_stages=plans.get(s.id, []), pf_tp=pf_tp, pf_sl=pf_sl)
-        out[str(s.id)] = {"px": px, "avg": avg, "roi": round((px / avg - 1) * (1 if s.side == "LONG" else -1) * s.leverage * 100, 1),
-                          "levels": lv, "risk": PR.risk_for(s.side, px, lv), "chart": chart,
-                          "px_src": "mark" if marks.get(s.symbol.upper()) else "1h",
-                          "force_sl_off": s.force_sl_enabled_override is False}
+        v.update({"chart": chart, "px_src": "mark" if marks.get(s.symbol.upper()) else "1h",
+                  "force_sl_off": s.force_sl_enabled_override is False})
+        out[str(s.id)] = v
     return out
+
+
+def _setting_str(db: Session, key: str) -> str | None:
+    try:
+        from app.services.system_settings_service import SystemSettingsService
+        v = SystemSettingsService(db).get(key)
+        return None if v in (None, "") else str(v)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@router.get("/scenario")
+def add_scenario_api(id: int = Query(..., gt=0), add: float = Query(..., ge=0, le=1_000_000), db: Session = Depends(get_db),
+                     user_id: int = Depends(get_current_user_id)) -> dict:
+    """➕ Fix 519 추가 계산기 — 사장님이 넣은 금액으로 계산 (읽기 전용 · 주문 없음)."""
+    from app.services import position_risk as PR
+    from app.models.strategy_instance import StrategyInstance
+    s = db.execute(select(StrategyInstance).where(StrategyInstance.id == id, StrategyInstance.user_id == user_id)).scalars().first()
+    if s is None or not s.current_position_qty or not s.avg_entry_price:
+        return {"ok": False, "why": "보유 중인 본인 인스턴스가 아님"}
+    px = None
+    try:
+        from app.services.mark_price_cache import get_mark_prices_bulk
+        px = float(get_mark_prices_bulk([s.symbol]).get(s.symbol.upper()) or 0) or None
+    except Exception:  # noqa: BLE001
+        px = None
+    if px is None:
+        r = None
+        try:
+            from app.core.redis_client import get_redis_client
+            r = get_redis_client()
+        except Exception:  # noqa: BLE001
+            r = None
+        px = ((_chart(r, s.symbol, [1]) or {}).get("c")) if r is not None else None
+    if not px:
+        return {"ok": False, "why": "현재가 없음"}
+    sc = PR.add_scenario(s.side, px, float(s.avg_entry_price), abs(float(s.current_position_qty)),
+                         float(s.liquidation_price) if s.liquidation_price else None, s.leverage, float(add),
+                         float(s.tp1_pct_override) if s.tp1_pct_override is not None else None)
+    return {"ok": sc is not None, "px": px, "scen": sc, "why": None if sc else "청산가·증거금 정보 부족"}

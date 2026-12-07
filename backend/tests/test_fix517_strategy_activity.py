@@ -58,6 +58,9 @@ def test_shadow_section_sqlite(monkeypatch):
                                  tp_price=Decimal("0.057"), status="OPEN", opened_at=now))
         db.add(Notification(strategy_instance_id=None, channel="TELEGRAM", title="🧭 급등 정점 포지션 관리 (그림자 · 주문 없음)",
                             body="🧪[관리·유리 추가] SHORT STRKUSDT 0.0608", send_status="SENT", created_at=now))
+        # Fix 521: 더 최근의 다른 가족(급등 초입 LONG) 알림이 같은 종목을 담아도 급등 정점 줄에 붙으면 안 된다
+        db.add(Notification(strategy_instance_id=None, channel="TELEGRAM", title="🧪 장기 하락 뒤 급등 초입 LONG (그림자 · 주문 없음)",
+                            body="🧪[그림자·바닥 LONG] 🟢 STRKUSDT 진입 0.06354", send_status="SENT", created_at=now + timedelta(seconds=5)))
         db.commit()
         res = SA.strategy_activity(ids=None, db=db, user_id=1)
     assert res["notes"] == {} and res["mgr"][0]["sym"] == "STRKUSDT"
