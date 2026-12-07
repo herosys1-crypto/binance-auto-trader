@@ -36,7 +36,7 @@
     return `🧭 관리 <b style="color:${c}">${lvl} ${sc}/6</b>${on ? ' (' + esc(on) + ')' : ''} · ${advTxt} · ${zone}`;
   }
 
-  // 📊 Fix 518 위험 막대 → Fix 522 카드 모양 (사장님 「보기 좋고 한눈에 파악할수 있게 정리해줘 휴대폰에서 볼때도 잘 볼수 있게 해줘」)
+  // 📊 Fix 518 위험 막대 → Fix 522 카드 모양 · Fix 523 막대 파랑/빨강(사장님 「막대 색은 파란색과 빨간색으로 해줘」) (사장님 「보기 좋고 한눈에 파악할수 있게 정리해줘 휴대폰에서 볼때도 잘 볼수 있게 해줘」)
   //   ① 위험 배지·현재가·ROI ② 꽉 찬 막대 + 양 끝 확률 ③ 가격 칸(타일) ④ 차트 참고(칩) ⑤ 추가 계산 표 — 휴대폰에선 카드가 화면 폭에 고정
   const pct = x => (x >= 0 ? '+' : '') + Number(x).toFixed(1) + '%';
   const CSS = `
@@ -92,8 +92,8 @@
       (C ? `<span class="pr-mut">24h ${C.chg24 == null ? '—' : pct(C.chg24)} · 7일 ${C.chg7d == null ? '—' : pct(C.chg7d)}</span>` : '') + `</div>`);
     if (R) {
       const pf = Math.max(0, Math.min(100, Number(R.p_fav)));
-      out.push(`<div class="pr-bar" title="거리 공식(과거 522종목 검증) · 장세 따라 ${R.lo}~${R.hi}%"><i style="width:${pf}%;background:#16a34a"></i><i style="width:${100 - pf}%;background:#dc2626"></i></div>` +
-        `<div class="pr-ends"><span style="color:#4ade80">🎯 ${esc(R.fav.name)} 먼저 ${R.p_fav}%</span>` +
+      out.push(`<div class="pr-bar" title="거리 공식(과거 522종목 검증) · 장세 따라 ${R.lo}~${R.hi}%"><i style="width:${pf}%;background:#2563eb"></i><i style="width:${100 - pf}%;background:#dc2626"></i></div>` +
+        `<div class="pr-ends"><span style="color:#60a5fa">🎯 ${esc(R.fav.name)} 먼저 ${R.p_fav}%</span>` +
         `<span class="pr-mut pr-hm" style="font-weight:400">장세 따라 ${R.lo}~${R.hi}%</span>` +
         `<span style="color:#f87171">${esc(R.adv.name)} 먼저 ${R.p_adv}% 🛑</span></div>`);
     }
