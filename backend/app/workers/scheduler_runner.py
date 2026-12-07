@@ -1147,6 +1147,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="7,22,37,52"),
         id="trail_wide", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 📉 Fix 527 (2026-12-08 사장님 「거래량 신호 그림자 기록으로 진행해줘」): 급등 정점 그림자 행·실주문 인스턴스에서 TP1 전 손실 중
+    #   「거래량 ≥ 20봉 평균×3 + 불리 몸통 ≥2%」 1시간봉이 켜지면 기록 → 끝나면 「그 종가에 끝냈다면」 비교. 매시 :04. 끄기 = volexit_mode = off. 주문 없음.
+    def _vol_exit():
+        from app.workers.vol_exit_shadow_worker import run_volexit_once
+        run_volexit_once()
+    scheduler.add_job(
+        guarded_job("vol_exit", 600, _vol_exit),
+        trigger=CronTrigger(minute="4"),
+        id="vol_exit", replace_existing=True, max_instances=1, coalesce=True,
+    )
 
     # 🏔 Fix 475 (2026-10-21 사장님 「a b로 해줘」): 시총·유통 비율 캐시 — 공개 CoinGecko 8쪽(키 없음, 거래소 IP 무게 0)
     #   → Redis coin:mcap:v1 (3일). 정상 추세 눌림 LONG(대형) 이 시총 10억$ 이상만 본다. 매일 KST 08:50 + 시작 90초 뒤 한 번.
