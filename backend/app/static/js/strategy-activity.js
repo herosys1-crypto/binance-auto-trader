@@ -36,55 +36,105 @@
     return `🧭 관리 <b style="color:${c}">${lvl} ${sc}/6</b>${on ? ' (' + esc(on) + ')' : ''} · ${advTxt} · ${zone}`;
   }
 
-  // 📊 Fix 518 위험 막대: 유리 목표 vs 불리 한계 먼저 닿을 확률 + 추가·청산 가격 칸 + 차트 표시(참고)
+  // 📊 Fix 518 위험 막대 → Fix 522 카드 모양 (사장님 「보기 좋고 한눈에 파악할수 있게 정리해줘 휴대폰에서 볼때도 잘 볼수 있게 해줘」)
+  //   ① 위험 배지·현재가·ROI ② 꽉 찬 막대 + 양 끝 확률 ③ 가격 칸(타일) ④ 차트 참고(칩) ⑤ 추가 계산 표 — 휴대폰에선 카드가 화면 폭에 고정
   const pct = x => (x >= 0 ? '+' : '') + Number(x).toFixed(1) + '%';
-  function riskHtml(k) {
+  const CSS = `
+.pr-card{position:sticky;left:0;max-width:min(980px,calc(100vw - 28px));background:#0b1222;border:1px solid #1e293b;border-left:4px solid var(--pr-c,#64748b);border-radius:8px;padding:7px 10px;margin:2px 0 4px;color:#cbd5e1;font-size:12.5px;line-height:1.45;white-space:normal}
+.pr-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.pr-badge{font-weight:700;padding:1px 8px;border-radius:999px;background:var(--pr-c,#64748b);color:#0b1222;font-size:12px}
+.pr-roi{font-weight:700;font-size:14px}
+.pr-mut{color:#64748b}
+.pr-bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:#334155;margin:6px 0 2px}
+.pr-bar i{display:block;height:100%}
+.pr-ends{display:flex;justify-content:space-between;gap:8px;font-weight:700;font-size:12.5px}
+.pr-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:5px;margin-top:6px}
+.pr-tile{background:#111b2e;border:1px solid #1e293b;border-radius:6px;padding:3px 7px}
+.pr-tile b{display:block;font-size:13px}
+.pr-tile small{color:#94a3b8;font-size:11px}
+.pr-warn{color:#f59e0b;font-size:11.5px;margin-top:4px}
+.pr-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}
+.pr-chip{padding:0 7px;border-radius:999px;font-size:11.5px;border:1px solid}
+.pr-up{color:#4ade80;border-color:#14532d;background:#052e16}
+.pr-dn{color:#f87171;border-color:#7f1d1d;background:#2a0a0a}
+.pr-scen{margin-top:7px;border-top:1px dashed #1e293b;padding-top:5px}
+.pr-scen-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pr-btn{background:#1e293b;color:#fbbf24;border:1px solid #475569;border-radius:5px;padding:1px 9px;cursor:pointer;font-size:12px}
+.pr-tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.pr-t{border-collapse:collapse;margin-top:3px;font-size:12px}
+.pr-card table.pr-t{width:100% !important;min-width:0 !important}
+.pr-t th{color:#64748b;font-weight:500;text-align:right;padding:1px 6px;white-space:nowrap}
+.pr-t td{text-align:right;padding:2px 6px;border-top:1px solid #16213a;white-space:nowrap;font-size:12px !important}
+.pr-t th:first-child,.pr-t td:first-child{text-align:left}
+.pr-t tr.pr-custom td{background:#1c1606}
+.pr-note{color:#94a3b8;font-size:11.5px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr-mgr{margin-top:4px;font-size:12px}
+@media (max-width:767px){.pr-card{font-size:12px;padding:6px 8px}.pr-hm{display:none !important}.pr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-note{white-space:normal}
+.pr-t thead{display:none}.pr-t,.pr-t tbody{display:block}.pr-t tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 6px;border-top:1px solid #16213a;padding:4px 0}
+.pr-t td{border:0;text-align:left !important;padding:0 !important;white-space:normal}.pr-t td:first-child{grid-column:1/-1}.pr-t td[data-l]::before{content:attr(data-l) ' ';color:#64748b;font-size:10.5px}}`;
+  function ensureCss() {
+    if (typeof document === 'undefined' || document.getElementById('pr-style')) return;
+    const st = document.createElement('style');
+    st.id = 'pr-style';
+    st.textContent = CSS;
+    document.head.appendChild(st);
+  }
+  const DANGER_C = { '위험': '#ef4444', '주의': '#f59e0b' };
+  function riskHtml(k, extra) {
     if (!k) return '';
     const R = k.risk, out = [];
+    const dc = R ? (DANGER_C[R.danger] || '#94a3b8') : '#64748b';
+    const roiC = Number(k.roi) >= 0 ? '#4ade80' : '#f87171';
+    const C = k.chart;
+    out.push(`<div class="pr-top">${R ? `<span class="pr-badge">${esc(R.danger)}</span>` : ''}` +
+      `<span>현재 <b>${num(k.px)}</b>${k.px_src === '1h' ? '<span class="pr-mut">(1H 종가)</span>' : ''}</span>` +
+      `<span class="pr-roi" style="color:${roiC}">ROI ${pct(k.roi)}</span>` +
+      (C ? `<span class="pr-mut">24h ${C.chg24 == null ? '—' : pct(C.chg24)} · 7일 ${C.chg7d == null ? '—' : pct(C.chg7d)}</span>` : '') + `</div>`);
     if (R) {
-      const dc = R.danger === '위험' ? '#ef4444' : (R.danger === '주의' ? '#f59e0b' : '#94a3b8');
       const pf = Math.max(0, Math.min(100, Number(R.p_fav)));
-      const bar = `<span style="display:inline-flex;width:220px;height:12px;border-radius:3px;overflow:hidden;vertical-align:middle;background:#334155">` +
-        `<span style="width:${pf}%;background:#16a34a"></span><span style="width:${100 - pf}%;background:#dc2626"></span></span>`;
-      out.push(`📊 ${bar} <b style="color:#4ade80">${esc(R.fav.name)} 먼저 ${R.p_fav}%</b> · <b style="color:#f87171">${esc(R.adv.name)} 먼저 ${R.p_adv}%</b>` +
-        ` <span style="color:#64748b" title="거리 공식(과거 522종목 검증) · 오르는 장/내리는 장에 따라 이 범위">(장세 따라 ${R.lo}~${R.hi}%)</span>` +
-        ` <b style="color:${dc}">${esc(R.danger)}</b>`);
+      out.push(`<div class="pr-bar" title="거리 공식(과거 522종목 검증) · 장세 따라 ${R.lo}~${R.hi}%"><i style="width:${pf}%;background:#16a34a"></i><i style="width:${100 - pf}%;background:#dc2626"></i></div>` +
+        `<div class="pr-ends"><span style="color:#4ade80">🎯 ${esc(R.fav.name)} 먼저 ${R.p_fav}%</span>` +
+        `<span class="pr-mut pr-hm" style="font-weight:400">장세 따라 ${R.lo}~${R.hi}%</span>` +
+        `<span style="color:#f87171">${esc(R.adv.name)} 먼저 ${R.p_adv}% 🛑</span></div>`);
     }
     const lv = (k.levels || []).map(x => {
       const c = x.kind === 'fav' ? '#4ade80' : (x.kind === 'adv' ? '#f87171' : '#fbbf24');
       const ic = x.kind === 'add' ? '➕' : (x.kind === 'fav' ? '🎯' : '🛑');
-      return `<span style="color:${c}">${ic} ${esc(x.name)} ${num(x.price)} (${pct(x.dist)})</span>`;
+      return `<div class="pr-tile"><small>${ic} ${esc(x.name)}</small><b style="color:${c}">${num(x.price)} <small>(${pct(x.dist)})</small></b></div>`;
     });
-    if (lv.length) out.push(`<span style="color:#64748b">현재 ${num(k.px)}${k.px_src === '1h' ? '(1H 종가)' : ''} · ROI ${pct(k.roi)}</span> · ` + lv.join(' · ') +
-      (k.force_sl_off && !(k.levels || []).some(x => x.kind === 'add') ? ' <span style="color:#f59e0b">· 강제손절 꺼짐·남은 추가 단계 없음</span>' : ''));
-    const C = k.chart;
+    if (lv.length) out.push(`<div class="pr-tiles">${lv.join('')}</div>`);
+    if (k.force_sl_off && !(k.levels || []).some(x => x.kind === 'add')) out.push('<div class="pr-warn">⚠️ 강제손절 꺼짐 · 남은 추가 단계 없음</div>');
     if (C) {
-      const up = (C.bull || []).map(esc).join('·'), dn = (C.bear || []).map(esc).join('·');
-      out.push(`<span style="color:#64748b" title="차트 근거는 방향 확률을 못 맞춘다(과거 검증 47~51%) — 확률에 섞지 않고 참고로만">차트(참고):</span> ` +
-        (up ? `<span style="color:#4ade80">▲ ${up}</span> ` : '') + (dn ? `<span style="color:#f87171">▼ ${dn}</span> ` : '') +
-        `<span style="color:#94a3b8">24h ${C.chg24 == null ? '—' : pct(C.chg24)} · 7일 ${C.chg7d == null ? '—' : pct(C.chg7d)}</span>`);
+      const chips = (C.bull || []).map(x => `<span class="pr-chip pr-up">▲ ${esc(x)}</span>`)
+        .concat((C.bear || []).map(x => `<span class="pr-chip pr-dn">▼ ${esc(x)}</span>`));
+      if (chips.length) out.push(`<div class="pr-chips"><span class="pr-mut" title="차트 근거는 방향 확률을 못 맞춘다(과거 검증 47~51%) — 확률에 섞지 않고 참고로만">차트(참고)</span>${chips.join('')}</div>`);
     }
     const sh = scenHtml(k._sid, k);
     if (sh) out.push(sh);
-    return out.join('<br>');
+    if (extra) out.push(extra);
+    ensureCss();
+    return `<div class="pr-card" style="--pr-c:${dc}">${out.join('')}</div>`;
   }
 
   // ➕ Fix 519 추가 계산기: 지금 가격으로 더 넣으면 새 평단·본전·TP1·청산(근사)·먼저 닿을 확률·청산 때 잃는 증거금
   const custom = {};                                         // 인스턴스 id → 직접 입력 결과 (목록이 다시 그려져도 유지)
   const usd = x => Number(x).toLocaleString('ko-KR', { maximumFractionDigits: 0 });
-  function scenLine(x) {
-    const p = x.p_be ? `<b style="color:#4ade80">${x.p_be[0]}%</b><span style="color:#64748b">(${x.p_be[1]}~${x.p_be[2]})</span>` : '—';
-    const head = x.add > 0 ? `<b>+${usd(x.add)}</b> → 평단 ${num(x.avg)}` : '<b>추가 없음</b>';
-    return `${head} · 본전 ${pct(x.be_pct)} 먼저 ${p} · TP1 ${pct(x.tp1_pct)} · 청산 ${x.liq_pct == null ? '—' : pct(x.liq_pct)}` +
-      ` · <span style="color:#f87171">청산되면 ${usd(x.risk_margin)}</span>`;
+  function scenLine(x) {          // 표 한 줄 (Fix 522) — 열: 추가 · 평단 · 본전까지 · 본전 먼저 · TP1까지 · 청산까지 · 청산되면
+    const p = x.p_be ? `<b style="color:#4ade80">${x.p_be[0]}%</b><span class="pr-mut pr-hm"> (${x.p_be[1]}~${x.p_be[2]})</span>` : '—';
+    const head = x.add > 0 ? `<b>+${usd(x.add)}</b>${x.custom ? ' <span class="pr-mut">직접</span>' : ''}` : '<b>추가 없음</b>';
+    return `<tr${x.custom ? ' class="pr-custom"' : ''}><td>${head}</td><td data-l="평단">${num(x.avg)}</td><td data-l="본전까지">${pct(x.be_pct)}</td>` +
+      `<td data-l="본전 먼저">${p}</td><td class="pr-hm" data-l="TP1까지">${pct(x.tp1_pct)}</td><td data-l="청산까지">${x.liq_pct == null ? '—' : pct(x.liq_pct)}</td>` +
+      `<td data-l="청산되면 잃음" style="color:#f87171">${usd(x.risk_margin)}</td></tr>`;
   }
   function scenHtml(sid, k) {
     const sc = (k.scen || []).slice();
     if (custom[sid]) sc.push(custom[sid]);
     if (!sc.length) return '';
-    const rows = sc.map(x => `<div style="padding-left:14px">${scenLine(x)}</div>`).join('');
-    return `<span style="color:#fbbf24">➕ 추가 계산</span> <span style="color:#64748b">(지금 가격·레버리지 그대로 · 청산가는 근사 · 주문 없음)</span> ` +
-      `<button onclick="event.stopPropagation(); posriskCustom(${Math.max(0, parseInt(sid, 10) || 0)})" style="background:#1e293b;color:#fbbf24;border:1px solid #475569;border-radius:3px;padding:0 6px;cursor:pointer">직접 입력</button>${rows}`;
+    return `<div class="pr-scen"><div class="pr-scen-h"><b style="color:#fbbf24">➕ 추가하면</b>` +
+      `<span class="pr-mut" style="font-size:11px">지금 가격·레버리지 그대로 · 청산가 근사 · 주문 없음</span>` +
+      `<button class="pr-btn" onclick="event.stopPropagation(); posriskCustom(${Math.max(0, parseInt(sid, 10) || 0)})">직접 입력</button></div>` +
+      `<div class="pr-tw"><table class="pr-t"><thead><tr><th>추가</th><th>평단</th><th>본전까지</th><th>본전 먼저</th><th class="pr-hm">TP1까지</th><th>청산까지</th><th>청산되면 잃음</th></tr></thead>` +
+      `<tbody>${sc.map(scenLine).join('')}</tbody></table></div></div>`;
   }
   async function posriskCustom(sid) {
     const v = window.prompt('추가할 증거금(USDT)을 넣으세요 — 계산만 하고 주문은 나가지 않습니다', '3000');
@@ -108,6 +158,7 @@
   // 인스턴스 아래 줄 채우기 (데이터 없으면 줄을 숨김)
   function fill(d) {
     if (!d) return;
+    ensureCss();
     const mgr = {};
     (d.mgr || []).forEach(m => { mgr[`${m.sym}:${m.side}`] = m; });
     document.querySelectorAll('#strategies-tbody tr.act-row').forEach(tr => {
@@ -115,13 +166,12 @@
       if (!cell) return;
       const notes = (d.notes || {})[sid] || [];
       const m = tr.dataset.fam === 'pumpflip' ? mgr[`${tr.dataset.sym}:${tr.dataset.side}`] : null;
-      const lines = [];
-      const rk = riskHtml((d.risk || {})[sid] ? Object.assign({ _sid: sid }, d.risk[sid]) : null);
-      if (rk) lines.push(rk);
-      if (m) lines.push(mgrText(m));
       // 목록이 5초마다 다시 그려지므로 접는 칸 대신 최근 2건을 바로 보여준다
-      notes.slice(0, 2).forEach((n, i) => lines.push((i ? '<span style="color:#475569">↳</span> ' : '📨 ') + noteHtml(n)));
-      cell.innerHTML = lines.map(x => `<div>${x}</div>`).join('');
+      const sub = (m ? [`<div class="pr-mgr">${mgrText(m)}</div>`] : [])
+        .concat(notes.slice(0, 2).map((n, i) => `<div class="pr-note">${i ? '↳ ' : '📨 '}${noteHtml(n)}</div>`));
+      const rk = riskHtml((d.risk || {})[sid] ? Object.assign({ _sid: sid }, d.risk[sid]) : null, sub.join(''));
+      const lines = rk ? [rk] : sub;                         // 위험 자료가 없으면 관리·알림 줄만
+      cell.innerHTML = lines.join('');
       tr.style.display = lines.length ? '' : 'none';
     });
     renderShadow(d.shadow || []);
@@ -160,7 +210,7 @@
   function activityRowHtml(s) {
     const sid = Math.max(0, parseInt(s.id, 10) || 0);
     return `<tr class="act-row" data-sid="${sid}" data-sym="${esc(s.symbol)}" data-side="${esc(s.side)}" data-fam="${esc(s.auto_family || '')}" style="display:none">` +
-      `<td></td><td colspan="8" class="act-cell" style="font-size:var(--font-sm);line-height:1.45;padding:2px 6px 5px;white-space:normal;color:#cbd5e1"></td></tr>`;
+      `<td colspan="9" class="act-cell" style="font-size:var(--font-sm);line-height:1.45;padding:2px 6px 5px;white-space:normal;color:#cbd5e1"></td></tr>`;   // Fix 522: 첫 칸까지 써서 휴대폰에서 카드가 화면 왼쪽부터
   }
 
   if (typeof window !== 'undefined') {
