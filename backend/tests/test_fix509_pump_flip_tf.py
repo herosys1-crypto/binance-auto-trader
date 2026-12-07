@@ -154,8 +154,10 @@ def test_run_1h_records_shadow1h_and_never_touches_live(monkeypatch):
 
 def test_worker_source_has_no_order_path():
     src = open("app/workers/pump_flip_tf_worker.py", encoding="utf-8").read()
-    for bad in ("pump_flip_live", "open_live", "start_or_stop", "create_strategy_instance", "execution_service", "api_key=key"):
+    for bad in ("start_or_stop", "create_strategy_instance", "execution_service", "api_key=key"):   # Fix 526: 4hx 만 open_live 한 곳
         assert bad not in src
+    assert src.count("PL.open_live(") == 1 and 'if fam.live and mode == "on"' in src
+    assert T.FAMS["1h"].live is None and T.FAMS["1d"].live is None and T.FAMS["4hx"].live == "pumpflip4hx"
 
 
 def test_ip_ban_and_off_make_zero_requests(monkeypatch):

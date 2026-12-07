@@ -33,9 +33,9 @@ def held(db, ids: list[int] | None = None, r=None) -> list[dict]:
         fam = family_for(strategy_type=getattr(tpl, "strategy_type", None), template_name=getattr(tpl, "name", None),
                          entry_origin=getattr(s, "entry_origin", None))
         pf_tp = pf_sl = None
-        if fam is not None and fam.key == "pumpflip" and r is not None:
+        if fam is not None and fam.key in ("pumpflip", "pumpflip4hx") and r is not None:   # Fix 526: 4hx 는 자기 상태 키
             try:
-                st = json.loads(r.get(f"pumpflip:state:{s.symbol}") or "null")
+                st = json.loads(r.get(f"{fam.key}:state:{s.symbol}") or "null")
             except Exception:  # noqa: BLE001
                 st = None
             if isinstance(st, dict) and st.get("mode") == s.side:

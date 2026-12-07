@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def halted(monkeypatch):
     monkeypatch.setattr(H, "FORCE_HALT", True)
     state = {"ok": True}
-    monkeypatch.setattr(L, "live_params", lambda db: {"ok": state["ok"], "why": "" if state["ok"] else "모드 on 아님"})
+    monkeypatch.setattr(L, "live_params", lambda db, fam=L.FAM_4H: {"ok": state["ok"], "why": "" if state["ok"] else "모드 on 아님"})
     return state
 
 
@@ -27,7 +27,7 @@ def test_family_exempt_only_pumpflip_and_only_when_ready(halted):
 
 
 def test_family_exempt_failure_blocks(monkeypatch):
-    def boom(db):
+    def boom(db, fam=None):
         raise RuntimeError("db")
     monkeypatch.setattr(L, "live_params", boom)
     assert H.family_exempt(None, "auto_pumpflip") is False
@@ -98,7 +98,7 @@ def test_p_gate_invariants(origin, signal, ready, manual_only, manual_action):
     prev_halt = H.FORCE_HALT
     H.FORCE_HALT = True
     orig = L.live_params
-    L.live_params = lambda db: {"ok": ready}
+    L.live_params = lambda db, fam=L.FAM_4H: {"ok": ready}
     try:
         si = SimpleNamespace(id=1, symbol="X", entry_origin=origin, entry_signal=signal)
         try:
@@ -125,6 +125,6 @@ def test_control_state_marks_exempt_family(halted, monkeypatch):
     """관제실 줄 표시: 중단 중 예외 가족은 halt_exempt=True (화면 「ON·중단 예외」)."""
     src = (ROOT / "app/services/auto_control_state.py").read_text(encoding="utf-8")
     assert '"halt_exempt"' in src and "family_exempt(db, o)" in src
-    assert {o.removeprefix("auto_") for o in H.FAMILY_EXEMPT_ORIGINS if H.family_exempt(None, o)} == {"pumpflip"}
+    assert {o.removeprefix("auto_") for o in H.FAMILY_EXEMPT_ORIGINS if H.family_exempt(None, o)} == {"pumpflip", "pumpflip4hx"}   # Fix 526: 가짜 준비 = 두 가족 모두
     js = (ROOT / "app/static/js/auto-control.js").read_text(encoding="utf-8")
     assert "p.halt_exempt" in js and "ON·중단 예외" in js

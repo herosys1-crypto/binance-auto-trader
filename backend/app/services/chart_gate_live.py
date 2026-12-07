@@ -37,7 +37,7 @@ BLOCK_TAG = "차트 자리 게이트"
 DEFAULT_KEY = "chart_gate_default"
 # 🧪 Fix 501: 급등 정점 SHORT·돌파 LONG 은 대상이 「24h 급등 · 일봉 UP」 종목 — 이 게이트(SHORT = 16h 고점 −3% & 일봉 UP 아님)의 정의상 반대라
 #   공통 기본(on)을 따르면 한 건도 못 들어간다. 가족 칸(pumpflip_chart_gate)을 넣으면 그 값이 이긴다.
-FAMILY_DEFAULT: dict[str, str] = {"pumpflip": "off"}
+FAMILY_DEFAULT: dict[str, str] = {"pumpflip": "off", "pumpflip4hx": "off"}   # Fix 526: 4hx 도 급등 종목 = 게이트 반대
 DEFAULT_MODE = "on"
 CACHE_TTL = 300
 CACHE_TTL_UNKNOWN = 60

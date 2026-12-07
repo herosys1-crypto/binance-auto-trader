@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 FIX = "Fix508"
-WATCH_ORIGINS = ("auto_pumpflip", "auto_pds")   # 생성 직후 시작을 이 모듈로 하는 가족
+WATCH_ORIGINS = ("auto_pumpflip", "auto_pds", "auto_pumpflip4hx")   # 생성 직후 시작을 이 모듈로 하는 가족 (Fix 526 4hx)
 UNSTARTED_MIN = 10                              # Claude가 정함 — 생성 뒤 이 분이 지나도 WAITING·주문 0 이면 알림
 
 

@@ -3,8 +3,10 @@
 근거: 판정·측정 「급등 정점 여러 봉 감시 연구 2026-12-03」 — 같은 정점 규칙을 1시간봉(48봉 상승 ×1.5)·일봉(×2.0)에 적용하면
 180일 재생에서 4H 와 겹치지 않는 진입이 1시간봉 35번 +210 · 일봉 59번 +168. 실주문 전에 2주 그림자로 본다.
 
-🚫 주문 없음 — 가상 기록(pump_flip_trades · mode = shadow1h / shadow1d)과 텔레그램 한 줄만. 실주문·인스턴스 코드를 import 하지 않는다.
+🚫 주문 없음 — 가상 기록(pump_flip_trades · mode = shadow1h / shadow1d)과 텔레그램 한 줄만.
    설정이 "on" 이어도 그림자로만 돈다(실주문은 그림자 판정 뒤 사장님 결정으로 따로 만든다).
+💰 예외 = 4hx 가족(Fix 526): `live` 표식이 있는 가족만 pump_flip_live.open_live 로 — pumpflip4hx_mode on + 증거금 + 손실 한도가 모두 있을 때만
+   (하나라도 없으면 그림자 그대로 · fail-closed). 1h·1d 는 그대로 주문 없음.
 판정은 4H 가족과 같은 순수 함수(app/services/pump_flip.py) — 봉 길이만 tf_ms 로 넘긴다(봉 수 기준은 봉 수 그대로 = 연구와 같음).
 4H 워커(pump_flip_worker)의 실주문 경로는 건드리지 않고, 공용 도우미(봉 변환·설정 읽기·무장·기록)만 가져다 쓴다.
 
@@ -48,6 +50,7 @@ class Fam:
     universe: str            # "armed" = 24h 티커 무장 · "all" = 전 종목
     idle_cap: int            # 한 회차 IDLE 종목 최대 (Claude가 정함)
     quiet_utc: tuple | None  # IDLE 조회 쉬는 UTC 시각 [시작, 끝)
+    live: str | None = None  # Fix 526: pump_flip_live.LIVE_FAMS 키 — 있으면 「on + 준비됨」 일 때 실주문
 
     @property
     def mode_key(self) -> str: return f"{self.prefix}_mode"
@@ -64,9 +67,9 @@ FAMS: dict[str, Fam] = {
     #   180일 재생 scripts/entry_condition_study/pump_add_study_2026_12_07.py — 상승 ×1.5 · RSI 75 · 밴드 폭 0.8 = 진입 67 → 136,
     #   합계 +921 → +1,155 (두 반기 +). LONG dip 30% 는 실주문 4H 와 같게. 값은 Claude가 정함. 감시 종목 = 4H 실주문 가족 무장 그대로.
     "4hx": Fam("4hx", "4h", W.H4, "pumpflip4hx", "shadow4x",
-               (("rise48", 1.5), ("rsi", 75.0), ("width", 0.8), ("long_max_dip", 0.30)), "armed4h", 150, None),
+               (("rise48", 1.5), ("rsi", 75.0), ("width", 0.8), ("long_max_dip", 0.30)), "armed4h", 150, None, live="pumpflip4hx"),
 }
-LIVE_MODES_IGNORED = ("on",)   # 표시용 — "on" 도 그림자
+LIVE_MODES_IGNORED = ("on",)   # 표시용 — live 없는 가족(1h·1d)은 "on" 도 그림자
 
 
 def _k(fam: Fam, kind: str, sym: str = "") -> str:
@@ -181,6 +184,11 @@ def run_family(fam_name: str) -> dict:
             return stat
         bc = BinanceClient(api_key="", api_secret="", is_testnet=False)   # 공개 시세만 — 키 없음
         p = params_of(fam, W._setting(db, fam.params_key, ""))
+        live, PL = {"ok": False, "why": "그림자"}, None
+        if fam.live and mode == "on":                    # 💰 Fix 526 — 준비(증거금·손실 한도) 안 되면 ok=False = 그림자
+            from app.services import pump_flip_live as PL
+            live = PL.live_params(db, PL.LIVE_FAMS[fam.live])
+        stat["live"] = live.get("why") or "준비됨"
         tg = W._setting(db, "pumpflip_tf_telegram", "1").lower() not in ("0", "false", "off")
         now = W._now_ms()
         dec = lambda k: k.decode() if isinstance(k, bytes) else k
@@ -238,6 +246,11 @@ def run_family(fam_name: str) -> dict:
                     r.lpush(_k(fam, "signals"), json.dumps({"sym": sym, **ev}))
                     r.ltrim(_k(fam, "signals"), 0, 499)
                 line = W._record(db, sym, ev, fam.db_mode)
+                if PL is not None and ev["type"] == "open" and live.get("ok") and 0 <= now - int(ev["t"]) <= 2 * M15:
+                    # 💰 Fix 526: 방금 마감한 4H 봉의 진입만(밀린 옛 사건·미래 시각 사건은 쫓지 않는다) — 4H 워커와 같은 조건
+                    ok, why = PL.with_open_lock(r, lambda: PL.open_live(db, sym, ev, live, price_now=W._last_price(bc, sym),
+                                                                        fam=PL.LIVE_FAMS[fam.live]))
+                    lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — {'진입 ' + why if ok else '안 함: ' + why}")
                 if line:
                     lines.append(f"[{fam.name}] {line}")
                 stat["events"] += 1
@@ -246,7 +259,8 @@ def run_family(fam_name: str) -> dict:
         if tg and lines:
             try:
                 from app.services.notification_service import NotificationService
-                NotificationService(db).send_system_alert(title=f"🧪 급등 정점 {fam.name} 봉 감시 (그림자 · 주문 없음)",
+                NotificationService(db).send_system_alert(title=f"🧪 급등 정점 {fam.name} 봉 감시"
+                                                          + (" (실주문 준비됨)" if live.get("ok") else " (그림자 · 주문 없음)"),
                                                           body="\n".join(lines))
                 db.commit()
             except Exception as e:                       # noqa: BLE001

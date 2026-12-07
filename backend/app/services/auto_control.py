@@ -340,6 +340,17 @@ def _external_panels() -> list[Panel]:
         ) if c is not None)
         out.append(Panel(fam="pumpflip", label="급등 정점 SHORT · 돌파 LONG 4시간 (Fix 498·501)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip", every="15분"))
+    # 🧪 Fix 526 급등 정점 4H 완화(4hx) — 그림자 감시와 같은 모드 칸 · 실주문은 자기 증거금·손실 한도(관제실 자동 칸)를 넣어야 나간다
+    gate = _ctl_from(S, "pumpflip4hx_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_4HX · live_params)")
+    if gate is not None:
+        ctls = tuple(c for c in (
+            _ctl_from(S, "pumpflip4hx_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 최대 15,000)", "num", lo=0, hi=15000, off_means="0",
+                      ref="services/pump_flip_live.py (MARGIN_MAX)"),
+            _ctl_from(S, "pumpflip4hx_max_concurrent", "동시 보유 종목 수 (4H 와 따로)", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
+            _ctl_from(S, "pumpflip4hx_sides", "실주문 방향 SHORT | LONG | BOTH", "text", ref="services/pump_flip_live.py (sides_of)"),
+        ) if c is not None)
+        out.append(Panel(fam="pumpflip4hx", label="급등 정점 4H 완화 SHORT · 돌파 LONG (Fix 514·526)", group=G_EXTERNAL, gate=gate,
+                         ctls=ctls, job="pump_flip_tf", every="15분"))
     return out
 
 
@@ -473,7 +484,7 @@ def panels() -> list[Panel]:
 # ══════════════════════════════════════════════════════════════════════
 LINE_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
     # 🧪 Fix 505 (2026-12-02 사장님 「새 전략은 맨 위 묶음으로」 · 「못찾겠어」): 지금 운영하는 새 전략을 맨 위에
-    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip",)),
+    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx")),
     ("① 사장님 핵심", ("top_short", "bottom_long", "surge_ladder")),
     ("② 볼밴 계열", ("pump_split", "bb_swing", "bb_mid_line", "bb_break")),
     ("③ 재진입 · 추가", ("bb_reentry", "success_reentry", "managed_reentry", "ladder_restart_enabled",

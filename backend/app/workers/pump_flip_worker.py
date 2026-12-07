@@ -372,7 +372,7 @@ def _run(r, stat: dict, retry: bool) -> bool:
                 line = _record(db, sym, ev, "shadow")         # 그림자 기록은 늘 (판정 기준과 같은 숫자)
                 if ev["type"] == "open" and live.get("ok") and 0 <= now - int(ev["t"]) <= 2 * M15:
                     # 💰 Fix 501 실주문: 방금 마감한 4H 봉의 진입만(밀린 옛 사건·미래 시각 사건은 쫓지 않는다)
-                    ok, why = PL.open_live(db, sym, ev, live, price_now=_last_price(bc, sym))
+                    ok, why = PL.with_open_lock(r, lambda: PL.open_live(db, sym, ev, live, price_now=_last_price(bc, sym)))   # Fix 526 가족 공용 잠금
                     lines.append(f"💰 실주문 {sym} {ev['side']} — {'진입 ' + why if ok else '안 함: ' + why}"
                                  + (" (4H 마감 직후 재시도)" if retry else ""))
                 if line:

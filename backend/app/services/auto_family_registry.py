@@ -80,6 +80,7 @@ _BY_PREFIX: tuple[tuple[str, AutoFamily], ...] = (
     ("triple_ma", AutoFamily("trima", "3중 이평 눌림", "3중이평")),            # 📐 Fix 432
     ("trend_pullback", AutoFamily("trpb", "정상 추세 눌림 LONG(대형)", "정상추세")),   # 🏔 Fix 475
     ("pump_dump_short", AutoFamily("pds", "세력 펌프·덤프 SHORT 마틴게일", "펌프덤프")),   # 🎰 Fix 477
+    ("pump_flip4hx", AutoFamily("pumpflip4hx", "급등 정점 4H 완화", "급등정점완화")),        # 🧪 Fix 526 (pump_flip 보다 먼저 — 접두사)
     ("pump_flip", AutoFamily("pumpflip", "급등 정점 SHORT·돌파 LONG", "급등정점")),          # 🧪 Fix 501
 )
 MANAGED = AutoFamily("managed_reentry", "심볼 관리 재진입", "관리재진입")
@@ -184,7 +185,7 @@ def enabled(db) -> bool:
 
 # 🧪 Fix 503 (2026-12-02 사장님 「3번으로 하고 싶은데 제한을 해제하는것도 검토해줘」): 가족별 기본값 — 설정 칸이 비었을 때만.
 #   급등 정점: 160일 재생에서 하루 진입 최대 3번(1번 39일 · 2번 11일 · 3번 2일) → 3 이면 놓치는 진입 0 · 이상한 날의 몰림만 막는다.
-FAMILY_DAILY_DEFAULT: dict[str, int] = {"pumpflip": 3}
+FAMILY_DAILY_DEFAULT: dict[str, int] = {"pumpflip": 3, "pumpflip4hx": 3}   # Fix 526: 4hx 도 3 (Claude가 정함 — 4H 와 같게)
 
 
 def daily_max(db, key: str) -> int:

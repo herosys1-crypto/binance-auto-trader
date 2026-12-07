@@ -72,17 +72,23 @@ def is_halt_error(exc: BaseException | str) -> bool:
 #   급등 정점 SHORT·돌파 LONG(entry_origin=auto_pumpflip) 만, 그 가족의 실주문 준비가 끝났을 때(모드 on + 증거금 + 가족 손실 한도
 #   — pump_flip_live.live_params ok) 중단 게이트를 통과한다. 준비가 하나라도 빠지면 중단 그대로 막는다(fail-closed).
 #   사람 버튼 전용 동작(포지션 추가·시장가 단계)은 이 예외도 통과하지 않는다. 다른 자동 경로는 그대로 막힌다.
-FAMILY_EXEMPT_ORIGINS = frozenset({"auto_pumpflip"})
-FAMILY_EXEMPT_SIGNALS = frozenset({"pumpflip"})       # 주문 때는 인스턴스 표식(entry_signal)도 맞아야 한다
+#   🧪 Fix 526: 4H 완화(4hx) 가족도 같은 예외 — 자기 칸(pumpflip4hx_*)이 준비됐을 때만. 출처와 표식이 같은 가족이어야 한다.
+FAMILY_EXEMPT_ORIGINS = frozenset({"auto_pumpflip", "auto_pumpflip4hx"})
+FAMILY_EXEMPT_SIGNALS = frozenset({"pumpflip", "pumpflip4hx"})       # 주문 때는 인스턴스 표식(entry_signal)도 맞아야 한다
 
 
-def family_exempt(db, entry_origin: Any) -> bool:
-    """가족 단독 예외. 판정 실패 = 예외 아님(막는다)."""
+def family_exempt(db, entry_origin: Any, entry_signal: Any = None) -> bool:
+    """가족 단독 예외. 판정 실패 = 예외 아님(막는다). entry_signal 을 주면 그 출처 가족의 표식과 같아야 한다."""
     if str(entry_origin or "") not in FAMILY_EXEMPT_ORIGINS:
         return False
     try:
-        from app.services.pump_flip_live import live_params
-        return bool(live_params(db).get("ok"))
+        from app.services.pump_flip_live import fam_by_origin, live_params
+        fam = fam_by_origin(entry_origin)
+        if fam is None:
+            return False
+        if entry_signal is not None and str(entry_signal) != fam.signal:
+            return False
+        return bool(live_params(db, fam).get("ok"))
     except Exception as e:  # noqa: BLE001
         logger.warning("[%s] 가족 단독 예외 판정 실패 = 막음: %s", FIX, e)
         return False
@@ -106,7 +112,8 @@ def check_order(db, strategy: Any, *, action: str, manual_action: bool = False, 
     if is_manual_strategy(strategy):
         return
     if (str(getattr(strategy, "entry_signal", "") or "") in FAMILY_EXEMPT_SIGNALS        # 출처 + 가족 표식 둘 다 (교차 감사)
-            and family_exempt(db, getattr(strategy, "entry_origin", None))):     # 🧪 Fix 502 가족 단독 예외
+            and family_exempt(db, getattr(strategy, "entry_origin", None),       # 🧪 Fix 502 가족 단독 예외
+                              getattr(strategy, "entry_signal", None))):          # Fix 526: 출처·표식이 같은 가족
         logger.info("[%s] ✅ #%s %s %s — 가족 단독 예외(급등 정점) 통과", FIX, sid, sym, action)
         return
     logger.info("[%s] ⛔ #%s %s %s 차단 — 사람이 모달로 만든 전략이 아님 (entry_origin=%s)",

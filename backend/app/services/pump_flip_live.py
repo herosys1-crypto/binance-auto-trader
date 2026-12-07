@@ -14,10 +14,17 @@
   · 기한 없음 (사장님 12/02 「기간은 정하지 않아야 해」)
 생성 관문은 공용 create_strategy_instance 가 그대로 건다: 자동매매 중단 · 가족 하루 최대(daily_max_pumpflip) ·
   차트 자리 게이트(이 가족 기본 off — 급등 종목은 정의상 그 게이트의 반대) · 손실 차단기 · 계정 동시 한도 · 킬스위치는 주문 단계.
+
+🧪 Fix 526 (2026-12-08 사장님 「4H 완화 가족 실주문 경로 개발해주고 과거 데이타로 검증해서로직을 완성해줘」): 4H 완화(4hx) 가족도 같은 길.
+  가족마다 LiveFam 한 줄(설정 키·표식·출처·종류). 4H 는 FAM_4H = 위 상수 그대로(동작 무변경).
+  4hx 는 자기 칸(pumpflip4hx_mode · _margin_usdt · _loss_breaker_usdt · _max_concurrent · _sides) — 4H 칸과 섞지 않는다.
+  두 가족이 같은 종목을 함께 들지 않는다(헤지 모드에서 같은 종목·방향은 거래소 포지션 하나 = 두 인스턴스가 한 포지션을 나눠 쥠).
+  동시 상한은 가족마다 따로 센다. 근거 = scripts/entry_condition_study/pump_4hx_live_study_2026_12_08.py (실주문 익절 사다리 재생).
 """
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable
@@ -34,6 +41,76 @@ MARGIN_MAX = 15000.0        # 사장님 12/02 「최대 15000까지」 — 이�
 TP_START_ROI = 25.0          # 사장님 「+25%부터 수익을 실현」 (인스턴스 TP1)
 TEMPLATE_TPS = (10, 15, 20, 25, 30)   # 사장님 수동 전략 템플릿과 같은 사다리 (TP1 이 25 로 옮겨지면 25/30/35/40/45 …)
 MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판정 종가에서 이만큼 넘게 움직였으면 쫓지 않는다(손익 기준 유지)
+SIDES = ("SHORT", "LONG", "BOTH")
+
+
+@dataclass(frozen=True)
+class LiveFam:
+    key: str              # auto_family_registry 가족 키 (= 손실 차단기 칸 <key>_loss_breaker_usdt · 하루 최대 daily_max_<key>)
+    signal: str           # 인스턴스 entry_signal 표식
+    origin: str           # entry_origin (String 20)
+    stype: str            # strategy_type (registry 접두사로 가족을 가른다)
+    name_prefix: str
+    s_mode: str
+    s_margin: str
+    s_maxc: str
+    s_loss: str
+    s_sides: str | None   # None = 양방향 고정(설정 칸 없음)
+    sides_default: str
+    start_code: str
+    fix: str
+
+
+FAM_4H = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, STYPE, "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "BOTH",
+                 "PUMPFLIP_START_FAILED", FIX)
+# 4hx SHORT 만 기본 — 실주문 사다리 재생(180일)에서 LONG 추가분 18번 +154 중 뒤 반기 +3.4(≈0) · SHORT 58번 +586 은 두 반기 모두 +. Claude가 정함.
+FAM_4HX = LiveFam("pumpflip4hx", "pumpflip4hx", "auto_pumpflip4hx", "pump_flip4hx", "PUMPFLIP4HX", "pumpflip4hx_mode",
+                  "pumpflip4hx_margin_usdt", "pumpflip4hx_max_concurrent", "pumpflip4hx_loss_breaker_usdt", "pumpflip4hx_sides",
+                  "SHORT", "PUMPFLIP4HX_START_FAILED", "Fix526")
+LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX)}
+LIVE_SIGNALS = frozenset(f.signal for f in LIVE_FAMS.values())
+LIVE_ORIGINS = frozenset(f.origin for f in LIVE_FAMS.values())
+
+
+OPEN_LOCK_KEY = "pumpflip:live_open_lock"   # Fix 526: 4H 워커(:01·:04·:08)와 4hx 워커(:06)가 겹쳐도 「보유 확인 → 생성」을 한 번에 하나만
+OPEN_LOCK_TTL = 300                          # Claude가 정함 — 생성+1단계 시장가 한 번(수 초)보다 훨씬 넉넉히 (교차 감사: 90 은 짧다)
+OPEN_LOCK_WAIT_S = 60.0                      # Claude가 정함 — 이만큼 기다려도 못 잡으면 이번 사건은 건너뜀(중복보다 놓침이 낫다) · 4H 놓침 줄이게 60
+_UNLOCK_LUA = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+
+
+def with_open_lock(r, fn: Callable[[], tuple[bool, str]], *, wait_s: float = OPEN_LOCK_WAIT_S,
+                   sleep: Callable[[float], Any] | None = None, clock: Callable[[], float] | None = None) -> tuple[bool, str]:
+    """급등 정점 실주문 가족 공용 잠금 안에서 fn(=open_live) 실행. 잠금을 못 잡거나 Redis 오류면 주문하지 않는다(fail-closed)."""
+    import time
+    import uuid
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    token = uuid.uuid4().hex
+    t0 = clock()
+    try:
+        while not r.set(OPEN_LOCK_KEY, token, nx=True, ex=OPEN_LOCK_TTL):
+            if clock() - t0 >= wait_s:
+                return False, "다른 급등 정점 가족이 주문 중 — 이번 사건은 건너뜀"
+            sleep(0.5)
+    except Exception as e:  # noqa: BLE001
+        return False, f"주문 잠금 실패(Redis) — 주문 안 함: {type(e).__name__}"
+    try:
+        return fn()
+    finally:
+        try:
+            if hasattr(r, "eval"):                                   # 토큰 비교+삭제를 한 번에(남의 잠금을 지우지 않게)
+                r.eval(_UNLOCK_LUA, 1, OPEN_LOCK_KEY, token)
+            else:
+                cur = r.get(OPEN_LOCK_KEY)
+                if (cur.decode() if isinstance(cur, bytes) else cur) == token:
+                    r.delete(OPEN_LOCK_KEY)
+        except Exception:  # noqa: BLE001 — TTL 이 푼다
+            pass
+
+
+def fam_by_origin(origin: Any) -> LiveFam | None:
+    o = str(origin or "")
+    return next((f for f in LIVE_FAMS.values() if f.origin == o), None)
 
 # 관제실 칸 (auto_control 이 이 표를 그대로 읽는다) — 값 · 설명 · 출처
 SETTINGS: dict[str, tuple[str, str, str]] = {
@@ -42,6 +119,14 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 2배 고정 · 최대 15,000). 0 = 실주문 안 함 · 처음 100 으로 시작", "사장님이 정함 — 아직 0 (12/02 「처음이라 100으로」)"),
     S_LOSS: ("0", "이 가족 최근 7일 실현 손실 한도 USDT (손실 차단기). 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),
     S_MAXC: (str(MAXC_DEFAULT), "동시에 들고 있는 실주문 종목 수 상한", "사장님 12/02 「3번으로」"),
+    # 🧪 Fix 526 4H 완화(4hx) — 모드 칸은 그림자 감시(pump_flip_tf_worker)와 같은 칸: on + 증거금 + 손실 한도 = 실주문
+    FAM_4HX.s_mode: ("shadow", "off | shadow(가상 기록만) | on(실주문 — 아래 증거금·손실 한도가 0 이면 그림자만 · 준비되면 전면 중단 중에도 이 가족만 통과)",
+                     "사장님 12/07 「그림자로 만들어줘」 · 실주문 켜기는 사장님"),
+    FAM_4HX.s_margin: ("0", "진입 1번 증거금 USDT (레버리지 2배 고정 · 최대 15,000). 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),
+    FAM_4HX.s_maxc: (str(MAXC_DEFAULT), "이 가족 동시 실주문 종목 수 상한 (4H 가족과 따로 센다)",
+                     "Claude가 정함 — 4H 와 같은 3 · 180일 재생 동시 3 초과로 건너뛴 진입 8번"),
+    FAM_4HX.s_sides: ("SHORT", "실주문 방향 SHORT | LONG | BOTH (그림자 기록은 늘 양방향)",
+                      "Claude가 정함 — 재생에서 LONG 뒤 반기 ≈0 · 바꾸기는 사장님"),
 }
 
 
@@ -59,20 +144,26 @@ def _pos_num(raw: str | None, hi: float) -> float | None:
     return v if v is not None and v == v and 0 < v <= hi else None
 
 
-def live_params(db) -> dict:
+def sides_of(raw: str | None, default: str) -> str:
+    v = str(raw or "").strip().upper()
+    return v if v in SIDES else default
+
+
+def live_params(db, fam: LiveFam = FAM_4H) -> dict:
     """실주문 준비 상태. ok=False 면 이유를 담는다 — 그림자 기록은 따로 계속된다."""
-    mode = (_s(db, S_MODE) or "shadow").lower()
-    margin = _pos_num(_s(db, S_MARGIN), MARGIN_MAX)
-    loss = _pos_num(_s(db, S_LOSS), 100000.0)
-    maxc_raw = _pos_num(_s(db, S_MAXC), 20)
-    p = {"mode": mode, "margin": margin, "loss_limit": loss, "max_concurrent": int(maxc_raw) if maxc_raw else MAXC_DEFAULT}
+    mode = (_s(db, fam.s_mode) or "shadow").lower()
+    margin = _pos_num(_s(db, fam.s_margin), MARGIN_MAX)
+    loss = _pos_num(_s(db, fam.s_loss), 100000.0)
+    maxc_raw = _pos_num(_s(db, fam.s_maxc), 20)
+    p = {"mode": mode, "margin": margin, "loss_limit": loss, "max_concurrent": int(maxc_raw) if maxc_raw else MAXC_DEFAULT,
+         "fam": fam.key, "sides": sides_of(_s(db, fam.s_sides), fam.sides_default) if fam.s_sides else fam.sides_default}
     why = []
     if mode != "on":
         why.append("모드 on 아님")
     if margin is None:
-        why.append(f"{S_MARGIN} 없음")
+        why.append(f"{fam.s_margin} 없음")
     if loss is None:
-        why.append(f"{S_LOSS} 없음")
+        why.append(f"{fam.s_loss} 없음")
     p["ok"], p["why"] = not why, " · ".join(why)
     return p
 
@@ -94,11 +185,11 @@ def order_numbers(ev: dict) -> dict:
     return {"side": side, "sl_roi": round(sl_pct * LEVERAGE, 4), "tp_roi": round(tp_pct * LEVERAGE, 4)}
 
 
-def template_kwargs(symbol: str, side: str, margin: float, now: datetime) -> dict:
+def template_kwargs(symbol: str, side: str, margin: float, now: datetime, fam: LiveFam = FAM_4H) -> dict:
     """1단계 · 익절은 사장님 수동 전략과 같은 템플릿 사다리(TP1~5 = 10/15/20/25/30 · 25%씩 · TP6~ 자동 연장)."""
     D = lambda v: Decimal(str(v))      # noqa: E731
     kw: dict[str, Any] = {
-        "name": f"PUMPFLIP_{symbol}_{side}_{now:%Y%m%d_%H%M%S_%f}", "strategy_type": STYPE, "side": side,
+        "name": f"{fam.name_prefix}_{symbol}_{side}_{now:%Y%m%d_%H%M%S_%f}", "strategy_type": fam.stype, "side": side,
         "leverage": LEVERAGE, "total_capital": D(margin),
         "stages_config": {"capitals": [float(margin)], "trigger_percents": [None], "stages_count": 1},
         "stage1_capital": D(margin), "stop_loss_percent_of_capital": D(90), "is_active": True,
@@ -117,10 +208,11 @@ def _mainnet_account_id(db) -> int | None:
 
 
 def _active(db) -> list:
+    """급등 정점 실주문 가족 전부(4H·4hx)의 보유 — 종목 중복은 가족을 가리지 않고 막고, 동시 상한은 open_live 가 가족별로 센다(Fix 526)."""
     from sqlalchemy import select
     from app.core.strategy_status import ACTIVE_LIKE
     from app.models.strategy_instance import StrategyInstance as SI
-    return db.execute(select(SI).where(SI.entry_signal == SIGNAL, (SI.status.in_(tuple(ACTIVE_LIKE)) | ((SI.status == "WAITING") & SI.is_archived.is_(False))))).scalars().all()   # Fix 508: 결과 불명으로 남은 WAITING 도 보유로 센다(중복 진입 방지) · Fix 510: 주석에 먹혔던 .scalars().all() 복구
+    return db.execute(select(SI).where(SI.entry_signal.in_(tuple(LIVE_SIGNALS)), (SI.status.in_(tuple(ACTIVE_LIKE)) | ((SI.status == "WAITING") & SI.is_archived.is_(False))))).scalars().all()   # Fix 508: 결과 불명으로 남은 WAITING 도 보유로 센다(중복 진입 방지) · Fix 510: 주석에 먹혔던 .scalars().all() 복구
 
 
 def _tag(db, si, tags: dict) -> bool:
@@ -160,11 +252,17 @@ def _stop_untagged(db, si) -> None:
 
 def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any], Any] | None = None,
               active_fn: Callable[[Any], list] | None = None, now: datetime | None = None,
-              price_now: float | None = None, exec_factory: Callable[[Any, int], Any] | None = None) -> tuple[bool, str]:
+              price_now: float | None = None, exec_factory: Callable[[Any, int], Any] | None = None,
+              fam: LiveFam = FAM_4H) -> tuple[bool, str]:
     """그림자 「open」 사건 하나를 실주문 인스턴스로. 반환 (만들었나, 이유). 예외를 밖으로 던지지 않는다.
     price_now = 주문 직전 현재가(없으면 진입 안 함) — 판정 종가에서 MAX_DRIFT_PCT 넘게 움직였으면 쫓지 않는다(교차 감사)."""
     if not p.get("ok"):
         return False, p.get("why") or "준비 안 됨"
+    if p.get("fam", FAM_4H.key) != fam.key:      # 표식 없는 설정 = 옛 4H 호출만 허용 (4hx 는 자기 live_params 결과여야 함 — 교차 감사)
+        return False, f"설정 가족 불일치 {p.get('fam')}≠{fam.key}"
+    sides = p.get("sides") or fam.sides_default
+    if sides != "BOTH" and ev.get("side") != sides:
+        return False, f"{ev.get('side')} 는 실주문 방향({sides}) 아님 — 그림자만"
     now = now or datetime.now(timezone.utc)
     try:
         nums = order_numbers(ev)
@@ -179,14 +277,15 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     active = (active_fn or _active)(db)
     if any(str(getattr(si, "symbol", "")) == symbol for si in active):
         return False, "이미 보유"
-    if len(active) >= int(p["max_concurrent"]):
-        return False, f"동시 상한 {len(active)}/{p['max_concurrent']}"
+    mine = [si for si in active if (getattr(si, "entry_signal", None) or fam.signal) == fam.signal]
+    if len(mine) >= int(p["max_concurrent"]):
+        return False, f"동시 상한 {len(mine)}/{p['max_concurrent']}"
     if svc_factory is None:
         from app.services.strategy_service import StrategyService
         svc_factory = StrategyService
     from app.models.strategy_template import StrategyTemplate
     try:
-        tpl = StrategyTemplate(**template_kwargs(symbol, nums["side"], p["margin"], now))
+        tpl = StrategyTemplate(**template_kwargs(symbol, nums["side"], p["margin"], now, fam))
         db.add(tpl)
         db.flush()
         acc_id = _mainnet_account_id(db)
@@ -195,7 +294,7 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
             return False, "실계정 없음"
         si = svc_factory(db).create_strategy_instance(
             user_id=1, exchange_account_id=acc_id, strategy_template_id=tpl.id, symbol=symbol, side=nums["side"],
-            start_price=Decimal(str(ev["price"])), leverage_override=LEVERAGE, entry_origin=ENTRY_ORIGIN)
+            start_price=Decimal(str(ev["price"])), leverage_override=LEVERAGE, entry_origin=fam.origin)
     except ValueError as e:
         db.rollback()
         from app.services.auto_family_registry import is_limit_error
@@ -204,17 +303,17 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
         db.rollback()
         return False, f"생성 오류: {e}"
     tags = {"force_sl_enabled_override": True, "force_sl_roi_override": Decimal(str(nums["sl_roi"])),
-            "tp1_pct_override": Decimal(str(TP_START_ROI)), "entry_signal": SIGNAL,
-            "entry_signal_meta": {"fix": FIX, "side": nums["side"], "entry_ref": float(ev["price"]), "sl": float(ev["sl"]),
+            "tp1_pct_override": Decimal(str(TP_START_ROI)), "entry_signal": fam.signal,
+            "entry_signal_meta": {"fix": fam.fix, "fam": fam.key, "side": nums["side"], "entry_ref": float(ev["price"]), "sl": float(ev["sl"]),
                                   "tp": float(ev["tp"]), "sig_t": ev.get("sig_t"), "entry_t": ev.get("t"), "opened_at": now.isoformat()}}
     if not _tag(db, si, tags):
         _stop_untagged(db, si)
         return False, "표식 실패 → 멈춤"
     # 🚀 Fix 508: 만들기만 하면 WAITING 에 멈춘다(#4665) — 표식(전면 중단 예외·손절) 뒤 바로 1단계 시장가 시작
     from app.services.auto_entry_start import start_or_stop
-    res, why = start_or_stop(db, si, acc_id, code="PUMPFLIP_START_FAILED", exec_factory=exec_factory)
+    res, why = start_or_stop(db, si, acc_id, code=fam.start_code, exec_factory=exec_factory)
     if res == "stopped":
         return False, f"#{si.id} 1단계 시작 실패 → 주문 없이 멈춤: {why}"
-    logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 = 인스턴스 사다리 TP1 %s%s", FIX, si.id, symbol,
+    logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 = 인스턴스 사다리 TP1 %s%s", fam.fix, si.id, symbol,
                    nums["side"], p["margin"], nums["sl_roi"], TP_START_ROI, "" if res == "started" else f" · 🚨 확인 필요: {why}")
     return True, f"#{si.id}" + ("" if res == "started" else f" (🚨 1단계 주문 확인 필요: {why})")
