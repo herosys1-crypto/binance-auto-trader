@@ -69,6 +69,9 @@
 .pr-t tr.pr-custom td{background:#1c1606}
 .pr-note{color:#94a3b8;font-size:11.5px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pr-mgr{margin-top:4px;font-size:12px}
+.pr-trend{margin-top:5px;background:#0f1b33;border:1px solid #1e3a5f;border-radius:6px;padding:4px 8px}
+.pr-trend .pr-chips{margin-top:3px}
+.pr-tw .t30{color:#93c5fd}
 @media (max-width:767px){.pr-card{font-size:12px;padding:6px 8px}.pr-hm{display:none !important}.pr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-note{white-space:normal}
 .pr-t thead{display:none}.pr-t,.pr-t tbody{display:block}.pr-t tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 6px;border-top:1px solid #16213a;padding:4px 0}
 .pr-t td{border:0;text-align:left !important;padding:0 !important;white-space:normal}.pr-t td:first-child{grid-column:1/-1}.pr-t td[data-l]::before{content:attr(data-l) ' ';color:#64748b;font-size:10.5px}}`;
@@ -80,6 +83,17 @@
     document.head.appendChild(st);
   }
   const DANGER_C = { '위험': '#ef4444', '주의': '#f59e0b' };
+  // 📈 Fix 524 추세 반영 30일 (사장님 「여기도 추세를 반영한것도 같이 넣어줘」) — 과거 522종목·180일 같은 추세 실측
+  const T_NOTE = '과거 522종목·180일에서 지금과 같은 추세(4H·일봉 EMA20/50·7일 변화)였던 날 뒤 30일 실측 · 상장폐지 종목이 빠져 청산 쪽은 실제보다 낮게 나올 수 있음 · 펀딩비 없음';
+  function trendHtml(T, R) {
+    if (!T) return '';
+    const st = (T.state || []).map(x => `<span class="pr-chip ${x[1] ? 'pr-up' : 'pr-dn'}">${x[1] ? '✔' : '✖'} ${esc(x[0])}</span>`).join('');
+    const B = T.bar;
+    const line = (B && R) ? `<b style="color:#60a5fa">🎯 ${esc(R.fav.name)} ${B.fav}%</b> · <b style="color:#f87171">🛑 ${esc(R.adv.name)} ${B.adv}%</b> · ` +
+      `<span style="color:#cbd5e1">둘 다 안 닿음 ${B.und}%</span> <span class="pr-mut pr-hm">(${esc(B.level)} ${usd(B.n)}건${B.clamped ? ' · 표 범위 밖 근사' : ''})</span>` : '<span class="pr-mut">표본 없음</span>';
+    return `<div class="pr-trend" title="${T_NOTE}"><b style="color:#93c5fd">📈 추세 반영 · 30일 안</b> ${line}` +
+      (st ? `<div class="pr-chips"><span class="pr-mut">지금 추세</span>${st}</div>` : '') + '</div>';
+  }
   function riskHtml(k, extra) {
     if (!k) return '';
     const R = k.risk, out = [];
@@ -97,6 +111,8 @@
         `<span class="pr-mut pr-hm" style="font-weight:400">장세 따라 ${R.lo}~${R.hi}%</span>` +
         `<span style="color:#f87171">${esc(R.adv.name)} 먼저 ${R.p_adv}% 🛑</span></div>`);
     }
+    const tb = trendHtml(k.trend, R);
+    if (tb) out.push(tb);
     const lv = (k.levels || []).map(x => {
       const c = x.kind === 'fav' ? '#4ade80' : (x.kind === 'adv' ? '#f87171' : '#fbbf24');
       const ic = x.kind === 'add' ? '➕' : (x.kind === 'fav' ? '🎯' : '🛑');
@@ -124,7 +140,8 @@
     const head = x.add > 0 ? `<b>+${usd(x.add)}</b>${x.custom ? ' <span class="pr-mut">직접</span>' : ''}` : '<b>추가 없음</b>';
     return `<tr${x.custom ? ' class="pr-custom"' : ''}><td>${head}</td><td data-l="평단">${num(x.avg)}</td><td data-l="본전까지">${pct(x.be_pct)}</td>` +
       `<td data-l="본전 먼저">${p}</td><td class="pr-hm" data-l="TP1까지">${pct(x.tp1_pct)}</td><td data-l="청산까지">${x.liq_pct == null ? '—' : pct(x.liq_pct)}</td>` +
-      `<td data-l="청산되면 잃음" style="color:#f87171">${usd(x.risk_margin)}</td></tr>`;
+      `<td data-l="청산되면 잃음" style="color:#f87171">${usd(x.risk_margin)}</td>` +
+      `<td class="t30" data-l="추세 30일 본전·청산">${x.t30 ? `${x.t30.fav}% · ${x.t30.adv}%` : '—'}</td></tr>`;
   }
   function scenHtml(sid, k) {
     const sc = (k.scen || []).slice();
@@ -133,7 +150,7 @@
     return `<div class="pr-scen"><div class="pr-scen-h"><b style="color:#fbbf24">➕ 추가하면</b>` +
       `<span class="pr-mut" style="font-size:11px">지금 가격·레버리지 그대로 · 청산가 근사 · 주문 없음</span>` +
       `<button class="pr-btn" onclick="event.stopPropagation(); posriskCustom(${Math.max(0, parseInt(sid, 10) || 0)})">직접 입력</button></div>` +
-      `<div class="pr-tw"><table class="pr-t"><thead><tr><th>추가</th><th>평단</th><th>본전까지</th><th>본전 먼저</th><th class="pr-hm">TP1까지</th><th>청산까지</th><th>청산되면 잃음</th></tr></thead>` +
+      `<div class="pr-tw"><table class="pr-t"><thead><tr><th>추가</th><th>평단</th><th>본전까지</th><th>본전 먼저</th><th class="pr-hm">TP1까지</th><th>청산까지</th><th>청산되면 잃음</th><th title="${T_NOTE}">📈 추세 30일 본전·청산</th></tr></thead>` +
       `<tbody>${sc.map(scenLine).join('')}</tbody></table></div></div>`;
   }
   async function posriskCustom(sid) {

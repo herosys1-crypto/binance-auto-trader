@@ -98,7 +98,7 @@ def test_api_position_risks_sqlite(monkeypatch):
     names = [x["name"] for x in k["levels"]]
     assert names[0] == "2단계 추가" and "TP1 +15%" in names and "강제청산" in names
     assert k["risk"]["fav"]["name"] == "TP1 +15%" and k["risk"]["adv"]["name"] == "강제청산"
-    assert k["chart"] is not None and "posrisk:chart:AAAUSDT" in store
+    assert k["chart"] is not None and "posrisk:chart2:AAAUSDT" in store
 
 
 def test_tiny_distance_level_kept():

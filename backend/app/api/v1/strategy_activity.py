@@ -184,7 +184,7 @@ CHART_MAX_FETCH = 12       # 한 번 조회에 새로 받는 종목 수 상한 (
 def _chart(r, sym: str, budget: list[int]) -> dict | None:
     """종목 차트 표시 — Redis 15분 캐시, 없으면 공개 1H klines 720개(무게 5) · IP 차단 중이면 안 받음."""
     from app.services import position_risk as PR
-    key = f"posrisk:chart:{sym}"
+    key = f"posrisk:chart2:{sym}"                               # Fix 524: 추세 칸이 든 새 캐시 (옛 키는 15분 뒤 사라짐)
     if r is not None:
         v = _redis_json(r, key)
         if isinstance(v, dict):
@@ -206,11 +206,58 @@ def _chart(r, sym: str, budget: list[int]) -> dict | None:
         out = PR.chart_flags(rows)
         if out is None and rows:                                  # 봉이 모자라 지표는 못 내도 현재가 대체값은 남긴다 (pair 검토)
             out = {"bull": [], "bear": [], "chg24": None, "chg7d": None, "t": rows[-1]["t"] + PR.H1, "c": rows[-1]["c"]}
+        if out is not None:
+            out["trend"] = _trend_bits(C, sym, rows, now)       # 📈 Fix 524 추세 5칸(LONG 기준) — 실패해도 차트는 그대로
         if out is not None and r is not None:
             r.setex(key, CHART_TTL, json.dumps(out))
         return out
     except Exception:  # noqa: BLE001 — 표시용
         return None
+
+
+def _trend_bits(C, sym: str, rows: list[dict], now: int) -> list[int] | None:
+    """📈 Fix 524 — 1H 봉(30일)으로 UTC 4H 마감 종가 · 공개 일봉 100개(무게 2)로 일봉 마감 종가 → trend_odds.state_bits (LONG 기준)."""
+    from app.services import position_risk as PR
+    from app.services import trend_odds as TO
+    try:
+        if len(rows) < 169:
+            return None
+        g4: dict[int, list[dict]] = {}
+        for x in rows:
+            g4.setdefault(x["t"] // PR.H4, []).append(x)
+        c4 = [v[-1]["c"] for k, v in sorted(g4.items()) if len(v) == 4]
+        raw = C.BinanceClient(api_key="", api_secret="", is_testnet=False).get_klines(symbol=sym, interval="1d", limit=100)
+        cd = [float(x[4]) for x in raw or [] if int(x[0]) + PR.D1 <= now]
+        st = TO.state_bits(rows[-1]["c"], c4, cd, rows[-169]["c"], "LONG")
+        return list(st) if st else None
+    except Exception:  # noqa: BLE001 — 표시용
+        return None
+
+
+def trend_view(side: str, chart: dict | None, v: dict) -> dict | None:
+    """📈 Fix 524 — 위험 막대(가장 가까운 유리 목표 vs 불리 한계)와 추가 계산 줄마다(본전 vs 청산) 30일 안 결과 (표시 전용)."""
+    from app.services import trend_odds as TO
+    bits = (chart or {}).get("trend")
+    if not isinstance(bits, list) or len(bits) != 5:
+        return None
+    side = (side or "").upper()
+    st = tuple(int(b) for b in bits) if side == "LONG" else tuple(1 - int(b) for b in bits)
+    R = v.get("risk") or {}
+    bar = TO.odds(side, st, R["fav"]["dist"], R["adv"]["dist"]) if R.get("fav") and R.get("adv") else None
+    for x in v.get("scen") or []:
+        x["t30"] = scen_odds(side, st, x)
+    return {"state": TO.describe(side, st), "bar": bar}
+
+
+def scen_odds(side: str, st: tuple, x: dict) -> dict | None:
+    from app.services import trend_odds as TO
+    be, liq = x.get("be_pct"), x.get("liq_pct")
+    if be is None or liq is None:
+        return None
+    sgn = 1 if side == "LONG" else -1
+    if be * sgn <= 0:                                   # 이미 본전 위(유리 쪽) — 먼저 닿을 거리가 없다
+        return None
+    return TO.odds(side, st, abs(be), abs(liq))
 
 
 def position_risks(db: Session, ids: list[int]) -> dict:
@@ -243,6 +290,10 @@ def position_risks(db: Session, ids: list[int]) -> dict:
             continue
         v.update({"chart": chart, "px_src": "mark" if marks.get(s.symbol.upper()) else "1h",
                   "force_sl_off": s.force_sl_enabled_override is False})
+        try:
+            v["trend"] = trend_view(s.side, chart, v)
+        except Exception:  # noqa: BLE001 — 표시용
+            v["trend"] = None
         out[str(s.id)] = v
     return out
 
@@ -284,4 +335,15 @@ def add_scenario_api(id: int = Query(..., gt=0), add: float = Query(..., ge=0, l
     sc = PR.add_scenario(s.side, px, float(s.avg_entry_price), abs(float(s.current_position_qty)),
                          float(s.liquidation_price) if s.liquidation_price else None, s.leverage, float(add),
                          float(s.tp1_pct_override) if s.tp1_pct_override is not None else None)
+    if sc is not None:                                  # 📈 Fix 524 — 직접 입력 줄도 추세 반영 30일
+        try:
+            r2 = None
+            from app.core.redis_client import get_redis_client
+            r2 = get_redis_client()
+            bits = ((_chart(r2, s.symbol, [1]) or {}).get("trend"))
+            if isinstance(bits, list) and len(bits) == 5:
+                st = tuple(int(b) for b in bits) if s.side == "LONG" else tuple(1 - int(b) for b in bits)
+                sc["t30"] = scen_odds(s.side, st, sc)
+        except Exception:  # noqa: BLE001
+            pass
     return {"ok": sc is not None, "px": px, "scen": sc, "why": None if sc else "청산가·증거금 정보 부족"}
