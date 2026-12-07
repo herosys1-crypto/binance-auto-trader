@@ -32,7 +32,7 @@ def test_card_parts():
     for lab in ("평단", "본전까지", "본전 먼저", "청산까지", "청산되면 잃음"):
         assert f'data-l="{lab}"' in h
     assert "25,872" in h and "+2,000" in h
-    assert 'data-l="추세 30일 본전·청산"' in h          # Fix 524 열
+    assert 'data-l="📈 성공 확률(추세·30일)"' in h       # Fix 524 열 → Fix 525 성공 확률
 
 
 def test_trend_block():
@@ -40,7 +40,7 @@ def test_trend_block():
                        "bar": {"fav": 10.3, "adv": 4.4, "und": 85.3, "n": 2524, "level": "같은 추세", "clamped": False}})
     k["scen"] = [dict(K["scen"][0], t30={"fav": 52.2, "adv": 3.9, "und": 43.9})]
     h = _run(k)
-    assert "📈 추세 반영 · 30일 안" in h and "둘 다 안 닿음 85.3%" in h and "52.2% · 3.9%" in h
+    assert "📈 추세 반영 · 30일 안" in h and "둘 다 안 닿음 85.3%" in h and "본전 52.2%" in h and "청산 3.9%" in h
     assert "pr-chip pr-up" in h and "✖ 7일 상승" in h
 
 

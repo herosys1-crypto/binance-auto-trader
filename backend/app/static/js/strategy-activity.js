@@ -72,9 +72,13 @@
 .pr-trend{margin-top:5px;background:#0f1b33;border:1px solid #1e3a5f;border-radius:6px;padding:4px 8px}
 .pr-trend .pr-chips{margin-top:3px}
 .pr-tw .t30{color:#93c5fd}
+.pr-t td.pr-ok{text-align:left;min-width:190px;white-space:normal;line-height:1.35}
+.pr-okbar{display:flex;height:7px;border-radius:4px;overflow:hidden;background:#1e293b;margin:1px 0 2px}
+.pr-okbar i{display:block;height:100%}
+.pr-oksum{margin-top:4px;font-size:11.5px;color:#cbd5e1;background:#0f1b33;border:1px solid #1e3a5f;border-radius:6px;padding:3px 8px}
 @media (max-width:767px){.pr-card{font-size:12px;padding:6px 8px}.pr-hm{display:none !important}.pr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-note{white-space:normal}
 .pr-t thead{display:none}.pr-t,.pr-t tbody{display:block}.pr-t tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 6px;border-top:1px solid #16213a;padding:4px 0}
-.pr-t td{border:0;text-align:left !important;padding:0 !important;white-space:normal}.pr-t td:first-child{grid-column:1/-1}.pr-t td[data-l]::before{content:attr(data-l) ' ';color:#64748b;font-size:10.5px}}`;
+.pr-t td{border:0;text-align:left !important;padding:0 !important;white-space:normal}.pr-t td:first-child,.pr-t td.pr-ok{grid-column:1/-1}.pr-t td.pr-ok{min-width:0}.pr-t td[data-l]::before{content:attr(data-l) ' ';color:#64748b;font-size:10.5px}}`;
   function ensureCss() {
     if (typeof document === 'undefined' || document.getElementById('pr-style')) return;
     const st = document.createElement('style');
@@ -141,7 +145,27 @@
     return `<tr${x.custom ? ' class="pr-custom"' : ''}><td>${head}</td><td data-l="평단">${num(x.avg)}</td><td data-l="본전까지">${pct(x.be_pct)}</td>` +
       `<td data-l="본전 먼저">${p}</td><td class="pr-hm" data-l="TP1까지">${pct(x.tp1_pct)}</td><td data-l="청산까지">${x.liq_pct == null ? '—' : pct(x.liq_pct)}</td>` +
       `<td data-l="청산되면 잃음" style="color:#f87171">${usd(x.risk_margin)}</td>` +
-      `<td class="t30" data-l="추세 30일 본전·청산">${x.t30 ? `${x.t30.fav}% · ${x.t30.adv}%` : '—'}</td></tr>`;
+      `<td class="t30 pr-ok" data-l="📈 성공 확률(추세·30일)">${okHtml(x.t30)}</td></tr>`;
+  }
+  // 📈 Fix 525 성공 확률 (사장님 「이렇게 추가 했을때 성공확율을 분석해서 표현해줘」) — 같은 추세 30일 실측: 본전 탈출 · TP1 · 청산 · 미정
+  function okHtml(t) {
+    if (!t) return '<span class="pr-mut">—</span>';
+    const f = Math.max(0, Number(t.fav) || 0), a = Math.max(0, Number(t.adv) || 0), u = Math.max(0, 100 - f - a);
+    const T = t.tp1;
+    return `<div class="pr-okbar" title="30일 안: 본전 먼저 ${f}% · 청산 먼저 ${a}% · 둘 다 안 닿음 ${Math.round(u * 10) / 10}%">` +
+      `<i style="width:${f}%;background:#2563eb"></i><i style="width:${u}%;background:#334155"></i><i style="width:${a}%;background:#dc2626"></i></div>` +
+      `<div><b style="color:#60a5fa">본전 ${f}%</b> · <span style="color:#f87171">청산 ${a}%</span> · <span class="pr-mut">미정 ${Math.round(u)}%</span></div>` +
+      `<div class="pr-mut">${T ? `🎯 TP1 ${T.fav}%` : '🎯 TP1 —'}${t.win != null ? ` · 결판 나면 본전 <b style="color:#e2e8f0">${t.win}%</b>` : ''}</div>`;
+  }
+  // 한 줄 요약: 추가 없음 대비 성공(30일 본전) 몇 %p 오르고, 청산 때 잃는 돈은 얼마 늘어나는지
+  function okSummary(sc) {
+    const base = sc.find(x => !(x.add > 0));
+    const best = sc.filter(x => x.add > 0 && x.t30).sort((p, q) => q.t30.fav - p.t30.fav)[0];
+    if (!base || !base.t30 || !best) return '';
+    const dF = Math.round((best.t30.fav - base.t30.fav) * 10) / 10, dA = Math.round((best.t30.adv - base.t30.adv) * 10) / 10;
+    return `<div class="pr-oksum">📈 +${usd(best.add)} 넣으면 30일 안 본전 <b style="color:#60a5fa">${base.t30.fav}% → ${best.t30.fav}%</b> (${dF >= 0 ? '+' : ''}${dF}%p) · ` +
+      `청산 먼저 ${base.t30.adv}% → ${best.t30.adv}% (${dA >= 0 ? '+' : ''}${dA}%p) · 대신 청산되면 잃는 돈 <b style="color:#f87171">${usd(base.risk_margin)} → ${usd(best.risk_margin)}</b>` +
+      ` · 미정 ${Math.round(100 - best.t30.fav - best.t30.adv)}% = 30일 뒤에도 물려 있음</div>`;
   }
   function scenHtml(sid, k) {
     const sc = (k.scen || []).slice();
@@ -150,8 +174,8 @@
     return `<div class="pr-scen"><div class="pr-scen-h"><b style="color:#fbbf24">➕ 추가하면</b>` +
       `<span class="pr-mut" style="font-size:11px">지금 가격·레버리지 그대로 · 청산가 근사 · 주문 없음</span>` +
       `<button class="pr-btn" onclick="event.stopPropagation(); posriskCustom(${Math.max(0, parseInt(sid, 10) || 0)})">직접 입력</button></div>` +
-      `<div class="pr-tw"><table class="pr-t"><thead><tr><th>추가</th><th>평단</th><th>본전까지</th><th>본전 먼저</th><th class="pr-hm">TP1까지</th><th>청산까지</th><th>청산되면 잃음</th><th title="${T_NOTE}">📈 추세 30일 본전·청산</th></tr></thead>` +
-      `<tbody>${sc.map(scenLine).join('')}</tbody></table></div></div>`;
+      `<div class="pr-tw"><table class="pr-t"><thead><tr><th>추가</th><th>평단</th><th>본전까지</th><th>본전 먼저</th><th class="pr-hm">TP1까지</th><th>청산까지</th><th>청산되면 잃음</th><th title="${T_NOTE}">📈 성공 확률 (추세·30일)</th></tr></thead>` +
+      `<tbody>${sc.map(scenLine).join('')}</tbody></table></div>${okSummary(sc)}</div>`;
   }
   async function posriskCustom(sid) {
     const v = window.prompt('추가할 증거금(USDT)을 넣으세요 — 계산만 하고 주문은 나가지 않습니다', '3000');

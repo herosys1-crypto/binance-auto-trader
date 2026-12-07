@@ -257,7 +257,20 @@ def scen_odds(side: str, st: tuple, x: dict) -> dict | None:
     sgn = 1 if side == "LONG" else -1
     if be * sgn <= 0:                                   # 이미 본전 위(유리 쪽) — 먼저 닿을 거리가 없다
         return None
-    return TO.odds(side, st, abs(be), abs(liq))
+    o = TO.odds(side, st, abs(be), abs(liq))
+    if o is None:
+        return None
+    o["win"] = _win(o)
+    tp = x.get("tp1_pct")                               # 📈 Fix 525 — TP1(수익 실현)까지 vs 청산, 같은 추세 30일
+    t = TO.odds(side, st, abs(tp), abs(liq)) if tp is not None and tp * sgn > 0 else None
+    o["tp1"] = None if t is None else {"fav": t["fav"], "adv": t["adv"], "und": t["und"], "win": _win(t), "clamped": t["clamped"]}
+    return o
+
+
+def _win(o: dict) -> float | None:
+    """결판 난 것 중 유리 쪽 비율 (둘 다 안 닿은 30일 미정은 빼고)."""
+    d = (o.get("fav") or 0) + (o.get("adv") or 0)
+    return round(o["fav"] / d * 100, 1) if d > 0 else None
 
 
 def position_risks(db: Session, ids: list[int]) -> dict:
