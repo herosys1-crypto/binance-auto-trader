@@ -1518,11 +1518,18 @@ def run_realtime_reentry() -> dict:
                 _max_conc = max(1, int(_cfg_settings.max_concurrent_strategies_per_account))
                 # strategy_service.create_strategy_instance 의 가드와 **완전 동일 조건**!
                 # (_CLOSED_STATUSES = TERMINAL_STATUSES / exchange_account_id 별 집계)
-                # _create_auto_bb_strategy 는 exchange_account_id=1 고정 진입!
+                # _create_auto_bb_strategy 는 주 계정으로 진입한다 (👥 다계정 2단계 — 옛 1 고정)
+                from app.services.primary_account import primary_account_id as _primary_id
+                _pid = _primary_id(db)
+                if _pid is None:
+                    skipped += 1
+                    _bump("no_primary_account")
+                    logger.warning("[RT_REENTRY] skip: %s %s 주 계정 없음(미등록·꺼짐)", symbol, side)
+                    continue
                 _live_cnt = len(
                     db.execute(
                         select(StrategyInstance.id)
-                        .where(StrategyInstance.exchange_account_id == 1)
+                        .where(StrategyInstance.exchange_account_id == _pid)
                         .where(StrategyInstance.status.notin_(list(TERMINAL_STATUSES)))
                     ).all()
                 )

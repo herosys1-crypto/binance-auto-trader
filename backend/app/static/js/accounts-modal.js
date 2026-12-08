@@ -218,9 +218,23 @@ async function renderAccountsModalBody() {
         stratText = '<span class="text-slate-500">-</span>';
         ratioText = '<span class="text-slate-500">-</span>';
       }
+      // 👥 다계정 2단계 — 주 계정/서브 표시 + 복제 설정 (3단계 배포 전엔 켜도 주문 없음)
+      const roleBadge = a.is_primary
+        ? '<span class="badge badge-green" title="자동매매가 주문하는 계정 (실계정 최소 id)">주 계정</span>'
+        : (a.is_testnet ? '' : '<span class="badge badge-gray">서브</span>');
+      const labelText = a.label ? `<div class="text-slate-300">${escapeHtml(a.label)}</div>` : '';
+      const ratioVal = a.copy_capital_ratio === null || a.copy_capital_ratio === undefined ? '' : Number(a.copy_capital_ratio);
+      const copyCell = (a.is_primary || a.is_testnet)
+        ? '<span class="text-slate-500">-</span>'
+        : `<label class="text-xs"><input type="checkbox" id="copy-en-${a.id}" ${a.copy_enabled ? 'checked' : ''}> 복제</label>
+           <input type="number" id="copy-ratio-${a.id}" value="${ratioVal}" min="0.0001" max="10" step="0.0001"
+                  placeholder="비율" title="주 계정 자본 × 이 비율 (예 0.5 = 절반)" style="width:70px" class="input text-xs">
+           <input type="text" id="copy-label-${a.id}" value="${escapeHtml(a.label || '')}" maxlength="40"
+                  placeholder="이름" style="width:80px" class="input text-xs">
+           <button class="btn-ghost btn text-xs" style="padding:2px 6px" onclick="saveCopySettings(${a.id})">💾</button>`;
       return `
         <tr>
-          <td class="text-xs">#${a.id}</td>
+          <td class="text-xs">#${a.id} ${roleBadge}${labelText}</td>
           <td class="text-xs">${a.exchange_name}</td>
           <td>${envBadge}</td>
           <td>${activeBadge}</td>
@@ -229,6 +243,7 @@ async function renderAccountsModalBody() {
           <td class="text-xs">${stratText}</td>
           <td class="text-xs">${ratioText}</td>
           <td class="text-xs">${limitText}</td>
+          <td class="text-xs whitespace-nowrap">${copyCell}</td>
           <td class="space-x-1">
             <button class="btn-ghost btn text-xs" style="padding:4px 8px"
                     onclick="updateAccountLimit(${a.id})">✏️ 한도</button>
@@ -257,12 +272,14 @@ async function renderAccountsModalBody() {
             <th class="text-left p-2" title="활성 strategy 수 + 5단계 풀 예약 자본">활성 / 예약</th>
             <th class="text-left p-2" title="마진 비율 (>=80% 청산 위험)">마진 %</th>
             <th class="text-left p-2">일일 손실 한도</th>
+            <th class="text-left p-2" title="서브계정이 주 계정 주문을 비율대로 따라 함 (3단계)">복제 (비율·이름)</th>
             <th class="text-left p-2">액션</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
-      <p class="text-xs text-slate-500 mt-2">💡 잔액 조회 = 30초 캐시 (Binance accountInfo). 모달 열 때마다 갱신.</p>`;
+      <p class="text-xs text-slate-500 mt-2">💡 잔액 조회 = 30초 캐시 (Binance accountInfo). 모달 열 때마다 갱신.</p>
+      <p class="text-xs text-yellow-300 mt-1">👥 복제: 3단계(복제 주문) 배포 전에는 켜도 주문이 나가지 않습니다. 비율 = 주 계정 자본 대비 (상한 = 설정 copy_ratio_max, 기본 1.0).</p>`;
   } catch (err) {
     body.innerHTML = whitelistHtml + `<div class="text-red-400 text-sm">계정 조회 실패: ${err.message}</div>`;
   }
@@ -318,6 +335,31 @@ async function saveForceSl(side) {
     toast(`강제 청산 설정 실패: ${e.message}`, 'error');
     await renderAccountsModalBody();  // 상태 되돌리기
   }
+}
+
+// 👥 다계정 2단계 — 서브계정 복제 설정 저장 (서버가 주 계정·테스트넷·비율 상한을 다시 검사)
+async function saveCopySettings(accountId) {
+  const en = document.getElementById(`copy-en-${accountId}`);
+  const ratioEl = document.getElementById(`copy-ratio-${accountId}`);
+  const labelEl = document.getElementById(`copy-label-${accountId}`);
+  if (!en || !ratioEl || !labelEl) return;
+  const raw = ratioEl.value.trim();
+  const ratio = raw === '' ? null : raw;   // 문자열 그대로 → 서버 Decimal (부동소수 오차 없음)
+  if (en.checked && (ratio === null || !(Number(ratio) > 0))) {
+    toast('복제를 켜려면 0보다 큰 비율을 넣어 주세요', 'error');
+    return;
+  }
+  const label = labelEl.value.trim();
+  try {
+    await api(`/exchange-accounts/${accountId}/copy-settings`, {
+      method: 'PATCH',
+      body: { copy_enabled: !!en.checked, copy_capital_ratio: ratio, label: label === '' ? null : label },
+    });
+    toast(`✅ 계정 #${accountId} 복제 설정 저장 (${en.checked ? '켬' : '끔'}) — 주문은 3단계 배포 뒤`, 'success');
+  } catch (err) {
+    toast(`복제 설정 실패: ${err.message}`, 'error');
+  }
+  await renderAccountsModalBody();
 }
 
 async function updateAccountLimit(accountId) {

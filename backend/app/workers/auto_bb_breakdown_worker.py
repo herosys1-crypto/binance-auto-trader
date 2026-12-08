@@ -1912,6 +1912,17 @@ def _create_auto_bb_strategy(
     except Exception as _e299:
         logger.warning("[Fix299] 적응 TP 오류 (기존 TP 유지): %s", _e299)
 
+    # 👥 다계정 2단계 — 하드코딩 1 대신 주 계정 (없음·꺼짐·조회 실패 = 진입 안 함, 템플릿도 만들지 않음)
+    try:
+        from app.services.primary_account import primary_account_id as _primary_id
+        _account_id = _primary_id(db)
+    except Exception as _epa:  # noqa: BLE001
+        logger.warning("[auto_bb_breakdown] 주 계정 조회 실패 → %s %s skip: %s", symbol, side, type(_epa).__name__)
+        _account_id = None
+    if _account_id is None:
+        logger.warning("[auto_bb_breakdown] 주 계정 없음(미등록·꺼짐) → %s %s skip", symbol, side)
+        return None
+
     tpl = StrategyTemplate(
         name=f"AUTO_BB_{symbol}_{side}_{now.strftime('%Y%m%d_%H%M%S')}{_tpl_name_suffix}",
         strategy_type=f"auto_bb_break{strategy_type_suffix}",  # 🎯 v203: 재진입 정보!
@@ -1968,7 +1979,7 @@ def _create_auto_bb_strategy(
     try:
         strategy = svc.create_strategy_instance(
             user_id=1,
-            exchange_account_id=1,
+            exchange_account_id=_account_id,
             strategy_template_id=tpl.id,
             symbol=symbol,
             side=side,

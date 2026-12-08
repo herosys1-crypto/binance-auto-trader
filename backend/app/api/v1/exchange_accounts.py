@@ -111,6 +111,19 @@ class ExchangeAccountResponse(BaseModel):
     hedge_mode_enabled: bool
     is_active: bool
     daily_loss_limit_usdt: Decimal | None = None
+    # 👥 다계정 2단계 — 복제 설정 (3단계 배포 전엔 켜도 주문 없음)
+    copy_enabled: bool = False
+    copy_capital_ratio: Decimal | None = None
+    label: str | None = None
+    is_primary: bool | None = None   # 목록 조회에서만 채운다 (None = 이 응답에선 계산 안 함)
+
+
+class ExchangeAccountCopySettingsUpdate(BaseModel):
+    """👥 다계정 2단계 — 서브계정 복제 켜기·비율·이름. 주문은 3단계에서."""
+
+    copy_enabled: bool
+    copy_capital_ratio: Decimal | None = Field(default=None, gt=0, le=10, max_digits=8, decimal_places=4)
+    label: str | None = Field(default=None, max_length=40)
 
 
 class ExchangeAccountDailyLimitUpdate(BaseModel):
@@ -240,7 +253,17 @@ def list_exchange_accounts(
         .where(ExchangeAccount.user_id == user_id)
         .order_by(ExchangeAccount.id.desc())
     ).scalars().all()
-    return [ExchangeAccountResponse.model_validate(r) for r in rows]
+    from app.services.primary_account import primary_account_id
+    try:
+        pid = primary_account_id(db)
+    except Exception:  # noqa: BLE001
+        pid = None
+    out = []
+    for r in rows:
+        resp = ExchangeAccountResponse.model_validate(r)
+        resp.is_primary = (pid is not None and r.id == pid)
+        out.append(resp)
+    return out
 
 
 @router.patch("/{exchange_account_id}/credentials", response_model=ExchangeAccountResponse)
@@ -398,6 +421,77 @@ def update_daily_loss_limit(
     db.commit()
     db.refresh(account)
     return ExchangeAccountResponse.model_validate(account)
+
+
+@router.patch("/{exchange_account_id}/copy-settings", response_model=ExchangeAccountResponse)
+def update_copy_settings(
+    exchange_account_id: int,
+    payload: ExchangeAccountCopySettingsUpdate,
+    db: Session = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> ExchangeAccountResponse:
+    """👥 다계정 2단계 — 서브계정 복제 설정. 켜기는 주 계정이 아닌 실계정 + 0 < 비율 ≤ 상한(copy_ratio_max)만.
+
+    끄기는 언제나 허용(비율·이름은 그대로 저장). 🚨 키·서명은 기록하지 않는다. 주문은 3단계 배포 뒤.
+    """
+    from app.models.risk_event import RiskEvent
+    from app.services.copy_accounts import ratio_max
+    from app.services.primary_account import primary_account_id
+
+    account = db.execute(
+        select(ExchangeAccount)
+        .where(ExchangeAccount.id == exchange_account_id)
+        .where(ExchangeAccount.user_id == user_id)
+    ).scalar_one_or_none()
+    if not account:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exchange account not found")
+
+    label = payload.label.strip() if payload.label is not None else None
+    label = label or None
+    ratio = payload.copy_capital_ratio
+    try:
+        pid = primary_account_id(db)
+    except Exception:  # noqa: BLE001
+        pid = None
+    is_primary = pid is not None and account.id == pid
+    if payload.copy_enabled:
+        if is_primary:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="주 계정은 복제 대상이 될 수 없습니다")
+        if account.is_testnet:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="테스트넷 계정은 복제할 수 없습니다 (실계정만)")
+        mx = ratio_max(db)
+        if ratio is None or ratio <= 0 or ratio > mx:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"복제 비율은 0 초과 {mx} 이하로 넣어 주세요 (상한 = 설정 copy_ratio_max)",
+            )
+
+    before = {
+        "copy_enabled": bool(account.copy_enabled),
+        "copy_capital_ratio": str(account.copy_capital_ratio) if account.copy_capital_ratio is not None else None,
+        "label": account.label,
+    }
+    account.copy_enabled = bool(payload.copy_enabled)
+    account.copy_capital_ratio = ratio
+    account.label = label
+    after = {
+        "copy_enabled": account.copy_enabled,
+        "copy_capital_ratio": str(ratio) if ratio is not None else None,
+        "label": label,
+    }
+    db.add(RiskEvent(
+        strategy_instance_id=None,
+        event_type="COPY_SETTINGS_CHANGED",
+        severity="INFO",
+        title=f"계정 #{account.id} 복제 설정 변경",
+        message=f"copy {before['copy_enabled']}→{after['copy_enabled']} · 비율 {before['copy_capital_ratio']}→{after['copy_capital_ratio']}",
+        event_payload={"exchange_account_id": account.id, "user_id": user_id, "before": before, "after": after},
+    ))
+    db.commit()
+    db.refresh(account)
+    resp = ExchangeAccountResponse.model_validate(account)
+    resp.is_primary = is_primary
+    return resp
 
 
 class BalanceResponse(BaseModel):

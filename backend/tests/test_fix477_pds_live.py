@@ -10,6 +10,14 @@ import pytest
 from app.services import pump_dump_short as P
 from app.services import pump_dump_short_live as L
 
+
+
+@pytest.fixture(autouse=True)
+def _primary_account_is_1(monkeypatch):
+    """👥 다계정 2단계 — 진입 계정 = 주 계정(가짜 DB 엔 계정 표가 없어 1 로 고정)."""
+    monkeypatch.setattr(L, "_primary_id", lambda db: 1)
+
+
 NOW = datetime(2026, 10, 22, 0, 20, tzinfo=timezone.utc)
 ENTRY_DAY = int(datetime(2026, 10, 21, tzinfo=timezone.utc).timestamp() * 1000)     # 10/21 봉 → 10/22 00:00 마감
 

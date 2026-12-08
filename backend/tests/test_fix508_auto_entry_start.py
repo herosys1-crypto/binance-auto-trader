@@ -11,6 +11,13 @@ from app.services import auto_entry_start as A
 from app.services import pump_flip_live as L
 from tests.test_fix501_pump_flip_live import EV, OK, FakeDB, _svc, created_si
 
+
+@pytest.fixture(autouse=True)
+def _primary_account_is_1(monkeypatch):
+    """👥 다계정 2단계 — 펌프덤프 진입 계정 = 주 계정(가짜 DB 라 1 로 고정)."""
+    from app.services import pump_dump_short_live as _pds
+    monkeypatch.setattr(_pds, "_primary_id", lambda db: 1)
+
 NOW = datetime(2026, 12, 2, 12, 1, tzinfo=timezone.utc)
 
 
