@@ -261,11 +261,15 @@ class TPSLOrchestratorService:
                 .order_by(_Position.id.desc())
                 .limit(1)
             ).scalars().first()
+            # 💼 Fix 530: 출처별 격리 지갑 (POSITION_RISK_SYNC 칸 = 지갑 + 미실현 → 이익 구간 TP1 25% 가 30.63% 로 청산됐다)
+            from app.services.isolated_wallet import wallet_from_snapshot
             binance_isolated = (
-                Decimal(str(latest_pos.isolated_margin))
-                if latest_pos and latest_pos.isolated_margin
-                else Decimal("0")
-            )
+                wallet_from_snapshot(
+                    source=latest_pos.source,
+                    isolated_margin=latest_pos.isolated_margin,
+                    unrealized_pnl=latest_pos.unrealized_pnl,
+                ) if latest_pos else None
+            ) or Decimal("0")
 
             # 🚨 2026-06-10 v19 사장님 critical silent bug fix (VELVETUSDT 사례!):
             # 옛 옵션 B v2 (2026-06-05): effective_margin = max(DB total_capital, Binance isolated)

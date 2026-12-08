@@ -413,9 +413,14 @@ def _do_reconcile(decrypt_func) -> None:
                 # - audit log + Telegram 알림 (사장님 인지)
                 # 사장님 사상: total_capital = 마진 단위 (PR #57 SL 계산 기준)
                 try:
-                    iso_margin = Decimal(str(matched.get("isolatedMargin", "0")))
-                    init_margin = Decimal(str(matched.get("positionInitialMargin", "0")))
-                    binance_actual_margin = max(iso_margin, init_margin)
+                    from app.services.isolated_wallet import _num as _wallet_num
+                    iso_margin = _wallet_num(matched.get("isolatedMargin")) or Decimal("0")
+                    init_margin = _wallet_num(matched.get("positionInitialMargin")) or Decimal("0")
+                    # 💼 Fix 530: isolatedMargin 은 미실현 손익 포함 → 이익 구간마다 「증거금 추가」로 오인됐다
+                    #   (POWERUSDT #4668 1,500 → 1,856.70). 격리 지갑으로 비교한다. 모르면 0 = 올리지 않음.
+                    from app.services.isolated_wallet import wallet_from_position_risk
+                    iso_wallet = wallet_from_position_risk(matched)
+                    binance_actual_margin = max(iso_wallet or Decimal("0"), init_margin)
                     cur_total_capital = Decimal(str(strategy.total_capital or 0))
                     # 5% 초과 + 절대 차이 1 USDT 초과 = 의미 있는 차이 (소수점 노이즈 회피)
                     if (binance_actual_margin > cur_total_capital * Decimal("1.05")
@@ -441,6 +446,7 @@ def _do_reconcile(decrypt_func) -> None:
                                 "delta": str(delta),
                                 "delta_pct": f"{delta_pct:.2f}",
                                 "binance_isolated_margin": str(iso_margin),
+                                "binance_isolated_wallet": str(iso_wallet),
                                 "binance_init_margin": str(init_margin),
                             },
                         ))
