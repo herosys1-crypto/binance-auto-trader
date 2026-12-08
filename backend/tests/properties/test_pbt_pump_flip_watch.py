@@ -37,7 +37,7 @@ def test_w1_near_signal_necessary(steps):
 def test_w2_shape(steps):
     n = PF.near_signal(PF.indicators(_bars(steps)), PF.Params())
     assert isinstance(n["met"], int) and 0 <= n["met"] <= 4 and n["hist_down"] in (0, 1, 2)
-    assert set(n) == {"rise", "width", "rsi3", "near_high", "met", "hist_down"}
+    assert set(n) == {"rise", "width", "rsi3", "near_high", "met", "hist_down", "gap"} and n["gap"] in (True, False)  # Fix 532 gap
 
 
 @settings(max_examples=200, deadline=None)

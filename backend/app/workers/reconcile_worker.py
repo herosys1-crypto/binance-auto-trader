@@ -65,6 +65,27 @@ def _record_external_close(db, client, strategy) -> None:
         logger.warning("[Fix513] #%s 외부 청산 손익 기록 건너뜀: %s", getattr(strategy, "id", "?"), type(_e).__name__)
 
 
+def _halt_defer(db, client, redis, strategy, where: str) -> bool:
+    """⏸ Fix 532: 거래 정지·계약 크기 변경 중이면 이번 사이클 STOPPED 확정을 미룬다 (True = 아무것도 바꾸지 말 것)."""
+    from app.services.symbol_halt import check_defer
+    defer, why, emit = check_defer(db, client, redis, strategy)
+    if defer:
+        (logger.warning if emit else logger.info)("[Fix532] #%s %s %s — 거래 정지(%s) 중이라 STOPPED 확정 유예 (%s)",
+                       strategy.id, strategy.symbol, strategy.side, why, where)
+        if emit:
+            db.add(RiskEvent(
+                strategy_instance_id=strategy.id,
+                event_type="RECONCILE_HALT_DEFER",
+                severity="WARN",
+                title="⏸ 거래 정지 중 — 청산 확정 유예",
+                message=(f"{strategy.symbol} {strategy.side} — 거래소에 포지션이 안 보이지만 종목이 거래 정지({why}) 중. "
+                         "계약 크기 변경·정산일 수 있어 STOPPED 로 확정하지 않고 기다립니다(최대 reconcile_halt_defer_hours). "
+                         "재개되면 거래소 수량·평단을 그대로 이어받습니다."),
+                event_payload={"strategy_id": strategy.id, "status": strategy.status, "why": why, "where": where},
+            ))
+    return defer
+
+
 def run_position_reconcile_once(decrypt_func) -> None:
     try:
         redis_client = get_redis_client()
@@ -249,6 +270,8 @@ def _do_reconcile(decrypt_func) -> None:
                     # *_OPEN orphan 자동 정리 — 1~10단계 + TP 1~10 PARTIAL.
                     # 2026-05-14 Phase 1 centralize: OPEN_LIKE_FOR_ORPHAN_CHECK 사용.
                     if strategy.status in OPEN_LIKE_FOR_ORPHAN_CHECK:
+                        if _halt_defer(db, client, _redis, strategy, "no_position"):   # ⏸ Fix 532
+                            continue
                         # 💥 Fix 513 (2026-12-07 사장님 「강제청산 손익 기록 결함 고쳐줘」): STOPPED 로 바꾸기 전에
                         #   거래소 강제청산·앱 청산 체결(우리 Order 아님) 손익을 realized_pnl 에 더한다. 실패해도 STOPPED 는 진행.
                         _record_external_close(db, client, strategy)
@@ -350,6 +373,8 @@ def _do_reconcile(decrypt_func) -> None:
                     or strategy.status in OPEN_LIKE_FOR_ORPHAN_CHECK
                 ):
                     _is_stopping = strategy.status == "STOPPING"
+                    if not _is_stopping and _halt_defer(db, client, _redis, strategy, "flat"):   # ⏸ Fix 532 (STOPPING = 우리 청산 → 옛 동작)
+                        continue
                     if not _is_stopping:
                         _record_external_close(db, client, strategy)  # 💥 Fix 513 (위와 같음 · STOPPING 은 우리 주문으로 이미 기록)
                     db.add(RiskEvent(
@@ -389,6 +414,8 @@ def _do_reconcile(decrypt_func) -> None:
                     _stuck_clear(strategy.id)
                     continue
 
+                from app.services.symbol_halt import clear_defer as _clear_halt_defer   # ⏸ Fix 532: 다시 맞음 → 유예 시각 지움
+                _clear_halt_defer(_redis, strategy.id)
                 db.add(Position(
                     strategy_instance_id=strategy.id,
                     symbol=strategy.symbol, side=strategy.side, position_side=strategy.side,

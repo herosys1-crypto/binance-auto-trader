@@ -30,8 +30,9 @@ _BOUNDS = {"rise48": (1.1, 20.0), "width": (0.1, 10.0), "rsi": (50.0, 100.0), "e
            "prior_lookback": (24, 180), "prior_rise": (1.1, 10.0), "hold_ms": (3_600_000, 30 * 86_400_000),
            "cooldown_ms": (0, 60 * 86_400_000),
            "short_max_sl": (0.01, 0.25), "long_sl": (0.01, 0.15),
-           "long_max_dip": (0.05, 0.9), "short_min_drop": (0.01, 0.6), "long_max_brk": (0.01, 0.9)}   # 손절 폭은 검증한 한도 안에서만 좁힐 수 있다
-_OFF_ZERO = {"long_max_dip", "short_min_drop", "long_max_brk"}
+           "long_max_dip": (0.05, 0.9), "short_min_drop": (0.01, 0.6), "long_max_brk": (0.01, 0.9),
+           "max_gap": (0.05, 5.0)}   # 손절 폭은 검증한 한도 안에서만 좁힐 수 있다
+_OFF_ZERO = {"long_max_dip", "short_min_drop", "long_max_brk", "max_gap"}
 _FIXED = {"leverage"}   # 레버리지 2배 고정(D-144 사장님) — 설정으로 바꾸지 않는다
 
 
@@ -62,6 +63,10 @@ class Params:
     #   long_max_brk — 돌파 봉 종가가 hi7 위로 이 비율보다 크게 올라 마감한 LONG 은 하지 않는다(과열 봉 종가 추격 = 손절 잦음)
     #   근거 scripts/entry_condition_study/ana_next_2026_12_05.py · 일봉 LONG 8% 초과 13건 −233 / 이하 9건 +128 (두 반기 같은 방향)
     long_max_brk: float = 0.0
+    # Fix 532 (2026-12-09 SNXXUSDT 8:1 계약 크기 변경 — 가격 2.06→16.5 불연속을 「48h +624% 급등」으로 읽어 실주문 가족까지 사전 조건 4/4):
+    #   max_gap — 판정 창 안에 「시가 ÷ 직전 종가 − 1」 절댓값이 이 값을 넘는 봉(가격 불연속)이 있으면 신호·이전 급등으로 세지 않는다.
+    #   24시간 거래라 정상 봉은 시가 ≈ 직전 종가 — 50% 넘는 틈은 계약 변경·데이터 단절뿐. 0 = 끔(옛 동작). 값은 Claude가 정함.
+    max_gap: float = 0.5
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Params":
@@ -130,8 +135,21 @@ def indicators(bars: list[dict]) -> list[dict]:
 
 
 # ─────────────── 판정 ───────────────
+def gap_in(b: list[dict], lo: int, hi: int, max_gap: float) -> bool:
+    """lo < k ≤ hi 인 봉 k 중 |시가 ÷ 직전 종가 − 1| > max_gap 이 있으면 True (Fix 532 가격 불연속). max_gap ≤ 0 = 끔."""
+    if not max_gap or max_gap <= 0:
+        return False
+    for k in range(max(1, lo + 1), min(hi, len(b) - 1) + 1):
+        pc, o = b[k - 1]["c"], b[k]["o"]
+        if pc and pc > 0 and o and o > 0 and abs(o / pc - 1.0) > max_gap:
+            return True
+    return False
+
+
 def is_peak_signal(b: list[dict], i: int, p: Params) -> bool:
     if i < 42 or i >= len(b):
+        return False
+    if gap_in(b, i - 42, i, p.max_gap):      # Fix 532: 창 [i−42, i] 안 가격 불연속 = 급등이 아니다
         return False
     x, prev = b[i], b[i - 1]
     if not prev["mb"] or b[i - 13]["c"] <= 0:
@@ -147,7 +165,8 @@ def is_peak_signal(b: list[dict], i: int, p: Params) -> bool:
 
 def had_prior_pump(b: list[dict], i: int, p: Params) -> bool:
     lo = max(12, i - p.prior_lookback)
-    return any(b[q - 12]["c"] > 0 and b[q]["c"] / b[q - 12]["c"] >= p.prior_rise for q in range(lo, max(lo, i - 24)))
+    return any(b[q - 12]["c"] > 0 and b[q]["c"] / b[q - 12]["c"] >= p.prior_rise and not gap_in(b, q - 12, q, p.max_gap)
+               for q in range(lo, max(lo, i - 24)))
 
 
 def is_e3(b: list[dict], k: int) -> bool:
@@ -157,7 +176,7 @@ def is_e3(b: list[dict], k: int) -> bool:
 def near_signal(b: list[dict], p: Params) -> dict:
     """감시 후보 표시용(Fix 506 · 판정에 안 쓴다): 마지막 마감 봉 i 를 「다음 봉의 직전 봉」으로 보고
     다음 4H 마감에 정점 신호가 나려면 필요한 사전 조건 4개 값·충족 수. 다섯째(다음 봉 음봉 마감)는 아직 모른다."""
-    out = {"rise": None, "width": None, "rsi3": None, "near_high": None, "met": 0, "hist_down": 0}
+    out = {"rise": None, "width": None, "rsi3": None, "near_high": None, "met": 0, "hist_down": 0, "gap": False}
     i = len(b) - 1
     if i >= 2:
         h0, h1, h2 = (b[i - k].get("hist") for k in (0, 1, 2))
@@ -165,6 +184,7 @@ def near_signal(b: list[dict], p: Params) -> dict:
             out["hist_down"] = 2 if h0 < h1 < h2 else (1 if h0 < h1 else 0)
     if i < 41:                    # 다음 봉 j=i+1 이 is_peak_signal 의 j ≥ 42 를 만족하는 첫 시점과 같게 (Gemini 심판)
         return out
+    out["gap"] = gap_in(b, i - 41, i, p.max_gap)   # Fix 532: 다음 봉 창 [i−41, i+1] 안 불연속 — 있으면 다음 마감에 신호가 나지 않는다
     x = b[i]
     rise = x["c"] / b[i - 12]["c"] if b[i - 12]["c"] > 0 else None
     width = (x["up"] - x["dn"]) / x["mb"] if x.get("mb") else None
