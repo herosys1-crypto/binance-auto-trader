@@ -516,6 +516,7 @@ async function refreshStrategies() {
                   class="bg-slate-800 border border-slate-600 rounded text-slate-300"
                   style="font-size:var(--font-sm);padding:2px 3px;margin-left:2px;cursor:pointer"
                   title="🌟 TP1 임계 옵션 (사장님 자율) — 10/15/20/25 즉시 선택 + 즉시 적용! Crisis 모드 = 영구 비활성 (v30). 사장님 상황 인지 = 임의 조정.">
+            ${[0,10,15,20,25,30,35,40,45,50,100,200,300].includes(_tp1Pct) ? '' : `<option value="${_tp1Pct}" selected>TP1 +${_tp1Pct}% (직접 설정)</option>`}
             <option value="0" ${_tp1Pct===0 ? 'selected':''}>🚫 TP 끔 (수동!)</option>
             <option value="10" ${_tp1Pct===10 ? 'selected':''}>TP1 +10%</option>
             <option value="15" ${_tp1Pct===15 ? 'selected':''}>TP1 +15%</option>
