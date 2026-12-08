@@ -218,6 +218,16 @@ def test_worker_no_signal_advances_state(env):
     assert json.loads(store["volexit:st:s:7"])["last_t"] == E + 2 * H
 
 
+def test_worker_never_resumes_after_tp1_state(env):
+    """K3 속성의 전제(워커 계약): 상태에 tp1=True 가 저장되면 그 대상은 다시 scan 하지 않는다 → 신호 기록 없음."""
+    st, store, sets, lists, SL, E = env
+    store["volexit:st:s:7"] = json.dumps({"last_t": E, "tp1": True})
+    store["volexit:st:l:4668"] = json.dumps({"last_t": E, "tp1": True})
+    s = V.run_volexit_once()
+    assert s["new"] == 0 and sets.get("volexit:open", set()) == set()
+    assert "volexit:trk:s:7" not in store and "volexit:trk:l:4668" not in store
+
+
 def test_worker_ip_ban_and_off(env):
     from app.models.system_setting import SystemSetting
     st, store, sets, lists, SL, E = env

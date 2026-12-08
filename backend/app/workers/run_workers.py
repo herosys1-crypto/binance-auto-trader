@@ -19,7 +19,8 @@ from app.workers.reconcile_worker import run_position_reconcile_once
 def run_symbol_sync_once() -> None:
     db = SessionLocal()
     try:
-        account = db.execute(select(ExchangeAccount).where(ExchangeAccount.exchange_name == "binance", ExchangeAccount.is_active.is_(True))).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        account = primary_account(db)
         if not account:
             print("[symbol_sync] no active exchange account found")
             return

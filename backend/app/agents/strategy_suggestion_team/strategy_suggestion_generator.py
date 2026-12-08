@@ -210,9 +210,8 @@ class StrategySuggestionGenerator(BaseAgent):
             from app.services.bb_top_analyzer import BBTopAnalyzer
             from sqlalchemy import select as _sel
 
-            account = db.execute(
-                _sel(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-            ).scalar_one_or_none()
+            from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+            account = primary_account(db)
             if not account:
                 self._INDICATOR_CACHE[symbol] = (None, None, None)
                 return (None, None, None)

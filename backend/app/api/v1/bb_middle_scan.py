@@ -237,9 +237,8 @@ def scan_bb_middle(
     - middle 아래 → 상승 시 = 저항 or 돌파?
     - 24h 변동이 큰 심볼 = 움직임 활발!
     """
-    account = db.execute(
-        select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-    ).scalar_one_or_none()
+    from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+    account = primary_account(db)
     if not account:
         return {"symbols": [], "error": "no mainnet account"}
 
@@ -677,9 +676,8 @@ def scan_bb_breakdown(
         )
         return round(min(max(total, 0.0), 1.0), 4), reasons
 
-    account = db.execute(
-        select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-    ).scalar_one_or_none()
+    from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+    account = primary_account(db)
     if not account:
         return {"symbols": [], "error": "no mainnet account"}
 
@@ -916,9 +914,8 @@ def scan_bb_reversal(
     - 상단 저항 (SHORT!) = 고점 도달!
     = 롱과 숏 왔다갔다 = 사이클 매매!
     """
-    account = db.execute(
-        select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-    ).scalar_one_or_none()
+    from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+    account = primary_account(db)
     _empty_response = {
         "counts": {"lower_support": 0, "middle_support": 0,
                    "middle_resistance": 0, "upper_resistance": 0, "total": 0},

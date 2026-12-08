@@ -42,9 +42,8 @@ router = APIRouter(prefix="/analysis", tags=["analysis"])
 
 def _get_binance_client(db: Session) -> BinanceClient:
     """mainnet Binance client 로드!"""
-    account = db.execute(
-        select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-    ).scalar_one_or_none()
+    from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+    account = primary_account(db)
     if not account:
         raise HTTPException(status_code=404, detail="mainnet account 없음!")
     return BinanceClient(

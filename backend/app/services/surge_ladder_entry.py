@@ -180,9 +180,8 @@ def create_surge_position(
         capital: 증거금 (USDT). CAPITAL_LADDER 에서 온다.
         sl_price_pct: **가격** 기준 손절 % (사장님 -5%/-10%). ROI 로는 여기서 역산한다.
     """
-    acc = db.execute(
-        select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-    ).scalar_one_or_none()
+    from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+    acc = primary_account(db)
     if acc is None:
         logger.warning("[surge_entry] mainnet 계정 없음")
         return None

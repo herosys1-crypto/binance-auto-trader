@@ -309,12 +309,8 @@ def run_bb_upper_breakout_short() -> dict:
     detected_symbols: list[dict] = []
     try:
         # 1. mainnet 계정!
-        acc = db.execute(
-            select(ExchangeAccount)
-            .where(ExchangeAccount.is_testnet == False)  # noqa: E712
-            .where(ExchangeAccount.is_active == True)  # noqa: E712
-            .limit(1)
-        ).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        acc = primary_account(db)
         if not acc:
             logger.info("[Fix67] mainnet 계정 없음 = skip")
             return {"error": "no_mainnet_account", "detected": 0}

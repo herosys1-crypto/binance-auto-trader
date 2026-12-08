@@ -175,7 +175,7 @@ def _run_worker(monkeypatch, si, judge_result):
             self.v = v
 
         def scalars(self):
-            return SimpleNamespace(all=lambda: self.v)
+            return SimpleNamespace(all=lambda: self.v, first=lambda: self.v)   # Fix 529: primary_account 는 scalars().first()
 
         def scalar_one_or_none(self):
             return self.v
@@ -188,7 +188,7 @@ def _run_worker(monkeypatch, si, judge_result):
 
         def execute(self, _q):
             DB.n += 1
-            return _Res({1: [si], 2: SimpleNamespace(id=1, is_testnet=False, api_key_enc="k", api_secret_enc="s")}.get(DB.n))
+            return _Res({1: [si], 2: SimpleNamespace(id=1, is_testnet=False, is_active=True, api_key_enc="k", api_secret_enc="s")}.get(DB.n))
 
         def commit(self):
             pass

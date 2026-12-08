@@ -766,9 +766,8 @@ def _make_mainnet_client(db: Session):
         from app.integrations.binance.client import BinanceClient
         from app.models.exchange_account import ExchangeAccount
 
-        acc = db.execute(
-            select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-        ).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        acc = primary_account(db)
         if not acc:
             logger.warning(
                 "[Fix104] mainnet ExchangeAccount 없음 = ticker fallback 불가!",
@@ -1400,9 +1399,8 @@ def run_realtime_reentry() -> dict:
                 from app.integrations.binance.client import BinanceClient
                 from app.core.crypto import decrypt_text
                 from app.models.exchange_account import ExchangeAccount
-                _acc = db.execute(
-                    select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-                ).scalar_one_or_none()
+                from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+                _acc = primary_account(db)
                 if not _acc:
                     # 🎯 Fix 103 A: 옛 = 무로그! (mainnet 계정 없음 = 전 심볼 조용히 전멸!)
                     skipped += 1

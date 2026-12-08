@@ -213,11 +213,8 @@ def _get_default_client():
         from sqlalchemy import select
         db = SessionLocal()
         try:
-            acc = db.execute(
-                select(ExchangeAccount)
-                .where(ExchangeAccount.is_testnet.is_(False))
-                .where(ExchangeAccount.is_active.is_(True))
-            ).scalars().first()
+            from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+            acc = primary_account(db)
             if acc is None:
                 return None
             _default_client = BinanceClient(

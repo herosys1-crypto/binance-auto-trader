@@ -186,9 +186,8 @@ def run_unified_15m_entry() -> dict:
         remaining = daily_limit - used
 
         # 4. mainnet 계정 + API Ban!
-        account = db.execute(
-            select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-        ).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        account = primary_account(db)
         if not account:
             return {"error": "mainnet 계정 없음!", "entered": 0}
         from app.core.api_backoff import is_account_banned

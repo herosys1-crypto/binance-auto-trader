@@ -298,11 +298,8 @@ def main() -> None:
     import app.core.logging  # noqa: F401 — logger 초기화
     db = SessionLocal()
     try:
-        account = db.execute(
-            select(ExchangeAccount)
-            .where(ExchangeAccount.is_active.is_(True))
-            .where(ExchangeAccount.exchange_name == "binance")
-        ).scalars().first()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        account = primary_account(db)
         is_testnet = bool(account.is_testnet) if account else False
     finally:
         db.close()

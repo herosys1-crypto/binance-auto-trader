@@ -457,12 +457,8 @@ def run_macd_reversal_15m() -> dict:
 
     try:
         # 1. mainnet 계정!
-        acc = db.execute(
-            select(ExchangeAccount)
-            .where(ExchangeAccount.is_testnet == False)
-            .where(ExchangeAccount.is_active == True)
-            .limit(1)
-        ).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        acc = primary_account(db)
         if not acc:
             return {
                 "error": "no mainnet account",

@@ -222,9 +222,8 @@ def run_bb_mid_line_once() -> dict:
         from app.models.exchange_account import ExchangeAccount
         from app.services.market_movers import rank_map
 
-        acc = db.execute(
-            select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-        ).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        acc = primary_account(db)
         if acc is None:
             logger.warning("[bb_mid] mainnet 계정 없음")
             return out

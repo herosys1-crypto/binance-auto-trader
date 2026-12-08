@@ -141,7 +141,8 @@ def run_emapb_watch_once() -> dict:
         from app.services import bar_gate as BG
         from app.workers.external_strategies_worker import _universe
 
-        acc = db.execute(select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        acc = primary_account(db)
         if acc is None:
             return stat
         bc = BinanceClient(api_key=decrypt_text(acc.api_key_enc), api_secret=decrypt_text(acc.api_secret_enc), is_testnet=acc.is_testnet)

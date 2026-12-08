@@ -96,9 +96,11 @@ def _client_for(db: Any, exchange_account_id: int | None):
     from app.core.crypto import decrypt_text
     from app.integrations.binance.client import BinanceClient
     from app.models.exchange_account import ExchangeAccount
-    q = select(ExchangeAccount)
-    q = q.where(ExchangeAccount.id == exchange_account_id) if exchange_account_id else q.where(ExchangeAccount.is_testnet.is_(False))
-    acc = db.execute(q).scalars().first()
+    if exchange_account_id:
+        acc = db.execute(select(ExchangeAccount).where(ExchangeAccount.id == exchange_account_id)).scalars().first()
+    else:
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        acc = primary_account(db)
     if acc is None:
         return None
     return BinanceClient(api_key=decrypt_text(acc.api_key_enc), api_secret=decrypt_text(acc.api_secret_enc),

@@ -39,9 +39,9 @@ class PumpDumpPredictor(BaseAgent):
         from app.integrations.binance.client import BinanceClient
         from sqlalchemy import select
 
-        accounts = db.execute(
-            select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-        ).scalars().all()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        _pa = primary_account(db)
+        accounts = [_pa] if _pa is not None else []
         if not accounts:
             return {"error": "no mainnet accounts"}
 

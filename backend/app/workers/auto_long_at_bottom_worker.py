@@ -1377,9 +1377,8 @@ def run_auto_long_at_bottom_once() -> dict:
             logger.debug("[auto_long_bottom+Fix264] 잔액 가드 조회 실패 (계속): %s", _bg_e264)
 
         # 2. mainnet 계정!
-        account = db.execute(
-            select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-        ).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        account = primary_account(db)
         if not account:
             logger.warning("[auto_long_bottom] SKIP: mainnet 계정 없음! (설정 확인 필요)")
             return {"error": "mainnet 계정 없음!", "entered": 0, "spec": SPEC_VERSION}

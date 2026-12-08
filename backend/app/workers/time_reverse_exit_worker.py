@@ -105,7 +105,8 @@ def run_time_reverse_exit_once():
     
     db = SessionLocal()
     try:
-        acc = db.query(ExchangeAccount).filter(ExchangeAccount.is_testnet == False).first()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        acc = primary_account(db)
         if acc is None:
             logger.warning("[Fix31] mainnet 계정 없음 = skip")   # Fix 197: 헌법 80
             return result

@@ -59,10 +59,8 @@ def _open(decrypt_text):
     """(db, BinanceClient). 활성 binance 계정이 없으면 (None, None)."""
     db = SessionLocal()
     try:
-        account = db.execute(
-            select(ExchangeAccount).where(ExchangeAccount.exchange_name == "binance",
-                                          ExchangeAccount.is_active.is_(True))
-        ).scalars().first()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        account = primary_account(db)
         if account is None:
             logger.warning("[%s] 활성 binance 계정 없음", FIX)
             db.close()

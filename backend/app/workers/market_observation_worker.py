@@ -107,9 +107,8 @@ def run_market_observation_snapshot() -> dict:
     db: Session = SessionLocal()
     created = 0
     try:
-        account = db.execute(
-            select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-        ).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        account = primary_account(db)
         if not account:
             return {"error": "no mainnet account"}
 
@@ -195,9 +194,8 @@ def run_market_observation_update() -> dict:
     db: Session = SessionLocal()
     updated = 0
     try:
-        account = db.execute(
-            select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-        ).scalar_one_or_none()
+        from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+        account = primary_account(db)
         if not account:
             return {"error": "no mainnet account"}
 

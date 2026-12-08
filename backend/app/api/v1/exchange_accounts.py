@@ -151,6 +151,41 @@ class ExchangeAccountCredentialsUpdate(BaseModel):
     )
 
 
+def _primary_shift(mainnet_ids: set, account_id: int, to_testnet: bool) -> tuple[int, int] | None:
+    """👤 Fix 529 — 이 계정의 환경 전환으로 주 계정(실계정 최소 id)이 다른 실계정으로 바뀌면 (전, 후), 아니면 None.
+    실계정이 처음 생기거나(전 없음) 하나도 안 남는 경우(후 없음 = 주 계정 없음, fail-closed)는 이동이 아니다."""
+    after = (set(mainnet_ids) - {account_id}) if to_testnet else (set(mainnet_ids) | {account_id})
+    if mainnet_ids and after and min(mainnet_ids) != min(after):
+        return (min(mainnet_ids), min(after))
+    return None
+
+
+def _require_hedge_mode(payload: "ExchangeAccountCreate") -> None:
+    """👤 Fix 529 (다계정 A안 1단계) — 실계정 등록 전에 바이낸스에 포지션 모드를 물어 양방향(Hedge)인지 확인한다.
+
+    우리 주문은 positionSide(LONG/SHORT)를 나눠 보내므로 단방향 계정은 주문이 거절된다 → 등록을 막고 이유를 알린다.
+    조회 실패(키 오류·IP 제한·선물 권한 없음) = 등록하지 않는다(쓸 수 없는 키). 🚨 키·서명은 로그·응답에 넣지 않는다.
+    테스트넷 등록은 확인하지 않는다(기존 동작 유지).
+    """
+    if payload.is_testnet:
+        return
+    try:
+        client = BinanceClient(api_key=payload.api_key, api_secret=payload.api_secret, is_testnet=False)
+        res = client._request("GET", "/fapi/v1/positionSide/dual", signed=True)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Fix529 새 계정 포지션 모드 조회 실패: %s", type(e).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="바이낸스 선물 조회 실패 — API 키의 「Enable Futures」 권한·IP 제한(서버 IP 허용)·선물 개설을 확인해 주세요",
+        ) from None
+    dual = res.get("dualSidePosition") if isinstance(res, dict) else None
+    if dual is not True and str(dual).lower() != "true":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="이 계정은 단방향(One-way) 모드입니다 — 바이낸스 선물 설정에서 「양방향(Hedge Mode)」로 바꾼 뒤 등록해 주세요",
+        )
+
+
 @router.post("", response_model=ExchangeAccountResponse, status_code=status.HTTP_201_CREATED)
 def create_exchange_account(
     payload: ExchangeAccountCreate,
@@ -158,6 +193,7 @@ def create_exchange_account(
     user_id: int = Depends(get_current_user_id),
 ) -> ExchangeAccountResponse:
     """거래소 API 키를 등록한다. api_key / api_secret 은 자동으로 암호화되어 저장된다."""
+    _require_hedge_mode(payload)   # 👤 Fix 529: 실계정은 양방향(Hedge) 모드만 등록
     try:
         api_key_enc = encrypt_text(payload.api_key)
         api_secret_enc = encrypt_text(payload.api_secret)
@@ -253,6 +289,19 @@ def update_credentials(
                     "📌 testnet 포지션을 mainnet 키로 추적하면 좀비/혼란이 발생합니다.\n\n"
                     "💡 해결: 모든 활성 전략을 「⏸ 정지」 또는 「🛑 긴급 종료」 한 후 다시 시도하세요."
                 ),
+            )
+
+    # 1-b) 👤 Fix 529: 환경 전환이 「주 계정」(실계정 중 최소 id)을 다른 실계정으로 바꾸면 거부 —
+    #   주 계정이 조용히 서브계정으로 넘어가 거기서 자동 주문이 나가는 것을 막는다.
+    if will_change_env:
+        mains = set(db.execute(select(ExchangeAccount.id).where(
+            ExchangeAccount.is_testnet.is_(False), ExchangeAccount.exchange_name == "binance")).scalars().all())  # primary-guard: ok (주 계정 이동 검사용 id 목록)
+        shift = _primary_shift(mains, account.id, bool(payload.is_testnet))
+        if shift:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(f"⚠️ 환경 전환 불가: 자동매매 주 계정이 #{shift[0]} → #{shift[1]} 로 바뀝니다. "
+                        "다른 실계정이 등록된 상태에서는 주 계정을 바꾸지 않습니다 (Fix 529)."),
             )
 
     # 2) 새 키로 Binance 호출 검증 — 실패 시 DB 변경 0

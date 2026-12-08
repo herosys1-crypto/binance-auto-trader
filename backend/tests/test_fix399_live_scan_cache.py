@@ -55,7 +55,7 @@ def test_cache_write_on_success(src: str) -> None:
 def test_cache_failure_never_breaks_screen(src: str) -> None:
     """레디스가 죽어도 스캔은 돌아야 한다."""
     body = src[src.index("def scan_live_pump_dump("):]
-    blk = body[:body.index("account = db.execute")]
+    blk = body[:body.index("account = primary_account(db)")]   # Fix 529: 계정 고르기는 primary_account
     assert "except Exception:" in blk and "_redis = None" in blk
 
 

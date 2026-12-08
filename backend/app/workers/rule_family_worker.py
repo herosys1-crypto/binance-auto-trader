@@ -73,7 +73,8 @@ def _last_paper_open(db) -> str | None:
 
 def _account(db):
     from app.models.exchange_account import ExchangeAccount
-    return db.execute(select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))).scalars().first()
+    from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+    return primary_account(db)
 
 
 def _price(sym: str) -> float:

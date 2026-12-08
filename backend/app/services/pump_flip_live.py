@@ -204,7 +204,8 @@ def template_kwargs(symbol: str, side: str, margin: float, now: datetime, fam: L
 def _mainnet_account_id(db) -> int | None:
     from sqlalchemy import select
     from app.models.exchange_account import ExchangeAccount
-    return db.execute(select(ExchangeAccount.id).where(ExchangeAccount.is_testnet.is_(False))).scalars().first()
+    from app.services.primary_account import primary_account_id  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+    return primary_account_id(db)
 
 
 def _active(db) -> list:

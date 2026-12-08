@@ -156,9 +156,8 @@ def scan_multi_timeframe(
     3. 15m = 진입 시점!
     4. 종합 점수 = 15m*3 + 1h*2 + 4h*1 (15m 우선!)
     """
-    account = db.execute(
-        select(ExchangeAccount).where(ExchangeAccount.is_testnet.is_(False))
-    ).scalar_one_or_none()
+    from app.services.primary_account import primary_account  # Fix 529 주 계정 (실계정 여러 개여도 멈추지 않게)
+    account = primary_account(db)
     if not account:
         return {"symbols": [], "error": "no mainnet account",
                 "counts": {"total": 0, "long": 0, "short": 0},
