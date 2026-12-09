@@ -18,6 +18,7 @@
 
 실행(운영 서버, 읽기만):
   docker compose exec -T scheduler python - < scripts/entry_condition_study/pump_cell_short_o_2026_11_16.py
+  겹침(12/09 추가): 끝에 「급등 정점 SHORT 와 겹침」 표 · OVERLAP_H(기본 24) 로 창 조절
   발견 구간 재현: docker compose exec -T -e SCORE_FROM=2026-09-14 -e SCORE_TO=2026-11-16 scheduler python - < …
 """
 from __future__ import annotations
@@ -68,13 +69,50 @@ def verdict(days: int, lo: float, hi: float, top3: float | None) -> str:
     return "⏳ 보류"
 
 
+OVERLAP_H = float(os.environ.get("OVERLAP_H", "24"))   # 같은 종목 급등 정점 SHORT 진입과 이 시간(±) 안이면 「겹침」 — Claude가 정함
+
+
+def overlap_rows(db) -> dict[str, list]:
+    """12/09 추가(D-191 12/23 재채점 준비) — 급등 정점 SHORT 진입 시각: 그림자 행(pump_flip_trades 모든 mode) + 실주문 인스턴스(pumpflip*)."""
+    out: dict[str, list] = defaultdict(list)
+    for sym, t in db.execute(text("""
+            SELECT symbol, opened_at FROM pump_flip_trades WHERE side = 'SHORT'
+            UNION ALL
+            SELECT symbol, COALESCE(started_at, created_at) FROM strategy_instances
+             WHERE entry_signal LIKE 'pumpflip%' AND side = 'SHORT'
+        """)).fetchall():
+        if sym and t is not None:
+            out[sym].append(t)
+    return out
+
+
+def is_overlap(r, pf: dict[str, list]) -> bool:
+    return any(abs((r.topen - t).total_seconds()) <= OVERLAP_H * 3600 for t in pf.get(r.sym, ()))
+
+
+def print_overlap(rows, pf: dict[str, list]) -> None:
+    """O30 을 「급등 정점 SHORT 와 같은 종목·±OVERLAP_H 시간」 겹침/안 겹침으로 나눠 날 평균 — 새 가족이 더할 몫은 안 겹친 쪽."""
+    print(f"\n## 급등 정점 SHORT(그림자·실주문)와 겹침 — 같은 종목 ±{OVERLAP_H:g}시간 · O30")
+    print("| 구분 | 건 | 날 | 날 평균 순수익 | 90% | 상위 3일 뺀 |")
+    print("|---|---|---|---|---|---|")
+    X = [r for r in rows if r.chg is not None and r.chg >= 30.0]
+    for lab, part in (("겹침", [r for r in X if is_overlap(r, pf)]), ("안 겹침 (더할 몫)", [r for r in X if not is_overlap(r, pf)])):
+        xs = list(day_means(part, lambda r: r.roi - COST).values())
+        if len(xs) < 3:
+            print(f"| {lab} | {len(part)} | {len(xs)} | — | — | — |")
+            continue
+        lo, hi = boot90(xs)
+        top3 = sum(sorted(xs)[:-3]) / (len(xs) - 3) if len(xs) > 5 else None
+        print(f"| {lab} | {len(part):,} | {len(xs)} | {fm(sum(xs) / len(xs))} | {fm(lo)}~{fm(hi)} | {fm(top3)} |")
+
+
 def main() -> None:
     db = SessionLocal()
     try:
         rows = db.execute(text("""
             SELECT (opened_at AT TIME ZONE 'Asia/Seoul')::date AS d, chg_24h::float AS chg,
                    (engines->'live'->>'roi')::float AS roi, (engines->'live_trail3'->>'roi')::float AS trail3,
-                   engines->'live'->>'hit' AS hit
+                   engines->'live'->>'hit' AS hit, symbol AS sym, opened_at AS topen
             FROM paper_trades
             WHERE source = 'live' AND status = 'CLOSED' AND rule = 'baseline_SHORT'
               AND engines->'live'->>'roi' IS NOT NULL
@@ -84,6 +122,7 @@ def main() -> None:
             SELECT count(*) FROM paper_trades WHERE source = 'live' AND status = 'OPEN' AND rule = 'baseline_SHORT'
               AND chg_24h >= 20 AND (opened_at AT TIME ZONE 'Asia/Seoul')::date BETWEEN :a AND :b
         """), {"a": SCORE_FROM, "b": SCORE_TO}).scalar()
+        pf = overlap_rows(db)
     finally:
         db.rollback()
         db.close()
@@ -109,6 +148,7 @@ def main() -> None:
         print(f"| {lab} | {len(X):,} | {len(xs)} | {fm(sum(xs) / len(xs))} | {fm(lo)}~{fm(hi)} | {fm(top3)} | {sum(1 for v in xs if v > 0)}/{len(xs)}"
               f" | {100 * sum(1 for r in X if r.hit == 'SL') / len(X):.0f}% | {fm(sum(diff) / len(diff)) if diff else '—'}"
               f" | {fm(sum(bad) / len(bad)) if bad else '—'} ({len(bad)}일) | {fm(sum(t3.values()) / len(t3)) if t3 else '—'} | {verdict(len(xs), lo, hi, top3)} |")
+    print_overlap(rows, pf)
     print("\n읽는 법: 「전체가 − 였던 날」이 플러스면 방향(장세)에 기대지 않는다는 뜻. 가상은 펀딩비·급등 종목 손절 미끄러짐을 넣지 않았다.")
 
 
