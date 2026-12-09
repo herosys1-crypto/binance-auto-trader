@@ -263,10 +263,80 @@ def mirror_close_once(db: Any, *, now=None, make_service=None) -> dict:
     return out
 
 
+STUCK_MINUTES = 10   # 복제 자식이 주문 없이 WAITING 으로 이만큼 남으면 알림 — Claude가 정함 · 설정 copy_stuck_minutes(2~1440)
+STUCK_KEY = "copy_stuck_minutes"
+
+
+def stuck_minutes(db: Any) -> int:
+    try:
+        from app.models.system_setting import SystemSetting
+        row = db.get(SystemSetting, STUCK_KEY)
+        v = int(float(row.value)) if row is not None else STUCK_MINUTES
+        return v if 2 <= v <= 1440 else STUCK_MINUTES
+    except Exception:  # noqa: BLE001
+        return STUCK_MINUTES
+
+
+def stuck_children_once(db: Any, *, now=None) -> dict:
+    """Fix 538 — 자식 행을 만든 뒤 주문 전에 프로세스가 멈춘 경우(3b 한계)를 사람이 알게 한다. **알림만** — 상태·주문은 안 건드린다.
+
+    WAITING · 단계 0 · 수량 없음 · 만든 지 stuck_minutes 넘음 → RiskEvent COPY_CHILD_STUCK(자식당 한 번) + 텔레그램.
+    주문이 실제로 나갔는지는 거래소에서 사람이 확인(나갔다면 reconcile 이 붙임). 키·잔액 조회 없음.
+    """
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from app.models.risk_event import RiskEvent
+    from app.models.strategy_instance import StrategyInstance as SI
+    out = {"stuck": 0, "alerted": 0}
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=stuck_minutes(db))
+    rows = db.execute(select(SI).where(SI.copy_parent_id.is_not(None), SI.status == "WAITING", SI.is_archived.is_(False),
+                                       SI.created_at <= cutoff)).scalars().all()
+    for c in rows:
+        if int(c.current_stage or 0) != 0 or (c.current_position_qty or 0):
+            continue
+        out["stuck"] += 1
+        seen = db.execute(select(RiskEvent.id).where(RiskEvent.strategy_instance_id == c.id,
+                                                     RiskEvent.event_type == "COPY_CHILD_STUCK").limit(1)).scalar()
+        if seen is not None:
+            continue
+        msg = (f"복제 #{c.id} (부모 #{c.copy_parent_id} → 계정 #{c.exchange_account_id}) {c.symbol} {c.side} 가 "
+               f"주문 없이 대기 중 — 거래소에 포지션이 있는지 확인 필요(없으면 이 행을 멈춤 처리)")
+        # 알림 먼저 → 보낸 경우에만 기록(Codex: 기록 뒤 전송 실패면 영구 누락). 전송 실패면 다음 분에 다시.
+        # 제목에 자식 번호 — send() 의 60초 같은 제목 중복 차단이 다른 자식 알림을 삼키지 않게.
+        title = f"👥 서브계정 복제 대기 멈춤 #{c.id}"
+        try:
+            from app.services.notification_service import NotificationService
+            n = NotificationService(db).send_system_alert(title=title, body=msg)
+            ok = getattr(n, "send_status", None) == "SENT"
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[3b] 멈춘 복제 알림 실패 #%s: %s", c.id, type(e).__name__)
+            db.rollback()
+            ok = False
+        if not ok:
+            continue
+        try:
+            db.add(RiskEvent(strategy_instance_id=c.id, event_type="COPY_CHILD_STUCK", severity="WARN",
+                             title=title, message=msg,
+                             event_payload={"child_id": c.id, "parent_id": c.copy_parent_id, "account_id": c.exchange_account_id}))
+            db.commit()
+            out["alerted"] += 1
+        except Exception as e:  # noqa: BLE001 — 기록 실패면 다음 분에 한 번 더 알릴 수 있다(누락보다 낫다)
+            logger.warning("[3b] 멈춘 복제 기록 실패 #%s: %s", c.id, type(e).__name__)
+            db.rollback()
+    return out
+
+
 def run_mirror_close_once() -> dict:
     from app.core.database import SessionLocal
     db = SessionLocal()
     try:
-        return mirror_close_once(db)
+        out = mirror_close_once(db)
+        try:
+            out["stuck"] = stuck_children_once(db)
+        except Exception as e:  # noqa: BLE001 — 따라 닫기를 막지 않는다
+            logger.warning("[3b] 멈춘 복제 점검 실패: %s", type(e).__name__)
+            db.rollback()
+        return out
     finally:
         db.close()

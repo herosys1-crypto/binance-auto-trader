@@ -218,3 +218,42 @@ def test_deleted_parent_child_stays_excluded_and_is_closed(db_session, make_user
     assert count_active_positions(db_session) == before - 1         # 부모만 빠지고 자식은 여전히 제외
     _Svc.calls = []
     assert CO.mirror_close_once(db_session, make_service=_Svc)["closed"] == 1   # 부모 없음 = 따라 닫음
+
+
+def test_stuck_child_alerted_once_and_untouched(db_session, make_user, make_exchange_account, make_strategy, monkeypatch):
+    """Fix 538: 주문 전에 멈춘 복제(WAITING·단계 0·수량 없음)가 stuck_minutes 넘으면 알림 한 번 — 상태는 안 바꾼다."""
+    from app.services import notification_service as NS
+    sent = []
+    status = {"v": "FAILED"}
+
+    def _send(self, title, body):
+        sent.append(title)
+        return type("N", (), {"send_status": status["v"]})()
+    monkeypatch.setattr(NS.NotificationService, "send_system_alert", _send)
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy, ratios=(Decimal("0.5"),))
+    # 주문 전에 멈춘 자식 = 만들어진 WAITING 행 그대로
+    k = CO.build_child(parent, account_id=subs[0].id, ratio=Decimal("0.5"), capital=Decimal("50"))
+    db_session.add(k)
+    db_session.commit()
+    created = k.created_at if k.created_at.tzinfo else k.created_at.replace(tzinfo=timezone.utc)
+    assert CO.stuck_children_once(db_session, now=created + timedelta(minutes=5))["stuck"] == 0      # 아직 10분 안 됨
+    later = created + timedelta(minutes=CO.STUCK_MINUTES + 1)
+    assert CO.stuck_children_once(db_session, now=later) == {"stuck": 1, "alerted": 0}               # 전송 실패 → 기록 안 함
+    status["v"] = "SENT"
+    assert CO.stuck_children_once(db_session, now=later) == {"stuck": 1, "alerted": 1}               # 다음 분 재시도
+    assert CO.stuck_children_once(db_session, now=later) == {"stuck": 1, "alerted": 0}               # 보낸 뒤엔 한 번만
+    db_session.refresh(k)
+    assert k.status == "WAITING" and sent == [f"👥 서브계정 복제 대기 멈춤 #{k.id}"] * 2
+    ev = db_session.execute(select(RiskEvent).where(RiskEvent.event_type == "COPY_CHILD_STUCK")).scalars().all()
+    assert len(ev) == 1 and "enc:" not in ev[0].message
+
+
+def test_stuck_minutes_setting(db_session):
+    for v, exp in (("30", 30), ("1", CO.STUCK_MINUTES), ("abc", CO.STUCK_MINUTES), ("2000", CO.STUCK_MINUTES)):
+        row = db_session.get(SystemSetting, CO.STUCK_KEY)
+        if row is None:
+            db_session.add(SystemSetting(key=CO.STUCK_KEY, value=v))
+        else:
+            row.value = v
+        db_session.commit()
+        assert CO.stuck_minutes(db_session) == exp

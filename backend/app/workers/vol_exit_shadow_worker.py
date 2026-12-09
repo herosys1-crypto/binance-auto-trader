@@ -31,7 +31,7 @@ LOOKBACK = 20
 SHADOW_MODES = {"shadow": "4H", "shadow4x": "4hx"}
 LIVE_SIGNALS = {"pumpflip": "4H 실주문", "pumpflip4hx": "4hx 실주문"}
 SHADOW_LEV = 2
-TP1_ROI = 25.0                   # pump_flip_live.TP_START_ROI 와 같은 값(인스턴스 TP1)
+TP1_ROI = 25.0                   # 그림자 행 기준 TP1(pump_flip_live.TP_START_ROI 기본과 같음) · 실주문 인스턴스는 자기 tp1_pct_override 를 쓴다(Fix 538)
 KLINE_LIMIT = 1000
 
 
@@ -82,12 +82,12 @@ def tp1_reached(bars: list[dict], entry: float, side: str, lev: float, tp1_roi: 
 
 
 def scan(bars: list[dict], entry_ts: int, entry: float, side: str, lev: float, cfg: dict,
-         tp1_done: bool = False, after_t: int | None = None) -> dict:
+         tp1_done: bool = False, after_t: int | None = None, tp1_roi: float = TP1_ROI) -> dict:
     """after_t 뒤 진입 뒤 봉을 시간순으로 → {"sig": 첫 신호|None, "tp1": TP1 닿음, "last_t": 본 마지막 봉}.
     TP1 판정은 진입 봉부터(그 봉 포함, 신호보다 먼저 — 같은 봉이면 신호 없음) · 신호는 진입 뒤 두 번째 봉(t ≥ entry_ts + 1h)부터."""
     tp1 = bool(tp1_done)
     last_t = after_t
-    tp = tp1_price(entry, side, lev)
+    tp = tp1_price(entry, side, lev, tp1_roi)
     for q, b in enumerate(bars):
         if b["t"] < entry_ts or (after_t is not None and b["t"] <= after_t):
             continue
@@ -186,7 +186,12 @@ def _targets(db) -> list[dict]:
         if s.side not in ("LONG", "SHORT") or qty == 0 or avg <= 0 or ts is None:
             continue
         real = float(s.realized_pnl or 0)
-        out.append({"src": "l", "id": s.id, "sym": s.symbol, "side": s.side, "fam": LIVE_SIGNALS[s.entry_signal],
+        # Fix 538: 「TP1 전」 창은 그 인스턴스의 TP1 로 (관제실에서 pumpflip_tp1_roi 를 바꾸면 새 인스턴스 TP1 이 달라진다)
+        try:
+            _t1 = float(s.tp1_pct_override) if s.tp1_pct_override is not None else TP1_ROI
+        except (TypeError, ValueError):
+            _t1 = TP1_ROI
+        out.append({"tp1_roi": _t1 if _t1 > 0 and math.isfinite(_t1) else TP1_ROI,"src": "l", "id": s.id, "sym": s.symbol, "side": s.side, "fam": LIVE_SIGNALS[s.entry_signal],
                     "entry": avg, "entry_ts": _ms(ts) // H1 * H1 + H1, "lev": max(1, int(s.leverage or 1)),
                     "tp1_done": real > 0 or s.peak_pnl_pct_after_first_tp is not None, "qty": qty, "avg": avg, "realized": real})
     return out
@@ -234,7 +239,8 @@ def run_volexit_once() -> dict:
                 last_t = st.get("last_t")
                 start = (last_t - LOOKBACK * H1) if last_t else (tg["entry_ts"] - (LOOKBACK + 1) * H1)
                 bars = _bars(bc, tg["sym"], start, now)
-                res = scan(bars, tg["entry_ts"], tg["entry"], tg["side"], tg["lev"], cfg, tg["tp1_done"], last_t)
+                res = scan(bars, tg["entry_ts"], tg["entry"], tg["side"], tg["lev"], cfg, tg["tp1_done"], last_t,
+                           tg.get("tp1_roi", TP1_ROI))
                 r.setex(f"volexit:st:{key}", ST_TTL, json.dumps({"last_t": res["last_t"], "tp1": res["tp1"]}))
                 s = res["sig"]
                 if not s:

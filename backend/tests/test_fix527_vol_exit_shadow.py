@@ -271,3 +271,13 @@ def test_worker_result_kept_until_send_ok(env):
     st["fail"] = False
     V.run_volexit_once()
     assert "s:7" not in sets["volexit:open"] and json.loads(lists["volexit:done"][0])["out"]["roi_diff"] == -26.0
+
+
+def test_fix538_scan_uses_instance_tp1():
+    """Fix 538: 실주문 인스턴스의 「TP1 전」 창은 그 인스턴스 TP1 — 35 면 ROI 30 에 닿아도 아직 TP1 전."""
+    import app.workers.vol_exit_shadow_worker as VX
+    e = 100.0
+    # SHORT 레버 2: ROI 30 = 가격 −15% → 85. 첫 봉 저가 85
+    bars = [{"t": 0, "o": 100, "h": 100, "l": 85.0, "c": 90, "v": 1}]
+    assert VX.scan(bars, 0, e, "SHORT", 2, {"mult": 3, "body": 2, "loss_roi": 0}, tp1_roi=25.0)["tp1"] is True
+    assert VX.scan(bars, 0, e, "SHORT", 2, {"mult": 3, "body": 2, "loss_roi": 0}, tp1_roi=35.0)["tp1"] is False
