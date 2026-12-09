@@ -81,5 +81,28 @@ def test_ui_and_schema_wired():
     from app.schemas.strategy import StrategyDetailResponse
     assert "copy_parent_id" in StrategyDetailResponse.model_fields
     js = open("app/static/js/accounts-modal.js", encoding="utf-8").read()
-    assert "복제 상태 조회 실패 — 켜지 않았습니다" in js and "renderCopyModePanel()" in js and "'/exchange-accounts/copy-mode', { method: 'PUT'" in js and "confirm(" in js
+    assert "복제 상태 조회 실패 — 켜지 않았습니다" in js and "renderCopyModePanel(accounts, balances)" in js
+    assert "'/exchange-accounts/copy-mode', { method: 'PUT', body: { mode: want } }" in js
+    # Fix 539: 전체 스위치 = 화면 안 두 번 누르기(브라우저 확인 창이 막히면 조용히 취소되던 일) · 설정은 계정 카드 · 자세한 설명
+    assert "confirmCopyMode(true)" in js and "_copyConfirmPending" in js and "자세한 설명" in js
+    assert "copyCell" not in js and "복제 (비율·이름)" not in js
+    assert "COPY_CONFIRM_MS" in js and js.count("복제 상태 조회 실패 — 켜지 않았습니다") == 2   # Codex: 확인 대기 60초 · 보내기 직전 재조회
     assert "s.copy_parent_id" in open("app/static/js/strategies-list.js", encoding="utf-8").read()
+
+
+def test_fix539_example_margin_and_soft_warning(db_session, make_user, make_exchange_account):
+    from app.core.config import settings
+    u, main, sub = _accounts(db_session, make_user, make_exchange_account)
+    assert E.copy_mode_status(db_session)["example_parent_margin"] is None            # 설정 없음
+    db_session.add(SystemSetting(key="pumpflip_margin_usdt", value="1000.0"))
+    sub.daily_loss_limit_usdt = None
+    db_session.commit()
+    old = settings.daily_loss_limit_usdt
+    settings.daily_loss_limit_usdt = 0.0
+    try:
+        st = E.copy_mode_status(db_session, redis_get=lambda k: b"1")
+    finally:
+        settings.daily_loss_limit_usdt = old
+    assert st["example_parent_margin"] == "1000"
+    w = " | ".join(st["warnings"])
+    assert "일일 손실 한도 없음" in w and "가족 손실 차단기" in w

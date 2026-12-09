@@ -15,16 +15,35 @@ from app.workers.binance_user_stream_consumer import BinanceUserStreamConsumer
 logger = logging.getLogger(__name__)
 
 
+# Fix 539: 감독이 연 서브계정 스트림 (account_id → consumer). 감독 스레드만 쓰고 heartbeat 스레드는 읽기만 한다.
+_SUB_CONSUMERS: dict[int, object] = {}
+
+
+def sub_health_keys(consumers: dict) -> list[str]:
+    """Fix 539 — 지금 연결된 서브계정 스트림의 연결 표시 키. 끊긴·멈춘 스트림은 빼서 60초 뒤 표시가 사라지게(끊김이 보이게)."""
+    out = []
+    for aid, c in list(consumers.items()):
+        try:
+            if c.is_connected():
+                out.append(f"health:user_stream:connected:{int(aid)}")
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
 def _heartbeat_loop() -> None:
     """별도 thread 에서 30초마다 Redis 에 heartbeat 갱신.
 
     consumer 의 _on_open / _on_message 가 호출 안 되어도 worker 가 살아있으면
     heartbeat 가 유지되도록 보장.
+    Fix 539: 서브계정 스트림도 — 체결이 없어 조용할 때 60초 뒤 「모름」으로 바뀌던 것. 실제로 연결된 것만 갱신한다.
     """
     while True:
         try:
             client = get_redis_client()
             client.setex("health:user_stream:connected", 60, "1")
+            for key in sub_health_keys(_SUB_CONSUMERS):
+                client.setex(key, 60, "1")
         except Exception as e:
             logger.warning("user-stream heartbeat thread 실패: %s", e)
         time.sleep(30)
@@ -94,6 +113,7 @@ def _sub_supervisor_loop(primary_id: int | None) -> None:
                 if aid not in want or _key_fp(want[aid]) != fp:
                     consumer.stop()
                     del started[aid]
+                    _SUB_CONSUMERS.pop(aid, None)
                     logger.info("[user-stream] 서브계정 #%s 스트림 멈춤(복제 끔·꺼짐·키 변경)", aid)
             for aid, acc in want.items():
                 cur = started.get(aid)
@@ -101,6 +121,7 @@ def _sub_supervisor_loop(primary_id: int | None) -> None:
                     try:
                         consumer, t = _start_sub_consumer(acc)
                         started[aid] = (consumer, t, _key_fp(acc))
+                        _SUB_CONSUMERS[aid] = consumer
                     except Exception as e:  # noqa: BLE001 — 한 계정 실패가 다른 계정·주 계정을 막지 않게
                         logger.warning("[user-stream] 서브계정 #%s 스트림 시작 실패: %s", acc.id, type(e).__name__)
         except Exception as e:  # noqa: BLE001

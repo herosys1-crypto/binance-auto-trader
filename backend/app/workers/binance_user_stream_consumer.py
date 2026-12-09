@@ -40,6 +40,7 @@ class BinanceUserStreamConsumer:
         self.health_key = health_key
         self.is_primary = health_key == HEALTH_KEY_USER_STREAM
         self._stopped = False   # 서브 스트림을 감독이 멈출 때(키 교체·복제 끔)
+        self.ws_open = False    # Fix 539: 웹소켓이 지금 열려 있나(_on_open True · _on_close False) — 서브 연결 표시 갱신용
         self.api_key = api_key
         self.api_secret = api_secret
         self.is_testnet = is_testnet
@@ -100,7 +101,12 @@ class BinanceUserStreamConsumer:
                 )
                 time.sleep(delay)
 
+    def is_connected(self) -> bool:
+        """Fix 539 — 지금 연결돼 있고 감독이 멈추지 않았는가(서브계정 연결 표시를 30초마다 갱신할 때 쓴다)."""
+        return bool(self.ws_open) and not self._stopped
+
     def _on_open(self, ws) -> None:
+        self.ws_open = True
         if self.health_key == HEALTH_KEY_USER_STREAM:
             user_stream_connected.set(1)
         _set_user_stream_health(True, self.health_key)
@@ -158,6 +164,7 @@ class BinanceUserStreamConsumer:
         )
 
     def _on_close(self, ws, close_status_code, close_msg) -> None:
+        self.ws_open = False
         if self.health_key == HEALTH_KEY_USER_STREAM:   # 게이지는 주 계정 스트림만(서브 끊김이 주 계정 상태를 덮지 않게)
             user_stream_connected.set(0)
         _set_user_stream_health(False, self.health_key)

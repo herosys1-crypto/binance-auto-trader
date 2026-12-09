@@ -217,3 +217,30 @@ def test_consumer_stop_ends_loop():
     c.start()   # _stopped 면 바로 끝난다(거래소 호출 없음)
     p = BinanceUserStreamConsumer(api_key="k", api_secret="s", is_testnet=False, ws_base_url="wss://x")
     assert p.is_primary is True and p.health_key == HEALTH_KEY_USER_STREAM
+
+
+def test_fix539_sub_health_keys_only_connected():
+    """Fix 539: 조용할 때도 서브 연결 표시를 30초마다 갱신 — 실제로 열린 스트림만(끊김·멈춤은 빼서 60초 뒤 사라지게)."""
+    from app.workers import run_user_stream as RUS
+
+    class _C:
+        def __init__(self, ok):
+            self.ok = ok
+
+        def is_connected(self):
+            if self.ok is None:
+                raise RuntimeError("x")
+            return self.ok
+    keys = RUS.sub_health_keys({5: _C(True), 7: _C(False), 9: _C(None)})
+    assert keys == ["health:user_stream:connected:5"]
+
+
+def test_fix539_consumer_is_connected_flag():
+    from app.workers.binance_user_stream_consumer import BinanceUserStreamConsumer as BC
+    c = BC.__new__(BC)
+    c.ws_open, c._stopped = False, False
+    assert c.is_connected() is False
+    c.ws_open = True
+    assert c.is_connected() is True
+    c._stopped = True
+    assert c.is_connected() is False

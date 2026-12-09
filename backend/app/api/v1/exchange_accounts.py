@@ -554,7 +554,7 @@ def copy_mode_status(db: Session, *, redis_get=None) -> dict:
         if not a.hedge_mode_enabled:
             warnings.append(f"{name}: 양방향(Hedge) 아님 — 복제 대상에서 빠짐")
         if lim is None:
-            warnings.append(f"{name}: 일일 손실 한도 없음 — 서브계정 손실을 멈출 장치가 Kill-Switch 수동뿐")
+            warnings.append(f"{name}: 일일 손실 한도 없음 — 이 계정만 따로 멈추는 장치가 없음(주 계정 가족 손실 차단기·건별 손절은 같이 적용)")
         if ks_on:
             warnings.append(f"{name}: Kill-Switch 켜짐 — 복제 대상에서 빠짐")
         if stream is False:
@@ -567,8 +567,15 @@ def copy_mode_status(db: Session, *, redis_get=None) -> dict:
         mx = str(ratio_max(db))
     except Exception:  # noqa: BLE001
         mx = None
+    # Fix 539: 화면 예시용 — 지금 실주문 가족(급등 정점 SHORT) 증거금. 없으면 None(화면은 비율만 보여 준다)
+    try:
+        from app.models.system_setting import SystemSetting as _SS
+        _m = db.get(_SS, "pumpflip_margin_usdt")
+        ex_margin = format(Decimal(str(_m.value)).normalize(), "f") if _m is not None and _m.value not in (None, "") else None
+    except Exception:  # noqa: BLE001
+        ex_margin = None
     return {"mode": "on" if mode_on(db) else "off", "primary_account_id": pid, "ratio_max": mx,
-            "accounts": out_accounts, "warnings": warnings}
+            "accounts": out_accounts, "warnings": warnings, "example_parent_margin": ex_margin}
 
 
 def _redis_get_or_none():
