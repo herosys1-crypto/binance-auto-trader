@@ -494,6 +494,123 @@ def update_copy_settings(
     return resp
 
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 👥 다계정 4단계 (2026-12-09 Fix 536) — 복제 전역 스위치 copy_orders_mode 켜기·끄기 + 서브계정 상태 한 화면
+#   켜기·끄기는 사장님만(화면 버튼). 이 API 는 설정 1줄을 쓰고 RiskEvent 로 남긴다. 주문은 내지 않는다.
+#   경고(막지 않음): 복제 켠 계정이 없음 · 일일 손실 한도 없음 · 사용자 스트림 끊김 · 계정 Kill-Switch 켜짐.
+# ═══════════════════════════════════════════════════════════════════════════
+class CopyModeUpdate(BaseModel):
+    mode: Literal["on", "off"]
+
+
+def copy_mode_status(db: Session, *, redis_get=None) -> dict:
+    """복제 스위치 + 복제 켠 서브계정별 상태(비율·한도·KS·스트림·열린 자식 수)와 경고. 키·잔액 조회 없음(DB·Redis 만)."""
+    from sqlalchemy import func
+
+    from app.core.config import settings as _settings
+    from app.core.strategy_status import ACTIVE_LIKE
+    from app.models.strategy_instance import StrategyInstance
+    from app.services.account_kill_switch_service import AccountKillSwitchService
+    from app.services.copy_accounts import ratio_max
+    from app.services.copy_orders import mode_on
+    from app.services.primary_account import primary_account_id
+
+    try:
+        pid = primary_account_id(db)
+    except Exception:  # noqa: BLE001
+        pid = None
+    accounts = db.execute(select(ExchangeAccount).order_by(ExchangeAccount.id.asc())).scalars().all()
+    ks = AccountKillSwitchService(db)
+    open_children = dict(db.execute(
+        select(StrategyInstance.exchange_account_id, func.count(StrategyInstance.id))
+        .where(StrategyInstance.copy_parent_id.is_not(None), StrategyInstance.status.in_(tuple(ACTIVE_LIKE)),
+               StrategyInstance.is_archived.is_(False))
+        .group_by(StrategyInstance.exchange_account_id)
+    ).all())
+    g = _settings.daily_loss_limit_usdt
+    out_accounts, warnings = [], []
+    for a in accounts:
+        if a.is_testnet or (pid is not None and a.id == pid) or not a.copy_enabled:
+            continue
+        lim = a.daily_loss_limit_usdt if (a.daily_loss_limit_usdt is not None and a.daily_loss_limit_usdt > 0) else (
+            Decimal(str(g)) if g and g > 0 else None)
+        stream = None
+        if redis_get is not None:
+            try:
+                v = redis_get(f"health:user_stream:connected:{a.id}")
+                stream = (v in (b"1", "1")) if v is not None else False
+            except Exception:  # noqa: BLE001
+                stream = None
+        ks_on = bool(ks.is_enabled(a.id))
+        name = a.label or f"#{a.id}"
+        row = {"id": a.id, "label": a.label, "active": bool(a.is_active), "hedge": bool(a.hedge_mode_enabled),
+               "ratio": str(a.copy_capital_ratio) if a.copy_capital_ratio is not None else None,
+               "daily_loss_limit": format(Decimal(str(lim)).normalize(), "f") if lim is not None else None, "kill_switch": ks_on,
+               "stream_connected": stream, "open_children": int(open_children.get(a.id, 0))}
+        out_accounts.append(row)
+        if not a.is_active:
+            warnings.append(f"{name}: 계정이 꺼져 있음 — 복제 대상에서 빠짐")
+        if not a.hedge_mode_enabled:
+            warnings.append(f"{name}: 양방향(Hedge) 아님 — 복제 대상에서 빠짐")
+        if lim is None:
+            warnings.append(f"{name}: 일일 손실 한도 없음 — 서브계정 손실을 멈출 장치가 Kill-Switch 수동뿐")
+        if ks_on:
+            warnings.append(f"{name}: Kill-Switch 켜짐 — 복제 대상에서 빠짐")
+        if stream is False:
+            warnings.append(f"{name}: 사용자 스트림 끊김(켠 뒤 5분 안에 붙음) — 체결·포지션 갱신 늦음")
+        elif stream is None:
+            warnings.append(f"{name}: 사용자 스트림 상태를 확인할 수 없음(Redis) — 연결 여부 모름")
+    if not out_accounts:
+        warnings.append("복제를 켠 서브계정이 없음 — 스위치를 켜도 복제되지 않음")
+    try:
+        mx = str(ratio_max(db))
+    except Exception:  # noqa: BLE001
+        mx = None
+    return {"mode": "on" if mode_on(db) else "off", "primary_account_id": pid, "ratio_max": mx,
+            "accounts": out_accounts, "warnings": warnings}
+
+
+def _redis_get_or_none():
+    try:
+        from app.core.redis_client import get_redis_client
+        return get_redis_client().get
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@router.get("/copy-mode")
+def get_copy_mode(db: Session = Depends(get_db), user_id: int = Depends(get_current_user_id)) -> dict:
+    return copy_mode_status(db, redis_get=_redis_get_or_none())
+
+
+@router.put("/copy-mode")
+def put_copy_mode(payload: CopyModeUpdate, db: Session = Depends(get_db),
+                  user_id: int = Depends(get_current_user_id)) -> dict:
+    from app.models.risk_event import RiskEvent
+    from app.models.system_setting import SystemSetting
+    from app.services.copy_orders import MODE_KEY, mode_on
+
+    before = "on" if mode_on(db) else "off"
+    row = db.get(SystemSetting, MODE_KEY)
+    if row is None:
+        row = SystemSetting(key=MODE_KEY, value=payload.mode,
+                            description="👥 다계정 복제 주문 전역 스위치 on/off (Fix 535·536 · 켜기는 사장님)")
+        db.add(row)
+    else:
+        row.value = payload.mode
+    row.updated_by = user_id
+    db.add(RiskEvent(
+        strategy_instance_id=None, event_type="COPY_MODE_CHANGED",
+        severity="WARN" if payload.mode == "on" else "INFO",
+        title=f"👥 서브계정 복제 {'켬' if payload.mode == 'on' else '끔'}",
+        message=f"copy_orders_mode {before}→{payload.mode}",
+        event_payload={"user_id": user_id, "before": before, "after": payload.mode},
+    ))
+    db.commit()
+    return copy_mode_status(db, redis_get=_redis_get_or_none())
+
+
 class BalanceResponse(BaseModel):
     """거래소 잔액 + 마진 사용 현황 (Binance /fapi/v2/account 기반)."""
 

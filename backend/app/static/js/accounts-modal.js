@@ -218,7 +218,7 @@ async function renderAccountsModalBody() {
         stratText = '<span class="text-slate-500">-</span>';
         ratioText = '<span class="text-slate-500">-</span>';
       }
-      // 👥 다계정 2단계 — 주 계정/서브 표시 + 복제 설정 (3단계 배포 전엔 켜도 주문 없음)
+      // 👥 다계정 2단계 — 주 계정/서브 표시 + 복제 설정 (실제 복제 주문은 위 「👥 서브계정 복제」 스위치가 켜져야 — Fix 536)
       const roleBadge = a.is_primary
         ? '<span class="badge badge-green" title="자동매매가 주문하는 계정 (실계정 최소 id)">주 계정</span>'
         : (a.is_testnet ? '' : '<span class="badge badge-gray">서브</span>');
@@ -253,7 +253,8 @@ async function renderAccountsModalBody() {
           </td>
         </tr>`;
     }).join('');
-    body.innerHTML = whitelistHtml + `
+    const copyPanel = await renderCopyModePanel();
+    body.innerHTML = whitelistHtml + copyPanel + `
       <div class="mb-2 flex justify-between items-center">
         <span class="text-sm text-slate-300">등록된 계정 ${accounts.length}개 (최대 권장: <strong class="text-yellow-300">10개</strong> — 2vCPU/8GB 안전 한도)</span>
         <button onclick="openAddAccountForm()" class="btn-success btn text-xs">
@@ -338,6 +339,66 @@ async function saveForceSl(side) {
 }
 
 // 👥 다계정 2단계 — 서브계정 복제 설정 저장 (서버가 주 계정·테스트넷·비율 상한을 다시 검사)
+// 👥 Fix 536 (다계정 4단계): 복제 전역 스위치 + 복제 켠 서브계정 상태(비율·손실 한도·KS·스트림·열린 복제) + 경고
+async function renderCopyModePanel() {
+  let st;
+  try {
+    st = await api('/exchange-accounts/copy-mode');
+  } catch (e) {
+    return `<div class="mb-4 text-xs text-red-400">복제 상태 조회 실패: ${escapeHtml(e.message)}</div>`;
+  }
+  const on = st.mode === 'on';
+  const rows = (st.accounts || []).map(a => `
+      <tr>
+        <td class="text-xs">#${a.id} ${a.label ? escapeHtml(a.label) : ''}</td>
+        <td class="text-xs">× ${a.ratio ?? '-'}</td>
+        <td class="text-xs">${a.daily_loss_limit ? a.daily_loss_limit + ' USDT' : '<span class="text-red-400">없음</span>'}</td>
+        <td class="text-xs">${a.kill_switch ? '<span class="text-red-400">KS 켜짐</span>' : '<span class="text-green-400">정상</span>'}</td>
+        <td class="text-xs">${a.stream_connected === true ? '<span class="text-green-400">연결</span>' : a.stream_connected === false ? '<span class="text-yellow-300">끊김</span>' : '-'}</td>
+        <td class="text-xs">${a.open_children}건</td>
+      </tr>`).join('');
+  const warn = (st.warnings || []).map(w => `<div class="text-xs text-yellow-300">⚠️ ${escapeHtml(w)}</div>`).join('');
+  return `
+    <div class="mb-4 p-3 rounded border ${on ? 'border-purple-500 bg-purple-900/20' : 'border-slate-700 bg-slate-800/40'}">
+      <div class="flex justify-between items-center mb-2">
+        <div class="text-sm font-semibold">👥 서브계정 복제 —
+          ${on ? '<span class="text-purple-300">켜짐</span>' : '<span class="text-slate-400">꺼짐</span>'}
+          <span class="text-xs text-slate-400">주 계정 자동 1차 진입을 복제 켠 서브계정에 「부모 자본 × 비율」로 같이 연다 · 상한 ×${st.ratio_max ?? '-'}</span>
+        </div>
+        <button class="btn ${on ? 'btn-ghost' : 'btn-success'} text-xs" onclick="toggleCopyMode(${on ? 'false' : 'true'})">${on ? '⏹ 끄기' : '▶ 켜기'}</button>
+      </div>
+      ${rows ? `<table class="min-w-full mb-2"><thead><tr class="text-xs text-slate-400"><th>계정</th><th>비율</th><th>일일 손실 한도</th><th>Kill-Switch</th><th>스트림</th><th>열린 복제</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
+      ${warn}
+      <div class="text-xs text-slate-500 mt-1">💡 끄면 새 복제만 멈춘다 — 이미 열린 복제는 부모가 끝나면 따라 닫힌다. 사람이 만든 전략·수동 진입은 복제하지 않는다.</div>
+    </div>`;
+}
+
+async function toggleCopyMode(turnOn) {
+  const NL = '\n';
+  if (turnOn) {
+    let st;
+    try {
+      st = await api('/exchange-accounts/copy-mode');
+    } catch (e) {
+      // 경고를 못 본 채 실계정 복제를 켜지 않게 — 상태를 못 읽으면 켜지 않는다
+      toast(`복제 상태 조회 실패 — 켜지 않았습니다: ${e.message}`, 'error');
+      return;
+    }
+    const n = (st.accounts || []).length;
+    const w = st.warnings && st.warnings.length ? NL + NL + '⚠️ ' + st.warnings.join(NL + '⚠️ ') : '';
+    if (!confirm('👥 서브계정 복제를 켭니다.' + NL + NL + `복제 켠 서브계정 ${n}개 — 앞으로 주 계정 자동 1차 진입마다 실주문이 그 계정들에도 나갑니다.` + w + NL + NL + '계속할까요?')) return;
+  } else if (!confirm('👥 서브계정 복제를 끕니다. 새 복제만 멈추고, 열린 복제는 부모를 따라 닫힙니다. 계속할까요?')) {
+    return;
+  }
+  try {
+    await api('/exchange-accounts/copy-mode', { method: 'PUT', body: { mode: turnOn ? 'on' : 'off' } });
+    toast(`✅ 서브계정 복제 ${turnOn ? '켬' : '끔'}`, 'success');
+  } catch (err) {
+    toast(`복제 스위치 실패: ${err.message}`, 'error');
+  }
+  await renderAccountsModalBody();
+}
+
 async function saveCopySettings(accountId) {
   const en = document.getElementById(`copy-en-${accountId}`);
   const ratioEl = document.getElementById(`copy-ratio-${accountId}`);
@@ -355,7 +416,7 @@ async function saveCopySettings(accountId) {
       method: 'PATCH',
       body: { copy_enabled: !!en.checked, copy_capital_ratio: ratio, label: label === '' ? null : label },
     });
-    toast(`✅ 계정 #${accountId} 복제 설정 저장 (${en.checked ? '켬' : '끔'}) — 주문은 3단계 배포 뒤`, 'success');
+    toast(`✅ 계정 #${accountId} 복제 설정 저장 (${en.checked ? '켬' : '끔'}) — 실제 복제는 전역 스위치가 켜져 있을 때만`, 'success');
   } catch (err) {
     toast(`복제 설정 실패: ${err.message}`, 'error');
   }
