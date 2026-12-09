@@ -77,7 +77,9 @@ class PreflightCheckFailed(Exception):
 class ExecutionService:
     def __init__(self, db, *, api_key: str, api_secret: str, is_testnet: bool = False) -> None:
         self.db = db
-        self.strategy_repo = StrategyRepository(db)
+        # 🔐 다계정 3a (2026-12-09): 주문 키 ≠ 전략 계정이면 get_strategy 에서 막는다(확인 불가 = 옛 동작) — services/account_guard.py
+        from app.services.account_guard import AccountCheckedStrategyRepo, key_fingerprint
+        self.strategy_repo = AccountCheckedStrategyRepo(StrategyRepository(db), db, key_fp=key_fingerprint(api_key), is_testnet=is_testnet)
         self.order_repo = OrderRepository(db)
         self.client = BinanceClient(api_key=api_key, api_secret=api_secret, is_testnet=is_testnet)
         self.trade_client = BinanceFuturesTradeClient(self.client)

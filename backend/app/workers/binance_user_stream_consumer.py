@@ -18,20 +18,28 @@ HEALTH_KEY_USER_STREAM = "health:user_stream:connected"
 HEALTH_TTL_SECONDS = 60
 
 
-def _set_user_stream_health(connected: bool) -> None:
-    """Redis heartbeat 키 갱신. 실패 시 로그 남기되 stream 동작은 계속."""
+def _set_user_stream_health(connected: bool, key: str = HEALTH_KEY_USER_STREAM) -> None:
+    """Redis heartbeat 키 갱신. 실패 시 로그 남기되 stream 동작은 계속.
+
+    🔐 다계정 3a: 주 계정은 옛 키 그대로, 서브계정 스트림은 `…:{account_id}` 키(주 계정 끊김을 서브가 가리지 않게).
+    """
     try:
         client = get_redis_client()
         if connected:
-            client.setex(HEALTH_KEY_USER_STREAM, HEALTH_TTL_SECONDS, "1")
+            client.setex(key, HEALTH_TTL_SECONDS, "1")
         else:
-            client.delete(HEALTH_KEY_USER_STREAM)
+            client.delete(key)
     except Exception as e:
         # silent fail 안 함 — heartbeat 실패는 모니터링상 중요하므로 로그 남김
         logger.warning("user-stream heartbeat redis 실패: %s", e)
 
 class BinanceUserStreamConsumer:
-    def __init__(self, *, api_key: str, api_secret: str, is_testnet: bool, ws_base_url: str, on_disconnect_sleep_seconds: int = 5) -> None:
+    def __init__(self, *, api_key: str, api_secret: str, is_testnet: bool, ws_base_url: str, on_disconnect_sleep_seconds: int = 5,
+                 account_id: int | None = None, health_key: str = HEALTH_KEY_USER_STREAM) -> None:
+        self.account_id = account_id   # 🔐 다계정 3a: None = 옛 동작(계정 조건 없음)
+        self.health_key = health_key
+        self.is_primary = health_key == HEALTH_KEY_USER_STREAM
+        self._stopped = False   # 서브 스트림을 감독이 멈출 때(키 교체·복제 끔)
         self.api_key = api_key
         self.api_secret = api_secret
         self.is_testnet = is_testnet
@@ -41,14 +49,23 @@ class BinanceUserStreamConsumer:
         self.listen_key = None
         self.ws = None
 
+    def stop(self) -> None:
+        """감독 스레드가 부른다 — 재연결 루프를 끝내고 연결을 닫는다."""
+        self._stopped = True
+        try:
+            if self.ws is not None:
+                self.ws.close()
+        except Exception:  # noqa: BLE001
+            pass
+
     def start(self) -> None:
         attempt = 0
-        while True:
+        while not self._stopped:
             try:
                 self.listen_key = self.client.start_user_stream()["listenKey"]
                 # listen key 발급 성공 = Binance API 인증 + 네트워크 정상.
                 # _on_open 호출 전에도 heartbeat 한 번 set (이중 안전장치).
-                _set_user_stream_health(True)
+                _set_user_stream_health(True, self.health_key)
                 # 2026-06-01 Critical fix: Binance 가 2026-04-23 부터 레거시 /ws/<listenKey>
                 # 경로를 차단함 (WebSocket Change Notice). 신 endpoint /private/ws/<listenKey>
                 # 필수. 차단 후엔 연결은 되지만 ORDER_TRADE_UPDATE / ACCOUNT_UPDATE 등
@@ -70,7 +87,7 @@ class BinanceUserStreamConsumer:
                 delay = exponential_backoff(attempt, base=1.0, cap=60.0, jitter=True)
                 user_stream_reconnect_total.inc()
                 # 재연결 대기 중에는 heartbeat 키 만료시켜 "끊김" 표시
-                _set_user_stream_health(False)
+                _set_user_stream_health(False, self.health_key)
                 self._notify_system_error(f"User stream consumer crashed: {e}; retry in {delay:.2f}s")
                 # Sentry: 첫 reconnect 는 일시적 네트워크 이슈일 수 있으니 warning,
                 # 5회 이상 연속이면 백엔드 장애 신호 → error.
@@ -84,8 +101,9 @@ class BinanceUserStreamConsumer:
                 time.sleep(delay)
 
     def _on_open(self, ws) -> None:
-        user_stream_connected.set(1)
-        _set_user_stream_health(True)
+        if self.health_key == HEALTH_KEY_USER_STREAM:
+            user_stream_connected.set(1)
+        _set_user_stream_health(True, self.health_key)
         # 🌟 2026-06-09 사장님 UX fix: 재연결 성공 시 = "✅ 복구됨" 알림
         # = listenKey 만료 후 자동 회복 가시화 (= 사장님 「해결 됐는지」 안심)
         # 첫 연결 (= server 시작) 도 알림 가능하나, 너무 자주 = noise → 재연결만 알림
@@ -93,7 +111,7 @@ class BinanceUserStreamConsumer:
             try:
                 db = SessionLocal()
                 try:
-                    StreamService(db).handle_listen_key_renewed()
+                    StreamService(db, account_id=self.account_id).handle_listen_key_renewed()
                 finally:
                     db.close()
             except Exception as e:
@@ -102,12 +120,12 @@ class BinanceUserStreamConsumer:
 
     def _on_message(self, ws, message: str) -> None:
         # 메시지 수신할 때마다 heartbeat 갱신 (60s TTL refresh)
-        _set_user_stream_health(True)
+        _set_user_stream_health(True, self.health_key)
         data = json.loads(message)
         event_type = data.get("e")
         # 2026-06-01 fix: endpoint_health_monitor 가 ORDER 이벤트 빈도 검사용 카운터 증가.
         # 12시간 동안 ORDER 이벤트 0건 + 활성 strategy >0 이면 Telegram critical 알림.
-        if event_type == "ORDER_TRADE_UPDATE":
+        if event_type == "ORDER_TRADE_UPDATE" and self.is_primary:   # 🔐 3a: 「이벤트가 안 온다」 감시 카운터는 주 계정만
             try:
                 from app.core.redis_client import get_redis_client
                 get_redis_client().incr("metrics:user_stream:order_events_total")
@@ -115,7 +133,7 @@ class BinanceUserStreamConsumer:
                 pass  # 카운터 실패해도 거래 흐름 영향 X
         db = SessionLocal()
         try:
-            service = StreamService(db)
+            service = StreamService(db, account_id=self.account_id, is_primary=self.is_primary)
             if event_type == "ORDER_TRADE_UPDATE":
                 service.handle_order_trade_update(data)
             elif event_type == "ACCOUNT_UPDATE":
@@ -140,8 +158,9 @@ class BinanceUserStreamConsumer:
         )
 
     def _on_close(self, ws, close_status_code, close_msg) -> None:
-        user_stream_connected.set(0)
-        _set_user_stream_health(False)
+        if self.health_key == HEALTH_KEY_USER_STREAM:   # 게이지는 주 계정 스트림만(서브 끊김이 주 계정 상태를 덮지 않게)
+            user_stream_connected.set(0)
+        _set_user_stream_health(False, self.health_key)
         # 🌟 2026-06-09: 다음 _on_open 시 = "✅ 복구됨" 알림 트리거용 flag
         self._was_disconnected = True
         logger.warning("Binance user stream closed code=%s msg=%s", close_status_code, close_msg)

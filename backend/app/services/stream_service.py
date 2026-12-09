@@ -30,8 +30,17 @@ def _trigger_realtime_reentry_async() -> None:
 
 
 class StreamService:
-    def __init__(self, db) -> None:
+    def __init__(self, db, *, account_id: int | None = None, is_primary: bool = True) -> None:
         self.db = db
+        # 서브계정 스트림(is_primary False)은 주 계정 공용 상태(마틴게일 재진입 카운터·실시간 재진입 트리거)를 건드리지 않는다.
+        self.is_primary = bool(is_primary)
+        # 🔐 다계정 3a (2026-12-09): 이 스트림이 어느 계정 것인지. None = 옛 동작(계정 조건 없음).
+        #   계정별 스트림에서는 다른 계정 전략에 체결·포지션을 붙이지 않는다.
+        self.account_id = account_id
+
+    def _other_account(self, strategy) -> bool:
+        return (self.account_id is not None and strategy is not None
+                and getattr(strategy, "exchange_account_id", None) != self.account_id)
 
     def handle_order_trade_update(self, payload: dict) -> None:
         user_stream_events_total.labels(event_type="ORDER_TRADE_UPDATE").inc()
@@ -52,6 +61,11 @@ class StreamService:
         #     이렇게 하면 같은 trade 가 여러 번 와도 두 번째 호출 delta=0 → skip. PARTIAL→FILLED
         #     흐름에서도 PARTIAL 시 차감한 만큼은 prev_executed_qty 에 기록되어 FILLED 차감 시
         #     중복되지 않음.
+        if self.account_id is not None and order.strategy_instance_id is not None:
+            _owner = self.db.get(StrategyInstance, order.strategy_instance_id)
+            if self._other_account(_owner):
+                logger.warning("[3a] 계정 #%s 스트림에 다른 계정 전략 #%s 의 주문 이벤트 — 무시", self.account_id, order.strategy_instance_id)
+                return
         prev_status = order.status
         prev_executed_qty = Decimal(str(order.executed_qty or 0))
         new_executed_qty = Decimal(str(mapped["executed_qty"] or "0"))
@@ -261,7 +275,7 @@ class StreamService:
                     # Fix: 익절 (realized_pnl > 0) 시 = 카운터 리셋!
                     try:
                         _final_pnl = float(strategy.realized_pnl or 0)
-                        if _final_pnl > 0:
+                        if _final_pnl > 0 and self.is_primary:   # 🔐 3a: 서브 청산이 주 계정 카운터를 지우지 않게
                             from app.workers.auto_bb_breakdown_worker import _reset_reentry_count
                             _reset_reentry_count(strategy.symbol, strategy.side)
                             logger.info(
@@ -277,6 +291,8 @@ class StreamService:
                     # 비동기 (thread!) = stream 처리 지연 X!
                     try:
                         import threading
+                        if not self.is_primary:   # 🔐 3a: 서브계정 청산은 주 계정 재진입 판단을 부르지 않는다
+                            raise RuntimeError("sub stream")
                         threading.Thread(
                             target=_trigger_realtime_reentry_async,
                             daemon=True,
@@ -464,6 +480,7 @@ class StreamService:
                         StrategyInstance.symbol == symbol,
                         StrategyInstance.side == position_side,
                         StrategyInstance.status.notin_(_CLOSED_STATUSES),
+                        *([StrategyInstance.exchange_account_id == self.account_id] if self.account_id is not None else []),
                     )
                     .order_by(StrategyInstance.id.desc())
                     .limit(1)
