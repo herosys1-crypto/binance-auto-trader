@@ -74,6 +74,10 @@ class PreflightCheckFailed(Exception):
     """
     pass
 
+class _CopySkipGate(Exception):
+    """👥 3b: 복제 진입은 부모가 통과한 관문을 다시 재지 않는다(내부 신호용)."""
+
+
 class ExecutionService:
     def __init__(self, db, *, api_key: str, api_secret: str, is_testnet: bool = False) -> None:
         self.db = db
@@ -215,7 +219,9 @@ class ExecutionService:
         if AccountKillSwitchService(self.db).is_enabled(strategy.exchange_account_id):
             raise ValueError("Account kill-switch is enabled; new orders are blocked")
         _halt371.check_order(self.db, strategy, action="stage1", manual_action=_halt371.is_manual_action(origin))   # ⛔ Fix 371
-        if not _halt371.is_manual_action(origin):   # 🗓 가족별 하루 최대 진입 (2026-09-15) — 실제 1차 주문 직전, 자기 자신 제외
+        # 👥 3b: 서브계정 복제 — 부모가 이미 하루 최대·변동률·지지선 관문을 통과했다. 문자열만으론 안 됨: 행이 실제 복제 자식이어야 한다.
+        _is_copy_entry = str(origin or "") == "copy" and getattr(strategy, "copy_parent_id", None) is not None
+        if not _halt371.is_manual_action(origin) and not _is_copy_entry:   # 🗓 가족별 하루 최대 진입 (2026-09-15) — 실제 1차 주문 직전, 자기 자신 제외
             from app.services.auto_family_registry import check_instance as _daily_check_si
             _daily_check_si(self.db, strategy, where="1차 주문")
         stage_plan = next((p for p in strategy.stage_plans if p.stage_no == 1), None)
@@ -232,6 +238,8 @@ class ExecutionService:
         #   ⚠️ 수동(`_quick_`)은 제외한다 — 사장님이 손으로 넣으신 것은 사장님 판단이다.
         # ═══════════════════════════════════════════════════════════════
         try:
+            if _is_copy_entry:   # 👥 3b: 다시 재면 부모만 들어가고 자식만 빠지는 어긋남이 생긴다
+                raise _CopySkipGate()
             from app.services.chg24_entry_gate import passes as _chg24_passes
             _tpl_name = None
             try:
@@ -244,6 +252,8 @@ class ExecutionService:
             _ok24, _why24 = _chg24_passes(
                 self.db, self.client, strategy.symbol, template_name=_tpl_name,
             )
+        except _CopySkipGate:
+            _ok24, _why24 = True, "복제(부모 통과)"
         except Exception as _ge:      # 게이트 자체가 깨져도 매매를 막지 않는다
             logger.warning("[Fix310] 게이트 오류 → 통과: %s", _ge)
             _ok24, _why24 = True, "게이트 오류 (fail-open)"
@@ -277,10 +287,14 @@ class ExecutionService:
         #   🚨 여기(1단계)에만 건다. `trigger_next_stage` 에 걸면 사다리가 멈춘다.
         # ═══════════════════════════════════════════════════════════════
         try:
+            if _is_copy_entry:
+                raise _CopySkipGate()
             from app.services.support_score import evaluate as _sup_eval
             _oks, _whys, _ds = _sup_eval(
                 self.db, self.client, strategy.symbol, strategy.side,
             )
+        except _CopySkipGate:
+            _oks, _whys = True, ""
         except Exception as _se:      # 게이트가 깨져도 매매를 막지 않는다
             logger.warning("[Fix327] 게이트 오류 → 통과: %s", _se)
             _oks, _whys = True, "게이트 오류 (fail-open)"
@@ -327,6 +341,12 @@ class ExecutionService:
                     event_payload={"strategy_id": strategy_id, "stage_no": 1, "amount": str(add_m), "error": str(e)},
                 ))
                 self.db.commit()
+        # 👥 다계정 3b: 주 계정 자동 1차 주문이 나간 뒤 서브계정 복제(스위치 copy_orders_mode=on 일 때만 · 실패는 부모에 영향 없음)
+        try:
+            from app.services.copy_orders import spawn_copies
+            spawn_copies(self.db, strategy, origin=origin)
+        except Exception as _cpe:  # noqa: BLE001
+            logger.warning("[3b] 복제 호출 실패 strategy=%s: %s", strategy_id, type(_cpe).__name__)
         return order
 
     def trigger_next_stage(

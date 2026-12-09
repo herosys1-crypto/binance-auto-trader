@@ -147,7 +147,8 @@ def _close_expired(db, max_hold_hours: float, keys: dict | None = None) -> int:
             if not keys:
                 logger.warning("[bb_mid] Fix287 #%s 계정 키 없음 → 청산 건너뜀", si.id)
                 continue
-            ExecutionService(db, **keys).emergency_close_position(
+            from app.services.copy_orders import row_keys   # 👥 3b: 복제 자식이면 그 계정 키
+            ExecutionService(db, **row_keys(db, si, keys)).emergency_close_position(
                 si.id, quantity=Decimal(str(qty)))
             si.last_error_message = (
                 f"[Fix287] 최대 보유 {max_hold_hours:g}시간 초과 청산 ({SPEC})")

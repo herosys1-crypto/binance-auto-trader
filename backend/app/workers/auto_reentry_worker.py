@@ -68,6 +68,7 @@ def run_auto_reentry_once(decrypt_text: Callable[[str], str]) -> None:
                 StrategyInstance.status == "REENTRY_READY",
                 StrategyInstance.reentry_ready.is_(True),
                 StrategyInstance.is_archived.is_(False),  # 2026-05-06 C-full
+                StrategyInstance.copy_parent_id.is_(None),   # 👥 3b: 복제 자식은 스스로 재진입하지 않음(부모 재진입이 다시 복제됨)
                 StrategyTemplate.reentry_policy == "auto",
             )
         ).all()

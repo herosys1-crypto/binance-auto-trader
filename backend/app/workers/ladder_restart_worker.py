@@ -154,6 +154,7 @@ def run_ladder_restart_once() -> dict:
                   StrategyInstance.strategy_template_id == StrategyTemplate.id)
             .where(StrategyInstance.is_archived.is_(False))
             .where(StrategyInstance.status.in_(list(TERMINAL_STATUSES)))
+            .where(StrategyInstance.copy_parent_id.is_(None))   # 👥 3b: 복제 자식은 재시작 안 함(부모 재시작이 다시 복제됨)
             .where(StrategyInstance.stopped_at >= cutoff)
             .where(StrategyTemplate.trigger_mode == "OBV_REVERSE")
         ).all()
@@ -229,6 +230,7 @@ def run_ladder_restart_once() -> dict:
                 .where(StrategyInstance.side == si.side)
                 .where(StrategyInstance.status.in_(list(ACTIVE_LIKE)))
                 .where(StrategyInstance.is_archived.is_(False))
+                .where(StrategyInstance.copy_parent_id.is_(None))   # 👥 3b: 남은 복제 자식이 주 계정 재시작을 막지 않게
                 .limit(1)
             ).scalar_one_or_none()
             if dup is not None:

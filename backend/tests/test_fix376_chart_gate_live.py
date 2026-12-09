@@ -223,6 +223,10 @@ def test_only_one_place_constructs_strategy_instances():
             s = line.strip()
             if "StrategyInstance(" in s and not s.startswith("#") and "isinstance" not in s and "select(" not in s:
                 hits.append(f"{p.relative_to(APP).as_posix()}:{n}")
+    # 👥 3b: 복제 자식은 게이트를 통과해 1차 주문까지 낸 부모를 그대로 복사한다(copy_orders.build_child 한 곳만 허용)
+    copy_hits = [h for h in hits if h.startswith("services/copy_orders.py:")]
+    assert len(copy_hits) == 1, copy_hits
+    hits = [h for h in hits if h not in copy_hits]
     assert hits == ["services/strategy_service.py:" + hits[0].split(":")[1]] and len(hits) == 1, hits
 
 

@@ -266,6 +266,7 @@ def run_auto_add_margin() -> dict:
             .join(StrategyTemplate, StrategyInstance.strategy_template_id == StrategyTemplate.id)
             .where(StrategyInstance.status.in_(list(ACTIVE_LIKE)))
             .where(StrategyInstance.is_archived.is_(False))   # Fix 158
+            .where(StrategyInstance.copy_parent_id.is_(None))   # 👥 3b: 주 계정 키로 증거금 — 복제 자식 제외
             .where(StrategyInstance.current_stage >= 2)  # 2단계 이상!
         ).all()
 

@@ -106,7 +106,8 @@ def _closed_rows(db: Any, since: datetime) -> list:
                              ST.total_capital.label("designed_capital"),
                              SI.id.label("sid"), SI.symbol.label("symbol"), SI.side.label("side"))
                       .join(ST, ST.id == SI.strategy_template_id)
-                      .where(SI.status.in_(tuple(TERMINAL_STATUSES)), closed_at >= since)).all()
+                      .where(SI.status.in_(tuple(TERMINAL_STATUSES)), closed_at >= since,
+                             SI.copy_parent_id.is_(None))).all()   # 👥 3b: 복제 자식 손익은 주 계정 차단기에 안 넣음(계정별 손실 한도가 맡음)
 
 
 def _cap_pair(row: Any) -> tuple[Any, Any]:

@@ -196,6 +196,10 @@ def test_creation_wiring_pins():
     for p in list((APP / "workers").glob("*.py")) + list((APP / "services").glob("*.py")):
         if p.name == "strategy_service.py":
             continue
+        if p.name == "copy_orders.py":   # 👥 3b 복제 자식 = 이미 판정된 부모 행을 칼럼째 복사(가족 표식 entry_profile·entry_origin 포함) — 새 판정 경로 아님
+            from app.services.copy_orders import _SKIP
+            assert "entry_profile" not in _SKIP and "entry_origin" not in _SKIP
+            continue
         assert not re.search(r"(?<![\w.])StrategyInstance\(", p.read_text(encoding="utf-8")), p.name
     # 표식 컬럼 + 마이그레이션 + 응답 스키마
     model = (APP / "models" / "strategy_instance.py").read_text(encoding="utf-8")

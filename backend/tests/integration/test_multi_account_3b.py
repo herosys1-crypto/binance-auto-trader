@@ -1,0 +1,220 @@
+"""👥 다계정 3b — 복제 주문 · 주 계정 집계에서 자식 제외 · 부모 종료 따라 닫기.
+
+불변식:
+  C1 스위치 off(기본) = 자식 0 — 주 계정 동작 변화 없음
+  C2 자식 수 ≤ 대상 계정 수, (부모, 계정) 자식은 하나뿐 — 두 번 불러도 늘지 않음
+  C3 자식 자본 = 부모 자본 × 비율(소수 2자리 내림) ≤ 부모 자본 × 비율 상한
+  C4 한 계정 실패가 부모·다른 계정을 막지 않음 (실패 = FAILED + COPY_ORDER_FAILED)
+  C5 자식은 주 계정용 집계(동시 보유·하루 최대·손실 차단기)에 안 들어감
+  C6 부모가 끝나고 여유 시간이 지난 열린 자식은 그 계정 키로 닫힘
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+import app.core.crypto as crypto
+from app.models.risk_event import RiskEvent
+from app.models.strategy_instance import StrategyInstance
+from app.models.strategy_stage_plan import StrategyStagePlan
+from app.models.system_setting import SystemSetting
+from app.services import copy_orders as CO
+
+
+@pytest.fixture(autouse=True)
+def _fake_decrypt(monkeypatch):
+    monkeypatch.setattr(crypto, "decrypt_text", lambda v: v.split(":", 1)[1] if isinstance(v, str) and ":" in v else v)
+
+
+class _Svc:
+    """가짜 ExecutionService — 어느 키로 무엇을 불렀는지 기록."""
+    calls: list = []
+    fail_keys: set = set()
+
+    def __init__(self, keys):
+        self.keys = keys
+
+        class _C:
+            def cancel_all_orders(self, symbol):
+                return None
+        self.client = _C()
+
+    def start_stage1(self, sid, origin):
+        if self.keys["api_key"] in _Svc.fail_keys:
+            raise RuntimeError("insufficient")
+        _Svc.calls.append(("stage1", self.keys["api_key"], sid, origin))
+
+    def emergency_close_position(self, sid, quantity, purpose="auto"):
+        _Svc.calls.append(("close", self.keys["api_key"], sid, purpose))
+
+
+@pytest.fixture(autouse=True)
+def _reset_svc():
+    _Svc.calls, _Svc.fail_keys = [], set()
+
+
+def _setup(db, make_user, make_exchange_account, make_strategy, *, ratios=(Decimal("0.5"), Decimal("1.0")), mode="on"):
+    u = make_user()
+    main = make_exchange_account(user=u, api_key_enc="enc:MAIN", is_testnet=False)
+    subs = [make_exchange_account(user=u, api_key_enc=f"enc:SUB{i}", is_testnet=False, copy_enabled=True,
+                                  copy_capital_ratio=r) for i, r in enumerate(ratios)]
+    parent = make_strategy(user=u, exchange_account=main, symbol_str="CPYUSDT", side="SHORT", status="STAGE1_OPEN",
+                           total_capital=Decimal("100"), entry_origin="pumpflip")
+    db.add(StrategyStagePlan(strategy_instance_id=parent.id, stage_no=1, side="SHORT", trigger_mode="IMMEDIATE",
+                             planned_capital=Decimal("100"), planned_qty=Decimal("33.3"), additional_margin_usdt=Decimal("10")))
+    if mode is not None:
+        db.add(SystemSetting(key=CO.MODE_KEY, value=mode))
+    db.commit()
+    db.refresh(parent)
+    return main, subs, parent
+
+
+def _children(db, parent):
+    return db.execute(select(StrategyInstance).where(StrategyInstance.copy_parent_id == parent.id)
+                      .order_by(StrategyInstance.exchange_account_id)).scalars().all()
+
+
+@pytest.mark.parametrize("mode", [None, "off", "OFF ", "maybe", ""])
+def test_c1_off_means_no_children(db_session, make_user, make_exchange_account, make_strategy, mode):
+    _m, _s, parent = _setup(db_session, make_user, make_exchange_account, make_strategy, mode=mode)
+    assert CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc) == []
+    assert _children(db_session, parent) == [] and _Svc.calls == []
+
+
+def test_c2_c3_spawn_scaled_children_with_own_keys(db_session, make_user, make_exchange_account, make_strategy):
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    res = CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    assert [r["ok"] for r in res] == [True, True]
+    kids = _children(db_session, parent)
+    assert [k.exchange_account_id for k in kids] == [subs[0].id, subs[1].id]
+    assert [k.total_capital for k in kids] == [Decimal("50.00"), Decimal("100.00")]
+    assert all(k.symbol == "CPYUSDT" and k.side == "SHORT" and k.entry_origin == "pumpflip" for k in kids)
+    plan0 = kids[0].stage_plans[0]
+    assert plan0.planned_capital == Decimal("50.00") and plan0.planned_qty == Decimal("16.65") and plan0.additional_margin_usdt == Decimal("5.00")
+    assert [(c[1], c[3]) for c in _Svc.calls] == [("SUB0", "copy"), ("SUB1", "copy")]   # 각자 계정 키 · origin copy
+    # C2: 다시 불러도 자식이 늘지 않음
+    again = CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    assert [r["why"] for r in again] == ["already", "already"] and len(_children(db_session, parent)) == 2
+
+
+def test_c4_one_account_failure_isolated(db_session, make_user, make_exchange_account, make_strategy):
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    _Svc.fail_keys = {"SUB0"}
+    res = CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    assert [r["ok"] for r in res] == [False, True]
+    kids = _children(db_session, parent)
+    assert kids[0].status == "FAILED" and kids[1].status != "FAILED"
+    ev = db_session.execute(select(RiskEvent).where(RiskEvent.event_type == "COPY_ORDER_FAILED")).scalars().all()
+    assert len(ev) == 1 and "MAIN" not in (ev[0].message or "") and "SUB0" not in (ev[0].message or "")   # 키 미기록
+    db_session.refresh(parent)
+    assert parent.status == "STAGE1_OPEN"
+
+
+def test_not_eligible_parents(db_session, make_user, make_exchange_account, make_strategy):
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    assert CO.spawn_copies(db_session, parent, origin="manual", make_service=_Svc) == []      # 사람이 누름
+    assert CO.spawn_copies(db_session, parent, origin="copy", make_service=_Svc) == []        # 자식의 진입
+    parent.entry_origin = "manual_modal"                                                      # 사람이 만든 전략(모달)
+    db_session.commit()
+    assert CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc) == []
+    sub_parent = make_strategy(exchange_account=subs[0], symbol_str="CPYUSDT", side="LONG")   # 주 계정 아님
+    assert CO.spawn_copies(db_session, sub_parent, origin="auto", make_service=_Svc) == []
+    assert _children(db_session, parent) == []
+
+
+def test_ratio_above_max_and_ks_excluded(db_session, make_user, make_exchange_account, make_strategy):
+    from app.models.account_kill_switch import AccountKillSwitch
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy,
+                                ratios=(Decimal("1.5"), Decimal("0.3")))   # 1.5 > 상한 1.0
+    db_session.add(AccountKillSwitch(exchange_account_id=subs[1].id, is_enabled=True))
+    db_session.commit()
+    assert CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc) == []
+
+
+def test_c5_children_not_in_primary_counts(db_session, make_user, make_exchange_account, make_strategy):
+    from app.services.position_limit import count_active_positions
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    before = count_active_positions(db_session)
+    CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    for k in _children(db_session, parent):
+        k.status = "STAGE1_OPEN"
+    db_session.commit()
+    assert count_active_positions(db_session) == before
+    from app.services.family_loss_breaker import _closed_rows
+    for k in _children(db_session, parent):
+        k.status, k.stopped_at, k.realized_pnl = "STOPPED", datetime.now(timezone.utc), Decimal("-50")
+    db_session.commit()
+    ids = {r.sid for r in _closed_rows(db_session, datetime.now(timezone.utc) - timedelta(days=1))}
+    assert not ids & {k.id for k in _children(db_session, parent)}
+
+
+def test_c6_mirror_close_after_grace(db_session, make_user, make_exchange_account, make_strategy):
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    for k in _children(db_session, parent):
+        k.status = "STAGE1_OPEN"
+    now = datetime.now(timezone.utc)
+    parent.status, parent.stopped_at = "STOPPED", now - timedelta(seconds=30)
+    db_session.commit()
+    _Svc.calls = []
+    assert CO.mirror_close_once(db_session, now=now, make_service=_Svc)["closed"] == 0    # 여유 시간 안 = 자식 엔진에 맡김
+    out = CO.mirror_close_once(db_session, now=now + timedelta(seconds=CO.MIRROR_GRACE_SECONDS), make_service=_Svc)
+    assert out["closed"] == 2
+    assert sorted(c[1] for c in _Svc.calls if c[0] == "close") == ["SUB0", "SUB1"]       # 각자 계정 키
+
+
+def test_row_keys_for_child(db_session, make_user, make_exchange_account, make_strategy):
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    k = _children(db_session, parent)[0]
+    assert CO.row_keys(db_session, parent, {"api_key": "MAIN"}) == {"api_key": "MAIN"}
+    assert CO.row_keys(db_session, k, {"api_key": "MAIN"})["api_key"] == "SUB0"
+
+
+def test_execution_service_hook_and_gate_skip_wired():
+    src = open("app/services/execution_service.py", encoding="utf-8").read()
+    assert "spawn_copies(self.db, strategy, origin=origin)" in src
+    assert src.count("raise _CopySkipGate()") == 2 and "and not _is_copy_entry:" in src
+
+
+def test_failed_not_overwritten_after_fill(db_session, make_user, make_exchange_account, make_strategy):
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy, ratios=(Decimal("0.5"),))
+
+    class _FillThenFail(_Svc):
+        def start_stage1(self, sid, origin):
+            c = db_session.get(StrategyInstance, sid)
+            c.status, c.current_stage, c.current_position_qty = "STAGE1_OPEN", 1, Decimal("5")
+            db_session.commit()
+            raise RuntimeError("tp placement failed")
+    CO.spawn_copies(db_session, parent, origin="auto", make_service=_FillThenFail)
+    k = _children(db_session, parent)[0]
+    assert k.status == "STAGE1_OPEN"      # 체결된 자식은 FAILED 로 덮지 않는다
+    assert db_session.execute(select(RiskEvent).where(RiskEvent.event_type == "COPY_ORDER_FAILED")).scalars().first() is not None
+
+
+def test_copy_origin_string_alone_does_not_skip_gates():
+    src = open("app/services/execution_service.py", encoding="utf-8").read()
+    assert '_is_copy_entry = str(origin or "") == "copy" and getattr(strategy, "copy_parent_id", None) is not None' in src
+
+
+def test_deleted_parent_child_stays_excluded_and_is_closed(db_session, make_user, make_exchange_account, make_strategy):
+    from app.services.position_limit import count_active_positions
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy, ratios=(Decimal("0.5"),))
+    CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    k = _children(db_session, parent)[0]
+    k.status = "STAGE1_OPEN"
+    db_session.commit()
+    before = count_active_positions(db_session)
+    pid, kid = parent.id, k.id
+    for sp in list(parent.stage_plans):
+        db_session.delete(sp)
+    db_session.delete(parent)
+    db_session.commit()
+    k = db_session.get(StrategyInstance, kid)
+    assert k.copy_parent_id == pid                                  # 표시가 남는다(FK SET NULL 없음)
+    assert count_active_positions(db_session) == before - 1         # 부모만 빠지고 자식은 여전히 제외
+    _Svc.calls = []
+    assert CO.mirror_close_once(db_session, make_service=_Svc)["closed"] == 1   # 부모 없음 = 따라 닫음

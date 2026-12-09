@@ -93,6 +93,7 @@ def _active_family(db, symbol: str | None = None, side: str | None = None) -> li
         .where(StrategyTemplate.strategy_type == R.STRATEGY_TYPE)
         .where(StrategyInstance.status.in_(tuple(ACTIVE_LIKE)))
         .where(StrategyInstance.is_archived.is_(False))
+        .where(StrategyInstance.copy_parent_id.is_(None))   # 👥 3b: 가족 판단·전환 청산은 주 계정만 — 자식은 부모 종료를 따라 닫힘(copy_orders.mirror_close_once)
     )
     if symbol:
         q = q.where(StrategyInstance.symbol == symbol)

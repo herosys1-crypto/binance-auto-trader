@@ -141,7 +141,8 @@ def test_gate_wiring_create_and_stage1():
     i_daily = ex.find("_daily_check_si(self.db, strategy")
     i_plan = ex.find("stage_plan = next(")
     assert 0 < i_halt < i_daily < i_plan
-    assert "if not _halt371.is_manual_action(origin):" in ex[i_halt:i_daily]   # 사람 버튼은 막지 않는다
+    assert "if not _halt371.is_manual_action(origin) and not _is_copy_entry:" in ex[i_halt:i_daily]   # 사람 버튼은 막지 않는다 · 👥 3b 복제 자식은 부모가 이미 셈
+    assert 'getattr(strategy, "copy_parent_id", None) is not None' in ex[i_halt:i_daily]   # copy 문자열만으론 건너뛰지 못함
 
 
 def test_ui_labels_wired():

@@ -221,7 +221,7 @@ def count_today(db, key: str, *, exclude_id: int | None = None, now: datetime | 
         rows = db.execute(
             select(SI.id, SI.entry_origin, SI.current_stage, SI.status, SI.is_archived, SI.created_at, T.strategy_type, T.name)
             .join(T, T.id == SI.strategy_template_id, isouter=True)
-            .where(SI.created_at >= kst_day_start(now))
+            .where(SI.created_at >= kst_day_start(now), SI.copy_parent_id.is_(None))   # 👥 3b: 복제 자식은 하루 최대에 안 셈
         ).all()
         n = 0
         for sid, origin, stage, status, archived, created, stype, tname in rows:

@@ -1039,6 +1039,7 @@ def run_realtime_reentry() -> dict:
                   StrategyInstance.strategy_template_id == StrategyTemplate.id)
             .where(StrategyInstance.stopped_at >= cutoff_24h)
             .where(StrategyInstance.status.in_(list(TERMINAL_STATUSES)))
+            .where(StrategyInstance.copy_parent_id.is_(None))   # 👥 3b: 서브계정 복제 자식은 주 계정 재진입 후보 아님
             # ═══════════════════════════════════════════════════════════
             # 🚨 Fix 297 (2026-09-02 사장님 「손실일때 청산하고 모니터링 대기하고
             #   진입이 없었어」): 화이트리스트가 **주력 전략을 통째로 빼고 있었다.**

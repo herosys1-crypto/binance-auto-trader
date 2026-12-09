@@ -133,6 +133,7 @@ def active_positions_query(side: str | None = None, scope: str = SCOPE_ALL):
     q = select(func.count(StrategyInstance.id)).where(
         StrategyInstance.status.in_(list(ACTIVE_LIKE)),
         StrategyInstance.is_archived.is_(False),
+        StrategyInstance.copy_parent_id.is_(None),   # 👥 3b: 동시 보유 상한 = 주 계정 신호 수(복제 자식은 부모와 같은 신호)
     )
     if side:
         q = q.where(StrategyInstance.side == side)

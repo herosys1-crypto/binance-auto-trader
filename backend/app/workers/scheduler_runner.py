@@ -366,6 +366,11 @@ def start_scheduler() -> None:
     # = 매 1분 = NULL field + Position 불일치 등 = 자동 감지!
     # = 30분 dedup + Telegram 즉시 알림!
     scheduler.add_job(guarded_job("silent_bug_detector", 50, run_silent_bug_detector_once), trigger=IntervalTrigger(minutes=1), id="silent_bug_detector", replace_existing=True, max_instances=1, coalesce=True)
+    # 👥 다계정 3b (2026-12-09): 부모가 끝난 복제 자식을 그 계정 키로 따라 닫음 — 자식이 없으면 조회 1번뿐
+    def _copy_mirror_job():
+        from app.services.copy_orders import run_mirror_close_once
+        return run_mirror_close_once()
+    scheduler.add_job(guarded_job("copy_mirror_close", 50, _copy_mirror_job), trigger=IntervalTrigger(minutes=1), id="copy_mirror_close", replace_existing=True, max_instances=1, coalesce=True)
     # 🌟 2026-06-11 v46 Phase 3 worker 3: user_intent_validator (= 사장님 옵션 vs 실제 적용 검증!)
     scheduler.add_job(guarded_job("user_intent_validator", 60, run_user_intent_validator_once), trigger=IntervalTrigger(minutes=5), id="user_intent_validator", replace_existing=True, max_instances=1, coalesce=True)
     # 🌟 2026-06-11 v47 Phase 3 worker 4: edit_mode_validator (= 「수정 모드」 누적 사상 자동 검증!)

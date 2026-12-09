@@ -768,6 +768,7 @@ def run_success_pyramiding() -> dict:
             .where(StrategyInstance.current_position_qty.isnot(None))
             .where(StrategyInstance.current_position_qty != 0)
             .where(StrategyInstance.is_archived.is_(False))   # Fix 158
+            .where(StrategyInstance.copy_parent_id.is_(None))   # 👥 3b: 주 계정 키로 추가 주문 — 복제 자식 제외
             .where(StrategyInstance.current_stage >= 1)
             # ═══════════════════════════════════════════════════════════
             # 🚨 Fix 213 (2026-08-30): 볼밴 분할(split_entry)은 **제외**한다.
@@ -1106,10 +1107,11 @@ def run_success_pyramiding() -> dict:
             try:
                 from app.services.execution_service import ExecutionService
                 from app.core.crypto import decrypt_text as _dt
+                # 👥 3b: 정렬 없는 「첫 실계정」(Fix 529 가 놓친 별칭 조회) → **그 행의 계정**. 서브계정 전략엔 서브 키로(3a 가드와 일치).
                 from app.models.exchange_account import ExchangeAccount as _EA
-                _acc = db.execute(
-                    select(_EA).where(_EA.is_testnet.is_(False)).where(_EA.is_active.is_(True))
-                ).scalars().first()
+                _acc = db.get(_EA, si.exchange_account_id)
+                if _acc is not None and not _acc.is_active:
+                    _acc = None
                 if _acc is None:
                     skipped += 1
                     _bump("no_mainnet_account")
@@ -1119,7 +1121,7 @@ def run_success_pyramiding() -> dict:
                     db,
                     api_key=_dt(_acc.api_key_enc),
                     api_secret=_dt(_acc.api_secret_enc),
-                    is_testnet=False,
+                    is_testnet=bool(_acc.is_testnet),
                 )
                 # 🚨 Fix 269 (2026-09-01): 추가가 **손절 금액**을 키우지 않게 한다.
                 #
