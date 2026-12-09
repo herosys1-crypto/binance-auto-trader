@@ -38,7 +38,9 @@ LEVERAGE = 2
 S_MODE, S_MARGIN, S_MAXC, S_LOSS = "pumpflip_mode", "pumpflip_margin_usdt", "pumpflip_max_concurrent", "pumpflip_loss_breaker_usdt"
 MAXC_DEFAULT = 3            # 사장님 12/02 「3번으로」 — 160일 재생 동시 보유 최대 2 · 3 이면 놓치는 진입 0 · 최악 동시 손실 ≈ 증거금 × 1.5
 MARGIN_MAX = 15000.0        # 사장님 12/02 「최대 15000까지」 — 이보다 크면 거절(오타 방지)
-TP_START_ROI = 25.0          # 사장님 「+25%부터 수익을 실현」 (인스턴스 TP1)
+TP_START_ROI = 35.0          # 사장님 12/09 「TP1 35 + 고점 대비 15%p 되돌림에 청산으로 만들어줘 이전략은 이렇게 만들어줘」 (옛 25 = 「+25%부터 수익을 실현」) · 설정 S_TP1 이 우선
+TRAIL_RETRACE = 15.0         # 같은 지시 — TP 첫 익절 뒤 고점 ROI 대비 15%p 되돌리면 잔량 청산(엔진 기본 5) · 설정 S_TRAIL 이 우선
+S_TP1, S_TRAIL = "pumpflip_tp1_roi", "pumpflip_trailing_retrace_pct"   # 급등 정점 실주문 가족 공통(4H·4hx) · 새 인스턴스에만
 TEMPLATE_TPS = (10, 15, 20, 25, 30)   # 사장님 수동 전략 템플릿과 같은 사다리 (TP1 이 25 로 옮겨지면 25/30/35/40/45 …)
 MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판정 종가에서 이만큼 넘게 움직였으면 쫓지 않는다(손익 기준 유지)
 SIDES = ("SHORT", "LONG", "BOTH")
@@ -127,6 +129,10 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
                      "Claude가 정함 — 4H 와 같은 3 · 180일 재생 동시 3 초과로 건너뛴 진입 8번"),
     FAM_4HX.s_sides: ("SHORT", "실주문 방향 SHORT | LONG | BOTH (그림자 기록은 늘 양방향)",
                       "Claude가 정함 — 재생에서 LONG 뒤 반기 ≈0 · 바꾸기는 사장님"),
+    S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 4H·4hx 새 인스턴스에만 (열린 포지션은 그대로)",
+            "사장님 12/09 「TP1 35 + 고점 대비 15%p 되돌림에 청산으로 만들어줘」"),
+    S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 4H·4hx 새 인스턴스에만",
+              "사장님 12/09 같은 지시 (엔진 기본 5)"),
 }
 
 
@@ -166,6 +172,17 @@ def live_params(db, fam: LiveFam = FAM_4H) -> dict:
         why.append(f"{fam.s_loss} 없음")
     p["ok"], p["why"] = not why, " · ".join(why)
     return p
+
+
+def exit_params(db) -> tuple[float, float]:
+    """(TP1 ROI%, 트레일 되돌림 %p) — 설정 키가 범위 안이면 그 값, 없음·이상하면 사장님 지시 기본(35, 15)."""
+    def _rng(key, lo, hi, default):
+        try:
+            v = float(_s(db, key))
+        except Exception:  # noqa: BLE001 — 없음·이상·조회 실패 = 사장님 지시 기본
+            return default
+        return v if v == v and lo <= v <= hi else default
+    return _rng(S_TP1, 5.0, 300.0, TP_START_ROI), _rng(S_TRAIL, 1.0, 50.0, TRAIL_RETRACE)
 
 
 def order_numbers(ev: dict) -> dict:
@@ -303,8 +320,9 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     except Exception as e:  # noqa: BLE001
         db.rollback()
         return False, f"생성 오류: {e}"
+    tp1_roi, trail = exit_params(db)
     tags = {"force_sl_enabled_override": True, "force_sl_roi_override": Decimal(str(nums["sl_roi"])),
-            "tp1_pct_override": Decimal(str(TP_START_ROI)), "entry_signal": fam.signal,
+            "tp1_pct_override": Decimal(str(tp1_roi)), "trailing_retrace_pct": Decimal(str(trail)), "entry_signal": fam.signal,
             "entry_signal_meta": {"fix": fam.fix, "fam": fam.key, "side": nums["side"], "entry_ref": float(ev["price"]), "sl": float(ev["sl"]),
                                   "tp": float(ev["tp"]), "sig_t": ev.get("sig_t"), "entry_t": ev.get("t"), "opened_at": now.isoformat()}}
     if not _tag(db, si, tags):
@@ -316,5 +334,5 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     if res == "stopped":
         return False, f"#{si.id} 1단계 시작 실패 → 주문 없이 멈춤: {why}"
     logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 = 인스턴스 사다리 TP1 %s%s", fam.fix, si.id, symbol,
-                   nums["side"], p["margin"], nums["sl_roi"], TP_START_ROI, "" if res == "started" else f" · 🚨 확인 필요: {why}")
+                   nums["side"], p["margin"], nums["sl_roi"], f"{tp1_roi:g} · 되돌림 {trail:g}%p", "" if res == "started" else f" · 🚨 확인 필요: {why}")
     return True, f"#{si.id}" + ("" if res == "started" else f" (🚨 1단계 주문 확인 필요: {why})")

@@ -337,6 +337,11 @@ def _external_panels() -> list[Panel]:
                       ref="services/pump_flip_live.py (MARGIN_MAX)"),
             # 가족 7일 손실 한도(pumpflip_loss_breaker_usdt)는 관제실이 모든 가족에 자동으로 붙이는 칸을 쓴다 (중복 금지)
             _ctl_from(S, "pumpflip_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
+            # 12/09 사장님 「TP1 35 + 고점 대비 15%p 되돌림」 — 4H·4hx 공통 · 새 인스턴스에만
+            _ctl_from(S, "pumpflip_tp1_roi", "첫 익절 TP1 ROI% (4H·4hx 공통 · 새 진입부터)", "num", lo=5, hi=300,
+                      ref="services/pump_flip_live.py (exit_params)"),
+            _ctl_from(S, "pumpflip_trailing_retrace_pct", "첫 익절 뒤 고점 대비 되돌림 청산 %p (4H·4hx 공통)", "num", lo=1, hi=50,
+                      ref="services/pump_flip_live.py (exit_params)"),
         ) if c is not None)
         out.append(Panel(fam="pumpflip", label="급등 정점 SHORT · 돌파 LONG 4시간 (Fix 498·501)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip", every="15분"))

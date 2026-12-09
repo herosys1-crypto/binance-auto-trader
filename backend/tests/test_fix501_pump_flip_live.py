@@ -61,7 +61,7 @@ def test_template_uses_instance_ladder():
     assert [kw[f"tp{n}_percent"] for n in range(1, 6)] == [Decimal(str(v)) for v in (10, 15, 20, 25, 30)]
     assert all(kw[f"tp{n}_qty_ratio"] == Decimal("25") for n in range(1, 5))
     assert "tp6_percent" not in kw and kw["strategy_type"] == "pump_flip"
-    assert L.TP_START_ROI == 25.0
+    assert L.TP_START_ROI == 35.0 and L.TRAIL_RETRACE == 15.0   # 사장님 12/09 「TP1 35 + 고점 대비 15%p 되돌림」
 
 
 class FakeSI(SimpleNamespace):
@@ -122,7 +122,8 @@ def test_open_live_creates_and_tags(monkeypatch):
     kw = created[0]
     assert kw["entry_origin"] == "auto_pumpflip" and kw["leverage_override"] == 2 and kw["exchange_account_id"] == 3
     si = created_si[-1]
-    assert si.tp1_pct_override == Decimal("25.0") and si.force_sl_roi_override == Decimal("40.0") and si.force_sl_enabled_override
+    assert si.tp1_pct_override == Decimal("35.0") and si.force_sl_roi_override == Decimal("40.0") and si.force_sl_enabled_override
+    assert si.trailing_retrace_pct == Decimal("15.0")
     assert si.entry_signal == "pumpflip" and "hold_until" not in si.entry_signal_meta
 
 
@@ -192,3 +193,21 @@ def test_fix503_defaults_three():
         R._setting = orig
     wl = AC.whitelist()
     assert wl["daily_max_pumpflip"].default == "3" and wl["daily_max_pds"].default == "1"
+
+
+@pytest.mark.parametrize("tp1,trail,exp", [
+    (None, None, (35.0, 15.0)), ("40", "20", (40.0, 20.0)), ("abc", "", (35.0, 15.0)),
+    ("0", "0", (35.0, 15.0)), ("301", "51", (35.0, 15.0)), ("nan", "inf", (35.0, 15.0)), ("5", "1", (5.0, 1.0)),
+])
+def test_exit_params_settings_and_defaults(monkeypatch, tp1, trail, exp):
+    """12/09 사장님 지시 기본(35·15) · 설정 키가 범위(TP1 5~300 · 되돌림 1~50) 안이면 그 값 · 이상하면 기본."""
+    vals = {L.S_TP1: tp1, L.S_TRAIL: trail}
+    monkeypatch.setattr(L, "_s", lambda db, k: vals.get(k))
+    assert L.exit_params(object()) == exp
+
+
+def test_exit_params_lookup_error_is_default(monkeypatch):
+    def boom(db, k):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(L, "_s", boom)
+    assert L.exit_params(object()) == (35.0, 15.0)
