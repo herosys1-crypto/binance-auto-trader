@@ -47,7 +47,7 @@ def test_4hx_open_tags_own_family(monkeypatch):
     assert created[0]["entry_origin"] == "auto_pumpflip4hx" and len("auto_pumpflip4hx") <= 20
     si = created_si[-1]
     assert si.entry_signal == "pumpflip4hx" and si.entry_signal_meta["fam"] == "pumpflip4hx" and si.entry_signal_meta["fix"] == "Fix526"
-    assert si.force_sl_roi_override == Decimal("40.0") and si.tp1_pct_override == Decimal("35.0") and si.trailing_retrace_pct == Decimal("15.0")
+    assert si.force_sl_roi_override == Decimal("40.0") and si.tp1_pct_override == Decimal("25.0") and si.trailing_retrace_pct == Decimal("5.0")
     kw = L.template_kwargs("XUSDT", "SHORT", 100, NOW, F)
     assert kw["strategy_type"] == "pump_flip4hx" and kw["name"].startswith("PUMPFLIP4HX_XUSDT_SHORT_") and len(kw["name"]) <= 120
 

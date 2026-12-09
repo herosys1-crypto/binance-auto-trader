@@ -61,7 +61,7 @@ def test_template_uses_instance_ladder():
     assert [kw[f"tp{n}_percent"] for n in range(1, 6)] == [Decimal(str(v)) for v in (10, 15, 20, 25, 30)]
     assert all(kw[f"tp{n}_qty_ratio"] == Decimal("25") for n in range(1, 5))
     assert "tp6_percent" not in kw and kw["strategy_type"] == "pump_flip"
-    assert L.TP_START_ROI == 35.0 and L.TRAIL_RETRACE == 15.0   # 사장님 12/09 「TP1 35 + 고점 대비 15%p 되돌림」
+    assert L.TP_START_ROI == 25.0 and L.TRAIL_RETRACE == 5.0   # 기본 = 지금 그대로 · 35·15 는 설정 키로(사장님 12/09 「차후에 진행여부를 정하자」)
 
 
 class FakeSI(SimpleNamespace):
@@ -122,8 +122,8 @@ def test_open_live_creates_and_tags(monkeypatch):
     kw = created[0]
     assert kw["entry_origin"] == "auto_pumpflip" and kw["leverage_override"] == 2 and kw["exchange_account_id"] == 3
     si = created_si[-1]
-    assert si.tp1_pct_override == Decimal("35.0") and si.force_sl_roi_override == Decimal("40.0") and si.force_sl_enabled_override
-    assert si.trailing_retrace_pct == Decimal("15.0")
+    assert si.tp1_pct_override == Decimal("25.0") and si.force_sl_roi_override == Decimal("40.0") and si.force_sl_enabled_override
+    assert si.trailing_retrace_pct == Decimal("5.0")
     assert si.entry_signal == "pumpflip" and "hold_until" not in si.entry_signal_meta
 
 
@@ -196,11 +196,11 @@ def test_fix503_defaults_three():
 
 
 @pytest.mark.parametrize("tp1,trail,exp", [
-    (None, None, (35.0, 15.0)), ("40", "20", (40.0, 20.0)), ("abc", "", (35.0, 15.0)),
-    ("0", "0", (35.0, 15.0)), ("301", "51", (35.0, 15.0)), ("nan", "inf", (35.0, 15.0)), ("5", "1", (5.0, 1.0)),
+    (None, None, (25.0, 5.0)), ("35", "15", (35.0, 15.0)), ("abc", "", (25.0, 5.0)),
+    ("0", "0", (25.0, 5.0)), ("301", "51", (25.0, 5.0)), ("nan", "inf", (25.0, 5.0)), ("5", "1", (5.0, 1.0)),
 ])
 def test_exit_params_settings_and_defaults(monkeypatch, tp1, trail, exp):
-    """12/09 사장님 지시 기본(35·15) · 설정 키가 범위(TP1 5~300 · 되돌림 1~50) 안이면 그 값 · 이상하면 기본."""
+    """기본 = 지금 그대로(25·5) · 설정 키가 범위(TP1 5~300 · 되돌림 1~50) 안이면 그 값(사장님이 35·15 로 켤 수 있음) · 이상하면 기본."""
     vals = {L.S_TP1: tp1, L.S_TRAIL: trail}
     monkeypatch.setattr(L, "_s", lambda db, k: vals.get(k))
     assert L.exit_params(object()) == exp
@@ -210,4 +210,4 @@ def test_exit_params_lookup_error_is_default(monkeypatch):
     def boom(db, k):
         raise RuntimeError("db down")
     monkeypatch.setattr(L, "_s", boom)
-    assert L.exit_params(object()) == (35.0, 15.0)
+    assert L.exit_params(object()) == (25.0, 5.0)

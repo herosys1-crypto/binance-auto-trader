@@ -38,8 +38,10 @@ LEVERAGE = 2
 S_MODE, S_MARGIN, S_MAXC, S_LOSS = "pumpflip_mode", "pumpflip_margin_usdt", "pumpflip_max_concurrent", "pumpflip_loss_breaker_usdt"
 MAXC_DEFAULT = 3            # 사장님 12/02 「3번으로」 — 160일 재생 동시 보유 최대 2 · 3 이면 놓치는 진입 0 · 최악 동시 손실 ≈ 증거금 × 1.5
 MARGIN_MAX = 15000.0        # 사장님 12/02 「최대 15000까지」 — 이보다 크면 거절(오타 방지)
-TP_START_ROI = 35.0          # 사장님 12/09 「TP1 35 + 고점 대비 15%p 되돌림에 청산으로 만들어줘 이전략은 이렇게 만들어줘」 (옛 25 = 「+25%부터 수익을 실현」) · 설정 S_TP1 이 우선
-TRAIL_RETRACE = 15.0         # 같은 지시 — TP 첫 익절 뒤 고점 ROI 대비 15%p 되돌리면 잔량 청산(엔진 기본 5) · 설정 S_TRAIL 이 우선
+TP_START_ROI = 25.0          # 사장님 「+25%부터 수익을 실현」 (인스턴스 TP1) · 설정 S_TP1 이 우선
+TRAIL_RETRACE = 5.0          # 첫 익절 뒤 고점 ROI 대비 되돌림 청산 %p = 엔진 기본 5 그대로 · 설정 S_TRAIL 이 우선
+# 12/09 사장님 「TP1 35 + 고점 대비 15%p 되돌림에 청산으로 만들어줘」 → 이어서 「기존상태로 … 개발을 해두고 차후에 진행여부를 정하자」:
+#   기본은 지금 그대로(25·5). 35·15 로 바꾸려면 관제실에서 pumpflip_tp1_roi=35 · pumpflip_trailing_retrace_pct=15 (사장님 결정)
 S_TP1, S_TRAIL = "pumpflip_tp1_roi", "pumpflip_trailing_retrace_pct"   # 급등 정점 실주문 가족 공통(4H·4hx) · 새 인스턴스에만
 TEMPLATE_TPS = (10, 15, 20, 25, 30)   # 사장님 수동 전략 템플릿과 같은 사다리 (TP1 이 25 로 옮겨지면 25/30/35/40/45 …)
 MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판정 종가에서 이만큼 넘게 움직였으면 쫓지 않는다(손익 기준 유지)
@@ -130,9 +132,9 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     FAM_4HX.s_sides: ("SHORT", "실주문 방향 SHORT | LONG | BOTH (그림자 기록은 늘 양방향)",
                       "Claude가 정함 — 재생에서 LONG 뒤 반기 ≈0 · 바꾸기는 사장님"),
     S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 4H·4hx 새 인스턴스에만 (열린 포지션은 그대로)",
-            "사장님 12/09 「TP1 35 + 고점 대비 15%p 되돌림에 청산으로 만들어줘」"),
+            "기본 25 = 지금 그대로 · 후보 35(사장님 12/09 「차후에 진행여부를 정하자」)"),
     S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 4H·4hx 새 인스턴스에만",
-              "사장님 12/09 같은 지시 (엔진 기본 5)"),
+              "기본 5 = 엔진 기본 그대로 · 후보 15(사장님 12/09 「차후에 진행여부를 정하자」)"),
 }
 
 
@@ -175,11 +177,11 @@ def live_params(db, fam: LiveFam = FAM_4H) -> dict:
 
 
 def exit_params(db) -> tuple[float, float]:
-    """(TP1 ROI%, 트레일 되돌림 %p) — 설정 키가 범위 안이면 그 값, 없음·이상하면 사장님 지시 기본(35, 15)."""
+    """(TP1 ROI%, 트레일 되돌림 %p) — 설정 키가 범위 안이면 그 값, 없음·이상하면 지금 그대로(25, 5)."""
     def _rng(key, lo, hi, default):
         try:
             v = float(_s(db, key))
-        except Exception:  # noqa: BLE001 — 없음·이상·조회 실패 = 사장님 지시 기본
+        except Exception:  # noqa: BLE001 — 없음·이상·조회 실패 = 지금 그대로(25·5)
             return default
         return v if v == v and lo <= v <= hi else default
     return _rng(S_TP1, 5.0, 300.0, TP_START_ROI), _rng(S_TRAIL, 1.0, 50.0, TRAIL_RETRACE)
