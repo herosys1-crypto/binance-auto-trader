@@ -64,6 +64,38 @@ async function deleteStrategy(id) {
   } catch (err) { toast('보관 처리 실패: ' + err.message, 'error'); }
 }
 
+// 👥 Fix 541 (2026-12-13 사장님 「다시 따라 넣기 버튼 개발해줘」): 거절된 서브계정 복제를 사람이 눌러 다시 넣는다.
+const _copyRetryBusy = new Set();
+async function retryCopy(id) {
+  if (_copyRetryBusy.has(id)) return;
+  _copyRetryBusy.add(id);
+  try {
+    let c;
+    try {
+      c = await api(`/strategies/${id}/copy-retry`);
+    } catch (e) { toast('넣지 않았습니다: ' + e.message, 'error'); return; }
+    const w = c.worse_pct === null ? null : Number(c.worse_pct);
+    const gap = w === null ? '' : w > 0 ? ` (주 계정보다 ${w.toFixed(2)}% 불리)` : ` (주 계정보다 ${Math.abs(w).toFixed(2)}% 유리)`;
+    const ok = confirm(
+      `👥 다시 따라 넣기 — 계정 #${c.account_id}\n\n` +
+      `${c.symbol} ${c.side} · 레버리지 ${c.leverage}배\n` +
+      `증거금 ${c.capital} USDT · 약 ${c.est_qty}개 · 시장가\n\n` +
+      `현재가 ${c.mark_price}${gap}\n` +
+      `주 계정 #${c.parent_id} 진입가 ${c.parent_avg_price || '-'}\n\n` +
+      `✓ 이 계정에 같은 포지션·미체결 주문이 없는 것을 확인했습니다.\n` +
+      `✓ 손절·익절 %는 주 계정과 같고, 이 계정의 진입가로 계산됩니다.\n` +
+      `✓ 주 계정이 끝나면 함께 닫힙니다.\n\n` +
+      `실제 주문이 나갑니다. 진행할까요?`);
+    if (!ok) return;
+    try {
+      const r = await api(`/strategies/${id}/copy-retry`, { method: 'POST', body: { expected_capital: c.capital } });
+      toast('👥 ' + r.message, 'success');
+    } catch (e) { toast(e.message, 'error'); }
+    refreshStrategies();
+    if (typeof loadBalance === 'function') loadBalance();
+  } finally { _copyRetryBusy.delete(id); }
+}
+
 // 2026-05-04 v2 (사용자 요청): 「▶ 다음 단계」 = 시장가 즉시 진입.
 // 이전엔 LIMIT @ trigger_price 라 자동 워커와 동일 — 수동의 의미가 없었음.
 // 이제: planned_capital 로 현재가 시장가 즉시 체결. is_triggered=True 마킹.

@@ -95,12 +95,25 @@ def build_child(parent: Any, *, account_id: int, ratio: Decimal, capital: Decima
     child.current_stage = 0
     for p in sorted(parent.stage_plans or [], key=lambda x: x.stage_no):
         sp = StrategyStagePlan(**{k: getattr(p, k) for k in _PLAN_COPY})
-        # 금액 칸은 0.01 내림 — 각 내림의 합 ≤ 합의 내림 = copy_capital 과 같은 규칙 → Σ 계획 자본 ≤ 자식 총자본(부모 계획 합 ≤ 부모 자본일 때)
-        sp.planned_capital = _scale(p.planned_capital, ratio, "0.01") or Decimal("0")
-        sp.planned_qty = _floor_step(_scale(p.planned_qty, ratio, "0.00000001"), step_size)   # Fix 540
-        sp.additional_margin_usdt = _scale(p.additional_margin_usdt, ratio, "0.01")
+        _scale_plan(sp, p, ratio, step_size)
         child.stage_plans.append(sp)
     return child
+
+
+def _scale_plan(sp: Any, p: Any, ratio: Decimal, step_size: Any) -> None:
+    # 금액 칸은 0.01 내림 — 각 내림의 합 ≤ 합의 내림 = copy_capital 과 같은 규칙 → Σ 계획 자본 ≤ 자식 총자본(부모 계획 합 ≤ 부모 자본일 때)
+    sp.planned_capital = _scale(p.planned_capital, ratio, "0.01") or Decimal("0")
+    sp.planned_qty = _floor_step(_scale(p.planned_qty, ratio, "0.00000001"), step_size)   # Fix 540
+    sp.additional_margin_usdt = _scale(p.additional_margin_usdt, ratio, "0.01")
+
+
+def scale_plans(child: Any, parent: Any, *, ratio: Decimal, step_size: Any) -> None:
+    """이미 있는 자식의 단계 계획을 지금 비율로 다시 맞춘다(Fix 541). 부모에 없는 단계가 있으면 ValueError."""
+    src = {p.stage_no: p for p in parent.stage_plans or []}
+    for sp in child.stage_plans or []:
+        if sp.stage_no not in src:
+            raise ValueError(f"주 계정에 없는 단계 {sp.stage_no}")
+        _scale_plan(sp, src[sp.stage_no], ratio, step_size)
 
 
 def _keys_for(db: Any, account_id: int) -> dict:
@@ -157,6 +170,19 @@ def eligible_parent(db: Any, parent: Any, origin: str) -> bool:
         return False
 
 
+def current_targets(db: Any) -> list:
+    """지금 복제 대상 계정·비율 — 처음 복제와 다시 따라 넣기(Fix 541)가 같은 판정을 쓴다."""
+    from sqlalchemy import select
+    from app.models.exchange_account import ExchangeAccount
+    from app.services.account_kill_switch_service import AccountKillSwitchService
+    from app.services.copy_accounts import copy_targets, ratio_max
+    from app.services.primary_account import primary_account
+    accounts = db.execute(select(ExchangeAccount).order_by(ExchangeAccount.id.asc())).scalars().all()
+    ks = AccountKillSwitchService(db)
+    return copy_targets(primary_account(db), accounts, max_ratio=ratio_max(db),
+                        kill_switch_on=lambda aid: bool(ks.is_enabled(aid)))
+
+
 def _safe_reason(e: BaseException) -> str:
     """외부 전송용 사유 — 예외 원문은 싣지 않는다(요청 본문·키가 섞일 수 있음). 종류 + 거래소 오류 번호만. 원문은 DB 이벤트에."""
     from app.integrations.binance.client import BinanceAPIError
@@ -174,7 +200,7 @@ def _alert_failures(db: Any, parent: Any, fails: list[tuple[int, int | None, str
         NotificationService(db).send_system_alert(
             title=f"👥 서브계정 따라 하기 실패 — 주 계정 #{parent.id} {parent.symbol} {parent.side}",
             body="주 계정은 진입했지만 아래 서브계정은 주문이 실패했습니다.\n" + "\n".join(lines)
-                 + "\n바이낸스 앱에서 그 계정 포지션이 없는지 확인해 주세요. 자동으로 다시 넣지 않습니다.")
+                 + "\n바이낸스 앱에서 그 계정 포지션이 없는지 확인해 주세요. 자동으로 다시 넣지 않습니다 — 넣으려면 전략 목록의 「👥 다시 따라 넣기」를 눌러 주세요.")
     except Exception as e:  # noqa: BLE001
         logger.warning("[3b] 복제 실패 알림 실패 parent=%s: %s", getattr(parent, "id", "?"), type(e).__name__)
 
@@ -186,15 +212,9 @@ def spawn_copies(db: Any, parent: Any, *, origin: str, make_service=None, force_
         if not eligible_parent(db, parent, origin):
             return out
         from sqlalchemy import select
-        from app.models.exchange_account import ExchangeAccount
         from app.models.strategy_instance import StrategyInstance
-        from app.services.account_kill_switch_service import AccountKillSwitchService
-        from app.services.copy_accounts import copy_capital, copy_targets, ratio_max
-        from app.services.primary_account import primary_account
-        accounts = db.execute(select(ExchangeAccount).order_by(ExchangeAccount.id.asc())).scalars().all()
-        ks = AccountKillSwitchService(db)
-        targets = copy_targets(primary_account(db), accounts, max_ratio=ratio_max(db),
-                               kill_switch_on=lambda aid: bool(ks.is_enabled(aid)))
+        from app.services.copy_accounts import copy_capital
+        targets = current_targets(db)
     except Exception as e:  # noqa: BLE001
         logger.warning("[3b] 복제 대상 판정 실패 parent=%s: %s", getattr(parent, "id", "?"), type(e).__name__)
         return out
@@ -339,7 +359,7 @@ def stuck_children_once(db: Any, *, now=None) -> dict:
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=stuck_minutes(db))
     rows = db.execute(select(SI).where(SI.copy_parent_id.is_not(None), SI.status == "WAITING", SI.is_archived.is_(False),
-                                       SI.created_at <= cutoff)).scalars().all()
+                                       SI.created_at <= cutoff, SI.updated_at <= cutoff)).scalars().all()   # updated_at: 방금 다시 넣는 중(Fix 541)인 행 제외
     for c in rows:
         if int(c.current_stage or 0) != 0 or (c.current_position_qty or 0):
             continue

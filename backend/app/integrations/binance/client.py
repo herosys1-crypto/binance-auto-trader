@@ -864,6 +864,11 @@ class BinanceClient:
             params["symbol"] = symbol
         return self._request("GET", "/fapi/v1/openOrders", params=params, signed=True)
 
+    def list_all_orders(self, *, symbol: str, start_time: int, limit: int = 1000) -> list[dict[str, Any]]:
+        """주문 기록(체결·취소 포함, weight 5). 거래소 규칙: 조회 기간 7일 이내."""
+        return self._request("GET", "/fapi/v1/allOrders",
+                             params={"symbol": symbol, "startTime": int(start_time), "limit": limit}, signed=True)
+
     # ------------------------------------------------------------------
     # User data stream
     # ------------------------------------------------------------------

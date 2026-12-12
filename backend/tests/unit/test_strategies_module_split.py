@@ -49,17 +49,18 @@ class TestStrategiesModuleSplit:
             assert isinstance(mod.router, APIRouter), f"{mod.__name__}.router 가 APIRouter 가 아님"
 
     def test_aggregate_router_has_all_endpoints(self):
-        """__init__.py 의 통합 router 가 4 submodule 의 모든 endpoint 포함."""
+        """__init__.py 의 통합 router 가 submodule 의 모든 endpoint 포함."""
         from app.api.v1.strategies import router
         from app.api.v1.strategies.calculate import router as c
         from app.api.v1.strategies.crud import router as cr
         from app.api.v1.strategies.control import router as ct
         from app.api.v1.strategies.lifecycle import router as lc
+        from app.api.v1.strategies.copy_retry import router as rt   # Fix 541
 
-        expected_total = sum(len(r.routes) for r in [c, cr, ct, lc])
+        expected_total = sum(len(r.routes) for r in [c, cr, ct, lc, rt])
         actual_total = len(router.routes)
         assert actual_total == expected_total, (
-            f"통합 router endpoint 수 ({actual_total}) ≠ 4 submodule 합계 ({expected_total})"
+            f"통합 router endpoint 수 ({actual_total}) ≠ submodule 합계 ({expected_total})"
         )
 
     def test_backward_compat_imports(self):

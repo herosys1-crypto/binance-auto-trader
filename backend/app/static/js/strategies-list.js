@@ -876,6 +876,11 @@ async function refreshStrategies() {
             </div>
           </div>`;
       }
+      // 👥 Fix 541: 주문이 거절된 서브계정 복제 — 주 계정이 1단계 그대로 보유 중일 때만 「다시 따라 넣기」 (최종 판정은 서버)
+      if (s.copy_parent_id && !s.is_archived && neverEntered && ['FAILED', 'STOPPED'].includes((s.status || '').toUpperCase())
+          && data.some(p => p.id === s.copy_parent_id && (p.status || '').toUpperCase() === 'STAGE1_OPEN')) {
+        stopBtn = `<button onclick="event.stopPropagation(); retryCopy(${s.id})" class="btn-success btn text-xs" style="${btnStyle};margin-bottom:2px" title="거절된 서브계정 주문을 다시 넣기 — 누르면 포지션·미체결 주문을 먼저 확인하고 금액을 보여 줍니다">👥 다시 따라 넣기</button>` + stopBtn;
+      }
       const startPx = s.start_price && Number(s.start_price) > 0
         ? `<span class="text-yellow-400" title="운영자가 입력한 1단계 LIMIT 가격">${fmtNum(s.start_price)}</span>`
         : '<span class="text-slate-500">-</span>';

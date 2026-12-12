@@ -79,3 +79,15 @@ def test_p5_child_qty_is_multiple_of_step(q, r, step):
     s = Decimal(step)
     assert sp.planned_qty % s == 0 and Decimal("0") <= sp.planned_qty <= q * r
     assert q * r - sp.planned_qty < s + Decimal("0.00000001")
+
+
+@given(st.lists(st.tuples(money, st.one_of(st.none(), money), st.one_of(st.none(), money)), min_size=1, max_size=4), ratio, ratio,
+       st.sampled_from([None, "1", "0.1", "0.001"]))
+def test_p6_rescale_equals_fresh_child(caps, r_old, r_new, step):
+    """Fix 541: 옛 비율로 만든 자식을 지금 비율로 다시 맞추면 = 지금 비율로 새로 만든 자식 (비율이 겹쳐 곱해지지 않음)."""
+    parent = _parent(caps)
+    old = CO.build_child(parent, account_id=5, ratio=r_old, capital=Decimal("1"), step_size=step)
+    CO.scale_plans(old, parent, ratio=r_new, step_size=step)
+    new = CO.build_child(parent, account_id=5, ratio=r_new, capital=Decimal("1"), step_size=step)
+    for a, b in zip(old.stage_plans, new.stage_plans, strict=True):
+        assert (a.planned_capital, a.planned_qty, a.additional_margin_usdt) == (b.planned_capital, b.planned_qty, b.additional_margin_usdt)

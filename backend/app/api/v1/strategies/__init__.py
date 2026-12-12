@@ -26,6 +26,7 @@ from app.api.v1.strategies.calculate import router as _calculate_router
 from app.api.v1.strategies.crud import router as _crud_router
 from app.api.v1.strategies.control import router as _control_router
 from app.api.v1.strategies.lifecycle import router as _lifecycle_router
+from app.api.v1.strategies.copy_retry import router as _copy_retry_router
 
 # 통합 router — app.api.router 가 import 하는 단일 진입점.
 # 각 submodule 이 prefix="/strategies" 를 이미 가지므로 추가 prefix 없이 include.
@@ -34,6 +35,7 @@ router.include_router(_calculate_router)
 router.include_router(_crud_router)
 router.include_router(_control_router)
 router.include_router(_lifecycle_router)
+router.include_router(_copy_retry_router)
 
 
 # ============================================================================
