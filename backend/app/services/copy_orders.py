@@ -10,7 +10,9 @@
   · 자식 자본 = copy_capital(부모 total_capital, 비율) — None 이면 그 계정 건너뜀. 단계 계획의 계획 자본·계획 수량·추가 증거금도 같은 비율.
   · 계정마다 독립 — 한 계정 실패(행 생성·키·주문)가 부모·다른 계정을 막지 않는다. 실패는 자식 FAILED + RiskEvent COPY_ORDER_FAILED.
   · 같은 부모·같은 계정 자식은 하나뿐(DB 유일 색인 uq_strategy_copy_parent_account) — 이미 있으면 건너뜀.
-  · 키 원문은 로그·이벤트에 남기지 않는다.
+  · 계획 수량은 심볼 수량 단위(step_size)로 내림 — 비율을 곱한 값(예 13135 × 0.5 = 6567.5)을 그대로 내면 거래소가 -1111 로 거절한다(Fix 540).
+  · 부모 1차가 시장가였으면 자식도 시장가(Fix 540) — 지정가로 내면 부모만 들어가고 자식은 안 체결될 수 있다.
+  · 실패는 텔레그램 한 통으로도 알린다(Fix 540). 키 원문은 로그·이벤트에 남기지 않는다.
 """
 from __future__ import annotations
 
@@ -58,7 +60,26 @@ def _scale(v: Any, ratio: Decimal, places: str) -> Decimal | None:
     return d.quantize(Decimal(places), rounding=ROUND_DOWN)
 
 
-def build_child(parent: Any, *, account_id: int, ratio: Decimal, capital: Decimal):
+def _floor_step(v: Any, step: Any) -> Decimal | None:
+    """수량을 거래소 수량 단위로 내림. 단위를 모르면 0.001 (ExecutionService._floor_qty_to_step 과 같은 기본값)."""
+    if v is None:
+        return None
+    try:
+        s = Decimal(str(step)) if step is not None else Decimal("0")
+    except Exception:  # noqa: BLE001
+        s = Decimal("0")
+    if not s.is_finite() or s <= 0:
+        s = Decimal("0.001")
+    return (Decimal(str(v)) // s) * s
+
+
+def _step_size(db: Any, symbol: str) -> Any:
+    from sqlalchemy import select
+    from app.models.symbol import Symbol
+    return db.execute(select(Symbol.step_size).where(Symbol.symbol == symbol)).scalars().first()
+
+
+def build_child(parent: Any, *, account_id: int, ratio: Decimal, capital: Decimal, step_size: Any = None):
     """부모에서 자식 전략 행(+단계 계획)을 만든다 — DB 에 넣지 않는다(순수)."""
     from app.models.strategy_instance import StrategyInstance
     from app.models.strategy_stage_plan import StrategyStagePlan
@@ -76,7 +97,7 @@ def build_child(parent: Any, *, account_id: int, ratio: Decimal, capital: Decima
         sp = StrategyStagePlan(**{k: getattr(p, k) for k in _PLAN_COPY})
         # 금액 칸은 0.01 내림 — 각 내림의 합 ≤ 합의 내림 = copy_capital 과 같은 규칙 → Σ 계획 자본 ≤ 자식 총자본(부모 계획 합 ≤ 부모 자본일 때)
         sp.planned_capital = _scale(p.planned_capital, ratio, "0.01") or Decimal("0")
-        sp.planned_qty = _scale(p.planned_qty, ratio, "0.00000001")
+        sp.planned_qty = _floor_step(_scale(p.planned_qty, ratio, "0.00000001"), step_size)   # Fix 540
         sp.additional_margin_usdt = _scale(p.additional_margin_usdt, ratio, "0.01")
         child.stage_plans.append(sp)
     return child
@@ -136,7 +157,29 @@ def eligible_parent(db: Any, parent: Any, origin: str) -> bool:
         return False
 
 
-def spawn_copies(db: Any, parent: Any, *, origin: str, make_service=None) -> list[dict]:
+def _safe_reason(e: BaseException) -> str:
+    """외부 전송용 사유 — 예외 원문은 싣지 않는다(요청 본문·키가 섞일 수 있음). 종류 + 거래소 오류 번호만. 원문은 DB 이벤트에."""
+    from app.integrations.binance.client import BinanceAPIError
+    code = e.code if isinstance(e, BinanceAPIError) and isinstance(e.code, int) else None
+    return type(e).__name__ + (f" (거래소 오류 번호 {code})" if code is not None else "")
+
+
+def _alert_failures(db: Any, parent: Any, fails: list[tuple[int, int | None, str]]) -> None:
+    """실패한 계정들을 텔레그램 한 통으로 — 모든 계정 주문을 시도한 뒤에만 부른다(전송이 느려도 주문을 늦추지 않게)."""
+    if not fails:
+        return
+    try:
+        from app.services.notification_service import NotificationService
+        lines = [f"계정 #{a}" + (f" (전략 #{c})" if c else "") + f": {why}" for a, c, why in fails]
+        NotificationService(db).send_system_alert(
+            title=f"👥 서브계정 따라 하기 실패 — 주 계정 #{parent.id} {parent.symbol} {parent.side}",
+            body="주 계정은 진입했지만 아래 서브계정은 주문이 실패했습니다.\n" + "\n".join(lines)
+                 + "\n바이낸스 앱에서 그 계정 포지션이 없는지 확인해 주세요. 자동으로 다시 넣지 않습니다.")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[3b] 복제 실패 알림 실패 parent=%s: %s", getattr(parent, "id", "?"), type(e).__name__)
+
+
+def spawn_copies(db: Any, parent: Any, *, origin: str, make_service=None, force_market: bool = False) -> list[dict]:
     """부모 1차 주문 뒤 부른다. 반환 = 계정별 결과 [{account_id, child_id, ok, why}]. 예외를 밖으로 던지지 않는다."""
     out: list[dict] = []
     try:
@@ -160,6 +203,7 @@ def spawn_copies(db: Any, parent: Any, *, origin: str, make_service=None) -> lis
 
         def make_service(keys: dict):
             return ExecutionService(db, **keys)
+    fails: list[tuple[int, int | None, str]] = []
     for t in targets:
         child_id = None
         try:
@@ -172,19 +216,23 @@ def spawn_copies(db: Any, parent: Any, *, origin: str, make_service=None) -> lis
             cap = copy_capital(parent.total_capital, t.ratio)
             if cap is None:
                 out.append({"account_id": t.account_id, "child_id": None, "ok": False, "why": "capital"})
+                fails.append((t.account_id, None, "따라 할 금액을 계산하지 못함(비율·자본 확인)"))
                 continue
-            child = build_child(parent, account_id=t.account_id, ratio=t.ratio, capital=cap)
+            child = build_child(parent, account_id=t.account_id, ratio=t.ratio, capital=cap,
+                                step_size=_step_size(db, parent.symbol))
             db.add(child)
             db.commit()
             child_id = child.id
             svc = make_service(_keys_for(db, t.account_id))
-            svc.start_stage1(child_id, origin=COPY_ORIGIN)
+            svc.start_stage1(child_id, origin=COPY_ORIGIN, force_market=force_market)
             logger.info("[3b] 복제 진입 parent=#%s → 계정 #%s child=#%s 자본 %s", parent.id, t.account_id, child_id, cap)
             out.append({"account_id": t.account_id, "child_id": child_id, "ok": True, "why": ""})
         except Exception as e:  # noqa: BLE001 — 한 계정 실패가 부모·다른 계정을 막지 않는다
             logger.warning("[3b] 복제 실패 parent=#%s 계정 #%s: %s", parent.id, t.account_id, type(e).__name__)
             _fail(db, parent, t.account_id, child_id, e)
+            fails.append((t.account_id, child_id, _safe_reason(e)))
             out.append({"account_id": t.account_id, "child_id": child_id, "ok": False, "why": type(e).__name__})
+    _alert_failures(db, parent, fails)
     return out
 
 

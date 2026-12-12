@@ -344,7 +344,8 @@ class ExecutionService:
         # 👥 다계정 3b: 주 계정 자동 1차 주문이 나간 뒤 서브계정 복제(스위치 copy_orders_mode=on 일 때만 · 실패는 부모에 영향 없음)
         try:
             from app.services.copy_orders import spawn_copies
-            spawn_copies(self.db, strategy, origin=origin)
+            # Fix 540: 부모가 실제로 낸 주문 종류를 따른다 — force_market 뿐 아니라 trigger_price 없이 시장가로 나간 경우도 포함
+            spawn_copies(self.db, strategy, origin=origin, force_market=(order.order_type == "MARKET"))
         except Exception as _cpe:  # noqa: BLE001
             logger.warning("[3b] 복제 호출 실패 strategy=%s: %s", strategy_id, type(_cpe).__name__)
         return order

@@ -69,3 +69,13 @@ def test_p4_plan_sum_never_exceeds_child_capital(caps, r):
         return
     child = CO.build_child(parent, account_id=5, ratio=r, capital=cap)
     assert sum(sp.planned_capital for sp in child.stage_plans) <= child.total_capital
+
+
+@given(st.decimals(min_value=Decimal("0"), max_value=Decimal("1000000"), places=3, allow_nan=False, allow_infinity=False), ratio,
+       st.sampled_from(["1", "0.1", "0.001", "10", "1.000000000000"]))
+def test_p5_child_qty_is_multiple_of_step(q, r, step):
+    """Fix 540: 자식 수량 = step_size 배수 · 부모 × 비율 이하 · 버린 양 < 한 단위(+8자리 내림)."""
+    sp = CO.build_child(_parent([(Decimal("10"), q, None)]), account_id=5, ratio=r, capital=Decimal("3"), step_size=Decimal(step)).stage_plans[0]
+    s = Decimal(step)
+    assert sp.planned_qty % s == 0 and Decimal("0") <= sp.planned_qty <= q * r
+    assert q * r - sp.planned_qty < s + Decimal("0.00000001")

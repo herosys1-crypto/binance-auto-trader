@@ -42,7 +42,7 @@ class _Svc:
                 return None
         self.client = _C()
 
-    def start_stage1(self, sid, origin):
+    def start_stage1(self, sid, origin, force_market=False):
         if self.keys["api_key"] in _Svc.fail_keys:
             raise RuntimeError("insufficient")
         _Svc.calls.append(("stage1", self.keys["api_key"], sid, origin))
@@ -176,7 +176,7 @@ def test_row_keys_for_child(db_session, make_user, make_exchange_account, make_s
 
 def test_execution_service_hook_and_gate_skip_wired():
     src = open("app/services/execution_service.py", encoding="utf-8").read()
-    assert "spawn_copies(self.db, strategy, origin=origin)" in src
+    assert 'spawn_copies(self.db, strategy, origin=origin, force_market=(order.order_type == "MARKET"))' in src
     assert src.count("raise _CopySkipGate()") == 2 and "and not _is_copy_entry:" in src
 
 
@@ -184,7 +184,7 @@ def test_failed_not_overwritten_after_fill(db_session, make_user, make_exchange_
     main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy, ratios=(Decimal("0.5"),))
 
     class _FillThenFail(_Svc):
-        def start_stage1(self, sid, origin):
+        def start_stage1(self, sid, origin, force_market=False):
             c = db_session.get(StrategyInstance, sid)
             c.status, c.current_stage, c.current_position_qty = "STAGE1_OPEN", 1, Decimal("5")
             db_session.commit()
@@ -257,3 +257,96 @@ def test_stuck_minutes_setting(db_session):
             row.value = v
         db_session.commit()
         assert CO.stuck_minutes(db_session) == exp
+
+
+# ── Fix 540 (2026-12-12): 수량 단위 내림 · 시장가 따라가기 · 실패 알림 ──
+@pytest.mark.parametrize("parent_qty,step,want", [
+    ("13135", "1", "6567"), ("522093", "1", "261046"), ("18274", "1", "9137"), ("33.3", "0.1", "16.6"), ("33.3", None, "16.65")])
+def test_fix540_child_qty_floored_to_step(db_session, make_user, make_exchange_account, make_strategy, parent_qty, step, want):
+    from app.models.symbol import Symbol
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy, ratios=(Decimal("0.5"),))
+    parent.stage_plans[0].planned_qty = Decimal(parent_qty)
+    sym = db_session.execute(select(Symbol).where(Symbol.symbol == "CPYUSDT")).scalars().first()
+    sym.step_size = Decimal(step) if step else None
+    db_session.commit()
+    CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    assert _children(db_session, parent)[0].stage_plans[0].planned_qty == Decimal(want)
+
+
+@pytest.mark.parametrize("fm", [True, False])
+def test_fix540_market_follows_parent(db_session, make_user, make_exchange_account, make_strategy, fm):
+    seen = []
+
+    class _Rec(_Svc):
+        def start_stage1(self, sid, origin, force_market=False):
+            seen.append(force_market)
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    CO.spawn_copies(db_session, parent, origin="auto", make_service=_Rec, force_market=fm)
+    assert seen == [fm, fm]
+
+
+def test_fix540_failure_alert_once_after_all_accounts(db_session, make_user, make_exchange_account, make_strategy, monkeypatch):
+    from app.services.notification_service import NotificationService
+    sent = []
+    monkeypatch.setattr(NotificationService, "send_system_alert",
+                        lambda self, *, title, body: sent.append((title, body, len(_Svc.calls))))
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    _Svc.fail_keys = {"SUB0"}
+    res = CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    assert [r["ok"] for r in res] == [False, True]
+    assert len(sent) == 1 and f"계정 #{subs[0].id}" in sent[0][1] and f"계정 #{subs[1].id}" not in sent[0][1]
+    assert sent[0][2] == 1 and "SUB0" not in sent[0][1]   # 다른 계정 주문 뒤에 전송 · 키 미기록
+    monkeypatch.setattr(NotificationService, "send_system_alert", lambda self, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    CO._alert_failures(db_session, parent, [(1, None, "e")])   # 전송 실패가 밖으로 안 나감
+
+
+def test_fix540_alert_has_no_raw_error_and_covers_capital(db_session, make_user, make_exchange_account, make_strategy, monkeypatch):
+    from app.services import copy_accounts
+    from app.services.notification_service import NotificationService
+    from app.integrations.binance.client import BinanceAPIError
+    assert CO._safe_reason(RuntimeError("x code=123456")) == "RuntimeError"
+    r = CO._safe_reason(BinanceAPIError("Binance API error: status=400, code=-1111, msg=x signature=SECRETXYZ", code=-1111))
+    assert "-1111" in r and "SECRETXYZ" not in r and "msg" not in r
+    sent = []
+    monkeypatch.setattr(NotificationService, "send_system_alert", lambda self, *, title, body: sent.append(body))
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy)
+    monkeypatch.setattr(copy_accounts, "copy_capital", lambda *_a, **_k: None)
+    res = CO.spawn_copies(db_session, parent, origin="auto", make_service=_Svc)
+    assert [x["why"] for x in res] == ["capital", "capital"] and len(sent) == 1 and "금액을 계산하지 못함" in sent[0]
+
+
+def test_fix540_real_service_child_market_payload(db_session, make_user, make_exchange_account, make_strategy, monkeypatch):
+    """진짜 ExecutionService 로 자식 1차 주문 본문을 본다 — 시장가 · 정수 수량(서버 12/12 ATUSDT 값)."""
+    from app.models.symbol import Symbol
+    from app.services.execution_service import ExecutionService
+    main, subs, parent = _setup(db_session, make_user, make_exchange_account, make_strategy, ratios=(Decimal("0.5"),))
+    parent.total_capital, parent.leverage = Decimal("1000"), 2
+    p = parent.stage_plans[0]
+    p.planned_capital, p.planned_qty, p.trigger_price = Decimal("1000"), Decimal("13135"), Decimal("0.15191")
+    p.additional_margin_usdt = None
+    db_session.execute(select(Symbol).where(Symbol.symbol == "CPYUSDT")).scalars().first().step_size = Decimal("1")
+    db_session.commit()
+    sent = []
+
+    class _Ad:
+        def place_order(self, payload):
+            sent.append(payload)
+            return {"orderId": len(sent), "status": "NEW"}
+    monkeypatch.setattr(ExecutionService, "_assert_symbol_allowed", lambda self, s: None)
+    monkeypatch.setattr(ExecutionService, "ensure_isolated_margin", lambda self, s: None)
+    monkeypatch.setattr(ExecutionService, "apply_leverage", lambda self, s: None)
+    monkeypatch.setattr(ExecutionService, "_preflight_entry_market_check", lambda self, *a, **k: None)
+    monkeypatch.setattr(ExecutionService, "_fetch_current_mark_price", lambda self, s: Decimal("0.15226"))
+
+    def _mk(keys):
+        svc = ExecutionService(db_session, **keys)
+        svc.execution_router = type("R", (), {"route_for_type": lambda self, t: _Ad()})()
+        return svc
+    for fm in (True, False):
+        for c in _children(db_session, parent):
+            c.copy_parent_id = None
+        db_session.commit()
+        res = CO.spawn_copies(db_session, parent, origin="auto", make_service=_mk, force_market=fm)
+        assert res and res[0]["ok"], res
+    assert [s["type"] for s in sent] == ["MARKET", "LIMIT"]
+    assert Decimal(sent[0]["quantity"]) == Decimal("6567") and Decimal(sent[1]["quantity"]) == Decimal("6567")
