@@ -1,0 +1,31 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>급등 정점 손절 차트 해부</title>
+<meta name="claude:search" content="급등 정점 4시간봉 전략이 손절된 사례를 종목별 4시간봉 차트로 보여 주는 페이지. 진입·손절 지점과 그 뒤 10일의 움직임을 보고, 방향과 기간으로 걸러 본다. 손절 뒤 재진입 규칙 비교표가 함께 있다.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191919);--ink:light-dark(#191919,#efefef);--sub:light-dark(#5c5c5c,#a5a5a5);--line:light-dark(#e3e3e3,#383838);--en:light-dark(#257de0,#338ced);--st:light-dark(#d9480f,#e76624);--cd:light-dark(#8a8a8a,#8a8a8a);--band:light-dark(#0a2540,#0a2540)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans KR",sans-serif;overflow-x:clip;word-break:keep-all}
+.w{max-width:1240px;margin:auto;padding:0 16px}header{background:var(--band);color:#fff;padding:36px 0 32px}h1{font-size:clamp(30px,5vw,46px);line-height:1.12;margin:0 0 14px;text-wrap:balance}header p{margin:0;max-width:68ch;color:#d5e3f0}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:18px;margin-top:26px}.kpi b{display:block;font-size:34px;line-height:1.1;color:#8fd3ff}.kpi span{font-size:14px;color:#d5e3f0}
+h2{font-size:24px;margin:34px 0 8px}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+.f{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}.f button{min-height:44px;padding:0 16px;border:1px solid var(--line);background:none;color:inherit;font:inherit;border-radius:8px;cursor:pointer}.f button[aria-pressed=true]{background:var(--ink);color:var(--bg)}:focus-visible{outline:2px solid var(--en);outline-offset:2px}
+#g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:30px 26px;margin-bottom:50px}article h3{margin:0;font-size:18px}article p{margin:2px 0 6px;font-size:14px;color:var(--sub)}svg{width:100%;height:230px;display:block;touch-action:pan-y}text{font:13px "IBM Plex Sans KR",sans-serif;fill:var(--sub)}
+#t{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:6px;display:none;z-index:9}.key{font-size:14px;color:var(--sub)}.key i{display:inline-block;width:11px;height:11px;border-radius:50%;margin:0 5px 0 12px}
+</style></head><body><header><div class="w"><h1>__TITLE__</h1><p>__LEAD__</p><div class="kpi">__KPI__</div></div></header>
+<main class="w">__BODY__
+<h2>종목별 차트</h2><p class="key"><i style="background:var(--en);margin-left:0"></i>진입 <i style="background:var(--st)"></i>손절 · 4시간봉 · 진입 6일 전부터 손절 10일 뒤까지 · 채운 봉은 하락, 빈 봉은 상승 · 시각은 한국 시간</p>
+<div class="f" id="f"></div><div id="g"></div></main><div id="t"></div>
+<script>{
+const D=__DATA__,g=document.getElementById('g'),tip=document.getElementById('t'),F=[['전체',()=>1],['SHORT 손절',c=>c.d=='SHORT'],['LONG 손절',c=>c.d=='LONG'],['최근 6개월',c=>c.p=='new'],['앞 기간',c=>c.p=='old']];
+const n=v=>v==null?'-':(v>0?'+':'')+v+'%',kt=t=>new Date(t+324e5).toISOString().slice(5,16).replace('T',' ');
+function draw(svg){const c=D[svg.dataset.i],W=svg.clientWidth,H=230,R=58,B=20;if(!W)return;const k=c.k,hi=Math.max(...k.map(x=>x[2])),lo=Math.min(...k.map(x=>x[3])),L=Math.log(hi)-Math.log(lo)||1,y=v=>8+(H-B-16)*(Math.log(hi)-Math.log(v))/L,st=(W-R)/k.length,x=i=>st*(i+.5),at=t=>{let i=k.findIndex(q=>q[0]+144e5>=t);return i<0?k.length-1:i};
+let s='';k.forEach((q,i)=>{const a=y(Math.max(q[1],q[4])),b=y(Math.min(q[1],q[4])),u=q[4]>=q[1];s+=`<path d="M${x(i)} ${y(q[2])}V${a}M${x(i)} ${b}V${y(q[3])}" stroke="var(--cd)"/><rect x="${x(i)-st*.34}" y="${a}" width="${st*.68}" height="${Math.max(1,b-a)}" fill="${u?'var(--bg)':'var(--cd)'}" stroke="var(--cd)"/>`});
+const ye=y(c.e),ys=y(c.sl);let le=ye+4,ls=ys+4;if(Math.abs(le-ls)<15){const m=(le+ls)/2;ls=ys<ye?m-8:m+8;le=ys<ye?m+8:m-8}
+[[ye,le,'en','진입',at(c.T)],[ys,ls,'st','손절',at(c.o)]].forEach(([p,l,v,w,i])=>{s+=`<path d="M0 ${p}H${W-R}" stroke="var(--${v})" stroke-width="1"/><text x="${W-R+5}" y="${l}">${w}</text><circle cx="${x(i)}" cy="${p}" r="6" fill="var(--${v})" stroke="var(--bg)" stroke-width="2"/>`});
+s+=`<text x="0" y="${H-4}">${kt(k[0][0]).slice(0,5)}</text><text x="${W-R}" y="${H-4}" text-anchor="end">${kt(k.at(-1)[0]).slice(0,5)}</text>`;svg.innerHTML=s;
+svg.onpointermove=e=>{const r=svg.getBoundingClientRect(),i=Math.min(k.length-1,Math.max(0,Math.floor((e.clientX-r.left)/st))),q=k[i];tip.textContent=`${kt(q[0])} · 고 ${q[2]} · 저 ${q[3]} · 종 ${q[4]} · 진입가 대비 ${n(+((q[4]/c.e-1)*100).toFixed(1))}`;tip.style.display='block';tip.style.left=Math.min(innerWidth-tip.offsetWidth-8,e.clientX+12)+'px';tip.style.top=(e.clientY-42)+'px'};svg.onpointerleave=()=>tip.style.display='none'}
+const ro=new ResizeObserver(a=>a.forEach(x=>draw(x.target)));
+function show(f){ro.disconnect();g.innerHTML=D.map((c,i)=>f(c)?`<article><h3>${c.s} · ${c.d}</h3><p>${c.te} 진입 → ${c.h}시간 뒤 손절(${c.pnl} USDT)<br>손절가 기준 그 뒤 최고 ${n(c.up)}(${c.uh}시간) · 최저 ${n(c.dn)}(${c.dh}시간)</p><svg data-i="${i}" role="img" aria-label="${c.s} 4시간봉 차트"></svg></article>`:'').join('');g.querySelectorAll('svg').forEach(v=>ro.observe(v))}
+const fb=document.getElementById('f');F.forEach(([l,f],i)=>{const b=document.createElement('button');b.textContent=`${l} ${D.filter(f).length}`;b.setAttribute('aria-pressed',!i);b.onclick=()=>{fb.querySelectorAll('button').forEach(z=>z.setAttribute('aria-pressed',z==b));show(f)};fb.append(b)});show(F[0][1])
+}</script></body></html>
