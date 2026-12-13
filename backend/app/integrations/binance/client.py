@@ -827,6 +827,10 @@ class BinanceClient:
     def place_order(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/fapi/v1/order", params=payload, signed=True)
 
+    def test_order(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """모의 주문 (Fix 542) — 거래소 문서: 「this order will not be submitted to matching engine」. 키·권한·수량 규칙만 검사된다."""
+        return self._request("POST", "/fapi/v1/order/test", params=payload, signed=True)
+
     def get_order(
         self,
         *,

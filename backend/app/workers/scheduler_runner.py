@@ -371,6 +371,16 @@ def start_scheduler() -> None:
         from app.services.copy_orders import run_mirror_close_once
         return run_mirror_close_once()
     scheduler.add_job(guarded_job("copy_mirror_close", 50, _copy_mirror_job), trigger=IntervalTrigger(minutes=1), id="copy_mirror_close", replace_existing=True, max_instances=1, coalesce=True)
+    # 👥 Fix 542: 진입 3분 뒤 서브계정을 거래소와 대조해 알림(읽기만) — 따라 닫기를 늦추지 않게 별도 잡
+    def _copy_verify():
+        from app.services.copy_verify import run_verify_once
+        return run_verify_once()
+    scheduler.add_job(guarded_job("copy_verify", 55, _copy_verify), trigger=IntervalTrigger(minutes=1), id="copy_verify", replace_existing=True, max_instances=1, coalesce=True)
+    # 👥 Fix 542: 매일 KST 08:30 서브계정 점검 — 모의 주문(체결 안 됨)·잔액. 문제 있을 때만 알림
+    def _copy_daily_check():
+        from app.services.copy_verify import run_daily_check_once
+        return run_daily_check_once()
+    scheduler.add_job(guarded_job("copy_daily_check", 120, _copy_daily_check), trigger=CronTrigger(hour=8, minute=30, timezone="Asia/Seoul"), id="copy_daily_check", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=1800)
     # 🌟 2026-06-11 v46 Phase 3 worker 3: user_intent_validator (= 사장님 옵션 vs 실제 적용 검증!)
     scheduler.add_job(guarded_job("user_intent_validator", 60, run_user_intent_validator_once), trigger=IntervalTrigger(minutes=5), id="user_intent_validator", replace_existing=True, max_instances=1, coalesce=True)
     # 🌟 2026-06-11 v47 Phase 3 worker 4: edit_mode_validator (= 「수정 모드」 누적 사상 자동 검증!)

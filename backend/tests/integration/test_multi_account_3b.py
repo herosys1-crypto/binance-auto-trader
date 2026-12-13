@@ -157,7 +157,7 @@ def test_c6_mirror_close_after_grace(db_session, make_user, make_exchange_accoun
     for k in _children(db_session, parent):
         k.status = "STAGE1_OPEN"
     now = datetime.now(timezone.utc)
-    parent.status, parent.stopped_at = "STOPPED", now - timedelta(seconds=30)
+    parent.status, parent.stopped_at = "STOPPED", now - timedelta(seconds=CO.MIRROR_GRACE_SECONDS // 2)
     db_session.commit()
     _Svc.calls = []
     assert CO.mirror_close_once(db_session, now=now, make_service=_Svc)["closed"] == 0    # 여유 시간 안 = 자식 엔진에 맡김

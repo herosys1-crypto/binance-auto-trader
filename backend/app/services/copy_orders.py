@@ -263,12 +263,13 @@ def row_keys(db: Any, si: Any, default_keys: dict) -> dict:
     return default_keys
 
 
-MIRROR_GRACE_SECONDS = 120   # 부모가 끝난 뒤 자식 자기 TP/SL 이 먼저 닫을 여유(초) — Claude가 정함 · 설정 키 copy_mirror_grace_seconds
+MIRROR_GRACE_SECONDS = 30   # 부모가 끝난 뒤 자식 자기 TP/SL 이 먼저 닫을 여유(초) — Claude가 정함 · 설정 키 copy_mirror_grace_seconds
+#   Fix 542: 120 → 30. 손절·익절 엔진은 15초마다 부모·자식을 같이 보므로 두 번이면 충분하다(#4676: 주 종료 뒤 162초에 따라 닫음).
 GRACE_KEY = "copy_mirror_grace_seconds"
 
 
 def grace_seconds(db: Any) -> int:
-    """설정 키(10~3600)를 읽고, 없음·읽기 실패·범위 밖 = 기본 120."""
+    """설정 키(10~3600)를 읽고, 없음·읽기 실패·범위 밖 = 기본값."""
     try:
         from app.models.system_setting import SystemSetting
         row = db.get(SystemSetting, GRACE_KEY)
@@ -282,7 +283,7 @@ def mirror_close_once(db: Any, *, now=None, make_service=None) -> dict:
     """부모가 끝났는데(TERMINAL) 아직 열린 복제 자식을 그 계정 키로 전량 닫는다.
 
     왜: 시간 만료·방향 전환·일목 기준선처럼 워커가 부모만 닫는 청산은 자식에게 전해지지 않는다. 자식이 부모보다 오래 남지 않게 한다.
-    부모가 끝난 지 grace_seconds(설정 copy_mirror_grace_seconds, 기본 120) 가 지나야 닫는다(같은 TP/SL 이면 자식 엔진이 먼저 닫는다).
+    부모가 끝난 지 grace_seconds(설정 copy_mirror_grace_seconds, 기본 30) 가 지나야 닫는다(같은 TP/SL 이면 자식 엔진이 먼저 닫는다).
     복제를 끈 뒤에도 남은 자식은 계속 따라 닫는다(스위치와 무관). 한 자식 실패는 다음 자식을 막지 않는다.
     """
     from datetime import datetime, timedelta, timezone

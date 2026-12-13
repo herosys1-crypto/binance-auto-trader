@@ -188,6 +188,7 @@ DAILY_JOBS: tuple[DailyJob, ...] = (
     DailyJob("daily_summary", "일일 운영 요약", "00:00"),
     DailyJob("memory_consolidator", "기억 정리", "03:00"),
     DailyJob("daily_briefing", "아침 브리핑", "07:30"),
+    DailyJob("copy_daily_check", "서브계정 아침 점검(모의 주문)", "08:30"),   # 👥 Fix 542
     DailyJob("coin_mcap", "시총 자료 받기(대형 판정용)", "08:50"),     # 🏔 Fix 475
     DailyJob("daily_report", "일일 운영 보고", "09:00"),
     DailyJob("pump_profile", "종목 세력 그림 표시", "09:15"),          # 🏷 Fix 476
