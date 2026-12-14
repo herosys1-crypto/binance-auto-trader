@@ -15,6 +15,7 @@ MIN_CLOSE_NOTIONAL = Decimal("5")
 # → 모든 자동 TP 평가 실패 → 사장님 자본 보호 critical 영향!
 # 즉시 fix: 표준 logging 패턴 적용.
 logger = logging.getLogger(__name__)
+FULL_TP_STYPES = frozenset({"pump_flipi4"})   # 🎯 Fix 544: TP1 에서 전량 익절하도록 설계한 가족(strategy_type) — v127 안전망 예외
 from app.core.risk_constants import (
     CRISIS_QTY_RATIO_DEFAULT as _CRISIS_QTY_RATIO_DEFAULT,
     CRISIS_RATIO_KEYS as _CRISIS_RATIO_KEYS,
@@ -194,8 +195,10 @@ class TPSLOrchestratorService:
             #   = 사장님이 옛 "마지막 100% 세팅" 그대로 유지 → TP20 도달 전에 조기 종료!
             #   fix: 최종 명시 TP (level_n) 이 20 아니고 (auto-extend로 뒤에 더 있음) + qty_ratio 100%면
             #        = 옛 잔재로 판단 → default (25%) override!
+            # 🎯 Fix 544: 「첫 익절 전량」으로 설계한 가족은 100 이 잔재가 아니라 의도다 → 그대로 쓴다.
             if (level_n is not None and level_n < TOTAL_TP_LEVELS
-                    and ratio_pct >= Decimal("100") and tpl is not None):
+                    and ratio_pct >= Decimal("100") and tpl is not None
+                    and getattr(tpl, "strategy_type", None) not in FULL_TP_STYPES):
                 # 이 TP 이후 auto-extended TP 있는지 확인 (다음 TP가 tp{n+1}_percent = NULL 인지)
                 has_extended_after = any(
                     getattr(tpl, f"tp{nn}_percent", None) is None

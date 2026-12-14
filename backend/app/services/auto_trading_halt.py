@@ -73,8 +73,8 @@ def is_halt_error(exc: BaseException | str) -> bool:
 #   — pump_flip_live.live_params ok) 중단 게이트를 통과한다. 준비가 하나라도 빠지면 중단 그대로 막는다(fail-closed).
 #   사람 버튼 전용 동작(포지션 추가·시장가 단계)은 이 예외도 통과하지 않는다. 다른 자동 경로는 그대로 막힌다.
 #   🧪 Fix 526: 4H 완화(4hx) 가족도 같은 예외 — 자기 칸(pumpflip4hx_*)이 준비됐을 때만. 출처와 표식이 같은 가족이어야 한다.
-FAMILY_EXEMPT_ORIGINS = frozenset({"auto_pumpflip", "auto_pumpflip4hx"})
-FAMILY_EXEMPT_SIGNALS = frozenset({"pumpflip", "pumpflip4hx"})       # 주문 때는 인스턴스 표식(entry_signal)도 맞아야 한다
+FAMILY_EXEMPT_ORIGINS = frozenset({"auto_pumpflip", "auto_pumpflip4hx", "auto_pumpflipi4"})   # Fix 544: i4 도 자기 칸이 준비됐을 때만
+FAMILY_EXEMPT_SIGNALS = frozenset({"pumpflip", "pumpflip4hx", "pumpflipi4"})       # 주문 때는 인스턴스 표식(entry_signal)도 맞아야 한다
 
 
 def family_exempt(db, entry_origin: Any, entry_signal: Any = None) -> bool:

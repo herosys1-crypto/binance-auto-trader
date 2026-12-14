@@ -33,6 +33,11 @@ S_DAYS = "family_loss_breaker_days"
 S_USDT = "family_loss_breaker_usdt"
 DEFAULT_DAYS = 7
 DEFAULT_USDT = 30.0
+# 🎯 Fix 544 (2026-12-14 사장님 승인 「누적 손실이 두 번 질 금액에 닿으면 새 진입 중단」): 이 가족들은 최근 N일이 아니라
+#   **켠 뒤(마지막으로 푼 뒤)부터 전부** 더한다 — 한 달에 한 번꼴로 크게 지는 전략이라 7일 창으로는 두 번째 손실이 첫 번째와 이어지지 않는다.
+#   값 = 그 가족의 entry_origin (조회를 그 가족 행으로 좁힌다). 조회 실패는 막는다(fail-closed) · 공용 차단기 끔(S_ENABLED=0)도 따르지 않는다.
+CUMULATIVE: dict[str, str] = {"pumpflipi4": "auto_pumpflipi4"}
+CUM_DAYS = 36500                                             # 사실상 처음부터
 FORCE_OFF: bool | None = None            # 테스트 전용 (tests/conftest.py 가 True — DB 조회 금지)
 
 
@@ -90,7 +95,15 @@ def _aware(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _closed_rows(db: Any, since: datetime) -> list:
+def _days(db: Any, fam_key: str) -> int:
+    return CUM_DAYS if fam_key in CUMULATIVE else int(_num(db, S_DAYS, DEFAULT_DAYS, 1, 30))
+
+
+def _span(days: int) -> str:
+    return "누적" if days >= CUM_DAYS else f"최근 {days}일"
+
+
+def _closed_rows(db: Any, since: datetime, origin: str | None = None) -> list:
     """since 이후 **끝난** 전략 행. 🚨 종료 판정은 status(TERMINAL) 로 한다 —
     `stopped_at` 만 보면 **COMPLETED(익절 완료) 101건이 그 값이 비어 있어**(2026-09-20 운영 실측, 실현 +3,097)
     이긴 거래가 통째로 빠지고 손실만 세어 차단기가 잘못 발동한다. 시각은 stopped_at 없으면 updated_at."""
@@ -107,7 +120,7 @@ def _closed_rows(db: Any, since: datetime) -> list:
                              SI.id.label("sid"), SI.symbol.label("symbol"), SI.side.label("side"))
                       .join(ST, ST.id == SI.strategy_template_id)
                       .where(SI.status.in_(tuple(TERMINAL_STATUSES)), closed_at >= since,
-                             SI.copy_parent_id.is_(None))).all()   # 👥 3b: 복제 자식 손익은 주 계정 차단기에 안 넣음(계정별 손실 한도가 맡음)
+                             SI.copy_parent_id.is_(None), *([SI.entry_origin == origin] if origin else []))).all()   # 👥 3b: 복제 자식 손익은 주 계정 차단기에 안 넣음(계정별 손실 한도가 맡음)
 
 
 def _cap_pair(row: Any) -> tuple[Any, Any]:
@@ -194,7 +207,7 @@ def family_realized_detail(db: Any, fam_key: str, since: datetime) -> dict[str, 
     from app.services import auto_family_registry as AF
     counted, raw, n, human_n = 0.0, 0.0, 0, 0
     mine = []
-    for row in _closed_rows(db, since):
+    for row in _closed_rows(db, since, CUMULATIVE[fam_key]) if fam_key in CUMULATIVE else _closed_rows(db, since):
         rp, ca, _sa, origin, stype, name = row[0], row[1], row[2], row[3], row[4], row[5]
         fam = AF.family_for(strategy_type=stype, template_name=name, entry_origin=origin, created_at=ca)
         if fam is not None and fam.key == fam_key:
@@ -215,7 +228,7 @@ def family_realized_detail(db: Any, fam_key: str, since: datetime) -> dict[str, 
 def state(db: Any, fam_key: str, *, now: datetime | None = None) -> dict[str, Any]:
     """화면·판정 공용. {"tripped", "pnl", "n", "since", "limit", "days"}."""
     now = now or datetime.now(timezone.utc)
-    days = int(_num(db, S_DAYS, DEFAULT_DAYS, 1, 30))
+    days = _days(db, fam_key)
     limit = limit_for(db, fam_key)                               # 🧮 Fix 444 가족별 (없으면 공통)
     row = _row(db, key_for(fam_key))
     tripped = row is not None and str(row.value).strip() == "1"
@@ -249,7 +262,7 @@ def all_states(db: Any, fam_keys: list[str], *, now: datetime | None = None) -> 
     for row in rows:
         rp, ca, sa, origin, stype, name = row[0], row[1], row[2], row[3], row[4], row[5]
         fam = AF.family_for(strategy_type=stype, template_name=name, entry_origin=origin, created_at=ca)
-        if fam is None or fam.key not in out or _aware(sa) < out[fam.key]["since"]:
+        if fam is None or fam.key not in out or fam.key in CUMULATIVE or _aware(sa) < out[fam.key]["since"]:
             continue
         picked.append((fam.key, row))
     sp = _splits(db, [row for _k, row in picked])            # 🧮 Fix 435 체결 기준 (실패 = 🚨 Fix 400 자본 비율)
@@ -267,6 +280,9 @@ def all_states(db: Any, fam_keys: list[str], *, now: datetime | None = None) -> 
         v["pnl_raw"] = round(v["pnl_raw"], 2)
         v["human_pnl"] = round(v["human_pnl"], 2)
         v["since"] = v["since"].isoformat()
+    for k in CUMULATIVE:                                     # 🎯 Fix 544: 누적 가족은 판정(state)과 같은 값을 그대로 보여 준다
+        if k in out:
+            out[k] = state(db, k, now=now)
     return out
 
 
@@ -278,14 +294,14 @@ def _trip(fam_key: str, label: str, st: dict[str, Any]) -> None:
     try:
         SystemSettingsService(s).set(
             key_for(fam_key), "1",
-            description=f"⛔ {FIX} 손실 차단 {datetime.now(timezone.utc):%m-%d %H:%M} UTC — 최근 {st['days']}일 실현 "
+            description=f"⛔ {FIX} 손실 차단 {datetime.now(timezone.utc):%m-%d %H:%M} UTC — {_span(st['days'])} 실현 "
                         f"{st['pnl']:+.1f} USDT ({st['n']}건) < −{st['limit']:g}. 관제실에서 「허용」으로 풀 때까지 막음")
         s.commit()
         try:
             from app.services.notification_service import NotificationService
             NotificationService(s).send_system_alert(
                 title=f"⛔ 자동매매 손실 차단 — {label}",
-                body=(f"{label} 가족의 최근 {st['days']}일 실현 손익 {st['pnl']:+.1f} USDT ({st['n']}건)가 "
+                body=(f"{label} 가족의 {_span(st['days'])} 실현 손익 {st['pnl']:+.1f} USDT ({st['n']}건)가 "
                       f"−{st['limit']:g} 밑이라 새 전략을 막았습니다. 다시 허용하려면 관제실에서 「손실 차단」을 「허용」으로."
                       # 🚨 Fix 400: 사람이 키운 몫은 판정에서 뺐다는 사실을 숨기지 않는다.
                       + (f"\n\n(원시 합 {st.get('pnl_raw', st['pnl']):+.1f} 중 "
@@ -308,7 +324,8 @@ def check(db: Any, *, strategy_type: str | None, template_name: str | None, entr
     """자동 전략 생성 직전. 막히면 ValueError(「손실 차단기」). 사람 전략·꺼짐·중단 중 = None."""
     from app.services import auto_family_registry as AF
     fam = AF.family_for(strategy_type=strategy_type, template_name=template_name, entry_origin=entry_origin)
-    if fam is None or not enabled(db):
+    cumulative = fam is not None and fam.key in CUMULATIVE
+    if fam is None or (not enabled(db) and not cumulative):
         return None
     try:
         from app.services.auto_trading_halt import family_exempt, halt_enabled
@@ -319,6 +336,8 @@ def check(db: Any, *, strategy_type: str | None, template_name: str | None, entr
     try:
         st = state(db, fam.key)
     except Exception as e:  # noqa: BLE001
+        if cumulative:                                       # Fix 544: 누적 손실을 못 세면 들어가지 않는다
+            raise ValueError(f"⛔ [{BLOCK_TAG}] {fam.label} {symbol} {side} {where} 막음 — 누적 손익 조회 실패") from e
         logger.warning("[%s] %s 손익 조회 실패 → 이번엔 통과 (차단기는 안전망): %s", FIX, fam.key, e)
         return None
     if not st["tripped"] and st["pnl"] < -st["limit"]:
@@ -326,7 +345,7 @@ def check(db: Any, *, strategy_type: str | None, template_name: str | None, entr
         st["tripped"] = True
         logger.warning("[%s] ⛔ %s 손실 차단 발동 — 최근 %d일 %+.1f USDT (%d건)", FIX, fam.label, st["days"], st["pnl"], st["n"])
     if st["tripped"]:
-        raise ValueError(f"⛔ [{BLOCK_TAG}] {fam.label} {symbol} {side} {where} 막음 — 최근 {st['days']}일 실현 "
+        raise ValueError(f"⛔ [{BLOCK_TAG}] {fam.label} {symbol} {side} {where} 막음 — {_span(st['days'])} 실현 "
                          f"{st['pnl']:+.1f} USDT (조정: 관제실 「손실 차단」 → 허용 · system_settings {key_for(fam.key)}=0)")
     return {"family": fam.key, **st}
 

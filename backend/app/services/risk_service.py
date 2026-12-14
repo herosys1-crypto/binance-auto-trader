@@ -91,6 +91,7 @@ def resolve_force_sl(
     return enabled, threshold
 
 
+LIQ_GUARD_SIGNALS = frozenset({"pumpflipi4"})   # 🎯 Fix 544: 강제청산가 바로 앞에서 먼저 닫는 가족 (다른 가족은 무변경)
 FORCE_SL_EVENT_DEDUP_MINUTES = 60      # Fix 357: 같은 전략의 FORCE_STOP_LOSS_TRIGGERED 는 60분에 1건 (Claude 가 정함)
 
 
@@ -234,6 +235,27 @@ class RiskService:
             if amt.is_finite() and amt > 0:
                 total += amt
         return total
+
+    def _liq_guard(self, strategy, side, avg_entry, mark_price) -> bool:
+        """🎯 Fix 544: 손절이 멀게(가격 40%) 설계된 가족만 — 거래소 강제청산가 바로 앞(기본 3%)이면 손절선 전이라도 먼저 닫는다.
+        2배 SHORT 의 강제청산 거리는 종목 유지증거금률에 따라 +42.8~48.5% 이고, 음수 펀딩비가 증거금을 깎으면 더 가까워진다
+        (운영 실측 IOTXUSDT +47.8% → +35.6%). 청산가가 없거나 평단 +10% 안쪽(옛 값·깨진 값)이면 판정하지 않는다 = 손절 40% 그대로."""
+        if str(getattr(strategy, "entry_signal", "") or "") not in LIQ_GUARD_SIGNALS or side != "SHORT":
+            return False
+        try:
+            liq = Decimal(str(getattr(strategy, "liquidation_price", None) or 0))
+            if not liq.is_finite() or liq < avg_entry * Decimal("1.10"):
+                return False
+            from app.services.system_settings_service import SystemSettingsService
+            buf = min(max(SystemSettingsService(self.db).get_decimal(_SMF.S_LIQ_BUFFER, _SMF.DEFAULT_LIQ_BUFFER_PCT), Decimal("0.5")), Decimal("20"))
+            hit = mark_price >= liq * (Decimal("100") - buf) / Decimal("100") and mark_price > avg_entry
+            if hit:
+                logger.warning("[Fix544] #%s %s 강제청산가 %s 의 %s%% 앞 → 손절선 전에 먼저 닫음 (현재가 %s)",
+                               strategy.id, strategy.symbol, liq, buf, mark_price)
+            return hit
+        except Exception as e:  # noqa: BLE001 — 실패 = 원래 손절선 그대로
+            logger.warning("[Fix544] #%s 강제청산 앞 판정 실패 → 손절선만: %s", getattr(strategy, "id", "?"), type(e).__name__)
+            return False
 
     def _margin_follow(self, strategy, sl_pct, leverage, avg_entry, mark_price, latest_position=None):
         """증거금 추가를 반영한 유효 손절% (FollowResult). 실패 = 미적용."""
@@ -549,6 +571,8 @@ class RiskService:
             side=side, avg_entry=avg_entry, mark_price=mark_price,
             leverage=leverage, enabled=enabled, threshold=threshold,
         )
+        if not is_force:
+            is_force = self._liq_guard(strategy, side, avg_entry, mark_price)       # 🎯 Fix 544 강제청산보다 먼저
         # 🛡 Fix 486 (2026-11-11): 강제손절도 증거금 추가를 따라간다 (최종 손절과 같은 배율·같은 청산 가드).
         #   옛 기준을 넘었을 때만 계산하고, 넓어진 기준 또는 (청산 가드 + 옛 기준)일 때만 발동 —
         #   옛 규칙보다 일찍 닫는 경우는 없다.

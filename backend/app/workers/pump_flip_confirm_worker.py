@@ -1,11 +1,11 @@
 """🧪 Fix 543 급등 정점 SHORT 「내려온 것을 확인하고 진입」 그림자 워커 — 주문 없음 (판정 = app/services/pump_flip_confirm.py).
 
-매시 13분: 1차 그림자 행(shadow = 4H · shadow4x = 4H 완화, SHORT)마다 네 갈래를 pump_flip_trades 에 가상 행으로 남긴다.
+매시 2분·13분: 1차 그림자 행(shadow = 4H · shadow4x = 4H 완화, SHORT)마다 네 갈래를 pump_flip_trades 에 가상 행으로 남긴다.
   mode cfm4h00·03·10·i4 / cfm4x00·03·10·i4 · signal_ts = 1차 것 그대로(짝 비교 열쇠) · 손절가는 행에 박아 두고 그 값만 쓴다.
   1차가 이미 손절로 닫혔어도 확인은 계속 기다린다 — 이것이 지금 로직과의 차이다.
   기다리다 끝난 갈래는 닫힌 행(미진입 · roi 없음)으로 남긴다 → 판정 때 「안 들어감」과 「못 봄」이 섞이지 않는다.
   열린 행은 매번 진입부터 다시 재생한다(상태 저장 없음 → 멈췄다 살아나도 같은 답).
-🚫 실주문·인스턴스 코드를 import 하지 않고 1차 행은 읽기만 한다.
+🚫 실주문·인스턴스 코드를 import 하지 않고 1차 행은 읽기만 한다. (지표 합의 4H 갈래의 실주문은 따로 = pump_flip_i4_live_worker · Fix 544)
 설정: pumpflip_confirm_mode (기본 shadow · off = 끔 · on 이어도 그림자) · pumpflip_confirm_params {"wait_h":120,"sl":0.25,"ind_tp":0.08,"ind_sl":0.40} · pumpflip_confirm_telegram 1|0.
 """
 from __future__ import annotations

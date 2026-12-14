@@ -356,6 +356,17 @@ def _external_panels() -> list[Panel]:
         ) if c is not None)
         out.append(Panel(fam="pumpflip4hx", label="급등 정점 4H 완화 SHORT · 돌파 LONG (Fix 514·526)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip_tf", every="15분"))
+    # 🎯 Fix 544 급등 정점 지표 합의 — 4H 신호 뒤 −3% + 1h·4h 네 지표 모두 하락일 때 · 첫 익절 전량(가격 8%) · 손절 가격 40%
+    gate = _ctl_from(S, "pumpflipi4_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_I4 · live_params)")
+    if gate is not None:
+        ctls = tuple(c for c in (
+            _ctl_from(S, "pumpflipi4_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 최대 15,000 · 한 번 지면 약 80%)", "num", lo=0, hi=15000,
+                      off_means="0", ref="services/pump_flip_live.py (MARGIN_MAX)"),
+            _ctl_from(S, "pumpflipi4_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
+        ) if c is not None)
+        out.append(Panel(fam="pumpflipi4", label="급등 정점 지표 합의 SHORT (Fix 543·544 · 4H 실주문과 둘 중 하나만)", group=G_EXTERNAL, gate=gate,
+                         ctls=ctls, job="pump_flip_confirm", every="매시 :02 · :13",
+                         note="손실 차단 기준 = 최근 7일이 아니라 켠 뒤(푼 뒤) 누적 · 권장 = 증거금 × 1.6 (두 번 질 금액)"))
     return out
 
 
@@ -489,7 +500,7 @@ def panels() -> list[Panel]:
 # ══════════════════════════════════════════════════════════════════════
 LINE_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
     # 🧪 Fix 505 (2026-12-02 사장님 「새 전략은 맨 위 묶음으로」 · 「못찾겠어」): 지금 운영하는 새 전략을 맨 위에
-    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx")),
+    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx", "pumpflipi4")),
     ("① 사장님 핵심", ("top_short", "bottom_long", "surge_ladder")),
     ("② 볼밴 계열", ("pump_split", "bb_swing", "bb_mid_line", "bb_break")),
     ("③ 재진입 · 추가", ("bb_reentry", "success_reentry", "managed_reentry", "ladder_restart_enabled",

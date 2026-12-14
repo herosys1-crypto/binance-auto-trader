@@ -20,6 +20,12 @@
   4hx 는 자기 칸(pumpflip4hx_mode · _margin_usdt · _loss_breaker_usdt · _max_concurrent · _sides) — 4H 칸과 섞지 않는다.
   두 가족이 같은 종목을 함께 들지 않는다(헤지 모드에서 같은 종목·방향은 거래소 포지션 하나 = 두 인스턴스가 한 포지션을 나눠 쥠).
   동시 상한은 가족마다 따로 센다. 근거 = scripts/entry_condition_study/pump_4hx_live_study_2026_12_08.py (실주문 익절 사다리 재생).
+
+🎯 Fix 544 (2026-12-14 사장님 「지표 4개 합의 … 로직으로 만들어 운영할수 있게」 · 「Fix 544 개발 진행해줘」): 급등 정점 지표 합의(i4) 가족.
+  판정 = Fix 543 그림자의 「지표 합의」 갈래 그대로(신호가 −3% + 1시간·4시간봉 RSI·MACD·OBV·CCI 네 개 모두 하락) · 주문 = workers/pump_flip_i4_live_worker.py
+  익절 = TP1 한 번에 전량(가격 8% = ROI 16%) · 손절 = 가격 40%(ROI 80%) · 추적 없음 — 25%씩 나누는 다른 두 가족과 다르다.
+  지금 방식(4H)과 같은 신호를 쓰므로 둘 중 하나만 실주문: 4H 실주문이 준비돼 있으면 i4 는 주문하지 않는다(yields_to).
+  자동 멈춤 = 켠 뒤(또는 마지막으로 푼 뒤)부터의 누적 실현 손실이 pumpflipi4_loss_breaker_usdt 를 넘으면 새 진입 중단(7일 창 아님 — family_loss_breaker.CUMULATIVE).
 """
 from __future__ import annotations
 
@@ -63,6 +69,9 @@ class LiveFam:
     sides_default: str
     start_code: str
     fix: str
+    full_tp: bool = False        # Fix 544: 판정이 준 익절가에서 TP1 전량(True) / 공용 사다리(False)
+    sl_roi_max: float = 100.0    # 이보다 먼 손절은 거절 — 2배 강제청산(≈가격 +46~49%)보다 먼저 닫혀야 한다
+    yields_to: str | None = None  # 이 가족이 실주문 준비됨이면 나는 주문하지 않는다(같은 신호를 두 번 사지 않게)
 
 
 FAM_4H = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, STYPE, "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "BOTH",
@@ -71,7 +80,10 @@ FAM_4H = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, STYPE, "PUMPFLIP", S_MODE, S_
 FAM_4HX = LiveFam("pumpflip4hx", "pumpflip4hx", "auto_pumpflip4hx", "pump_flip4hx", "PUMPFLIP4HX", "pumpflip4hx_mode",
                   "pumpflip4hx_margin_usdt", "pumpflip4hx_max_concurrent", "pumpflip4hx_loss_breaker_usdt", "pumpflip4hx_sides",
                   "SHORT", "PUMPFLIP4HX_START_FAILED", "Fix526")
-LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX)}
+FAM_I4 = LiveFam("pumpflipi4", "pumpflipi4", "auto_pumpflipi4", "pump_flipi4", "PUMPFLIPI4", "pumpflipi4_mode",
+                 "pumpflipi4_margin_usdt", "pumpflipi4_max_concurrent", "pumpflipi4_loss_breaker_usdt", None,
+                 "SHORT", "PUMPFLIPI4_START_FAILED", "Fix544", full_tp=True, sl_roi_max=80.0, yields_to="pumpflip")
+LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX, FAM_I4)}
 LIVE_SIGNALS = frozenset(f.signal for f in LIVE_FAMS.values())
 LIVE_ORIGINS = frozenset(f.origin for f in LIVE_FAMS.values())
 
@@ -131,6 +143,11 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
                      "Claude가 정함 — 4H 와 같은 3 · 180일 재생 동시 3 초과로 건너뛴 진입 8번"),
     FAM_4HX.s_sides: ("SHORT", "실주문 방향 SHORT | LONG | BOTH (그림자 기록은 늘 양방향)",
                       "Claude가 정함 — 재생에서 LONG 뒤 반기 ≈0 · 바꾸기는 사장님"),
+    # 🎯 Fix 544 지표 합의(i4) — 그림자 기록은 Fix 543(pumpflip_confirm_mode)이 늘 따로 한다. 여기 칸은 실주문만.
+    FAM_I4.s_mode: ("shadow", "off | shadow(실주문 안 함 · 가상 기록은 확인 진입 그림자가 계속) | on(실주문 — 아래 증거금·손실 한도가 있어야 하고, 4H 실주문이 켜져 있으면 안 나감)",
+                    "사장님 12/14 「로직으로 만들어 운영할수 있게」 · 실주문 켜기는 사장님"),
+    FAM_I4.s_margin: ("0", "진입 1번 증거금 USDT (레버리지 2배 고정 · 최대 15,000). 0 = 실주문 안 함 · 한 번 지면 증거금의 약 80%", "사장님이 정함 — 아직 0 (권장: 지금 4H 증거금의 60% 이하)"),
+    FAM_I4.s_maxc: (str(MAXC_DEFAULT), "이 가족 동시 실주문 종목 수 상한", "Claude가 정함 — 24개월 재생 실제 최대 동시 3"),
     S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 4H·4hx 새 인스턴스에만 (열린 포지션은 그대로)",
             "기본 25 = 지금 그대로 · 후보 35(사장님 12/09 「차후에 진행여부를 정하자」)"),
     S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 4H·4hx 새 인스턴스에만",
@@ -172,6 +189,8 @@ def live_params(db, fam: LiveFam = FAM_4H) -> dict:
         why.append(f"{fam.s_margin} 없음")
     if loss is None:
         why.append(f"{fam.s_loss} 없음")
+    if fam.yields_to and not why and live_params(db, LIVE_FAMS[fam.yields_to])["ok"]:      # 🎯 Fix 544 둘 중 하나만
+        why.append(f"지금 방식({fam.yields_to}) 실주문이 켜져 있음 — 둘 중 하나만")
     p["ok"], p["why"] = not why, " · ".join(why)
     return p
 
@@ -217,6 +236,8 @@ def template_kwargs(symbol: str, side: str, margin: float, now: datetime, fam: L
         kw[f"tp{n}_percent"] = D(v)
     for n in range(1, 5):
         kw[f"tp{n}_qty_ratio"] = D(25)
+    if fam.full_tp:                              # Fix 544: 첫 익절에서 전량 — tp_sl_orchestrator.FULL_TP_STYPES 가 이 100 을 그대로 쓴다
+        kw["tp1_qty_ratio"] = D(100)
     return kw
 
 
@@ -288,6 +309,8 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
         nums = order_numbers(ev)
     except (KeyError, TypeError, ValueError) as e:
         return False, f"숫자 오류: {e}"
+    if nums["sl_roi"] > fam.sl_roi_max + 1e-6:
+        return False, f"손절 ROI {nums['sl_roi']:g} 가 한도 {fam.sl_roi_max:g} 초과 — 강제청산에 너무 가까움"
     try:
         drift = abs(float(price_now) / float(ev["price"]) - 1) * 100
     except (TypeError, ValueError, ZeroDivisionError):
@@ -322,7 +345,7 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     except Exception as e:  # noqa: BLE001
         db.rollback()
         return False, f"생성 오류: {e}"
-    tp1_roi, trail = exit_params(db)
+    tp1_roi, trail = (nums["tp_roi"], TRAIL_RETRACE) if fam.full_tp else exit_params(db)
     tags = {"force_sl_enabled_override": True, "force_sl_roi_override": Decimal(str(nums["sl_roi"])),
             "tp1_pct_override": Decimal(str(tp1_roi)), "trailing_retrace_pct": Decimal(str(trail)), "entry_signal": fam.signal,
             "entry_signal_meta": {"fix": fam.fix, "fam": fam.key, "side": nums["side"], "entry_ref": float(ev["price"]), "sl": float(ev["sl"]),
@@ -336,5 +359,5 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     if res == "stopped":
         return False, f"#{si.id} 1단계 시작 실패 → 주문 없이 멈춤: {why}"
     logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 = 인스턴스 사다리 TP1 %s%s", fam.fix, si.id, symbol,
-                   nums["side"], p["margin"], nums["sl_roi"], f"{tp1_roi:g} · 되돌림 {trail:g}%p", "" if res == "started" else f" · 🚨 확인 필요: {why}")
+                   nums["side"], p["margin"], nums["sl_roi"], f"{tp1_roi:g}{' 전량' if fam.full_tp else ''} · 되돌림 {trail:g}%p", "" if res == "started" else f" · 🚨 확인 필요: {why}")
     return True, f"#{si.id}" + ("" if res == "started" else f" (🚨 1단계 주문 확인 필요: {why})")

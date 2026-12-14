@@ -125,6 +125,6 @@ def test_control_state_marks_exempt_family(halted, monkeypatch):
     """관제실 줄 표시: 중단 중 예외 가족은 halt_exempt=True (화면 「ON·중단 예외」)."""
     src = (ROOT / "app/services/auto_control_state.py").read_text(encoding="utf-8")
     assert '"halt_exempt"' in src and "family_exempt(db, o)" in src
-    assert {o.removeprefix("auto_") for o in H.FAMILY_EXEMPT_ORIGINS if H.family_exempt(None, o)} == {"pumpflip", "pumpflip4hx"}   # Fix 526: 가짜 준비 = 두 가족 모두
+    assert {o.removeprefix("auto_") for o in H.FAMILY_EXEMPT_ORIGINS if H.family_exempt(None, o)} == {"pumpflip", "pumpflip4hx", "pumpflipi4"}   # Fix 544 i4 · Fix 526: 가짜 준비 = 두 가족 모두
     js = (ROOT / "app/static/js/auto-control.js").read_text(encoding="utf-8")
     assert "p.halt_exempt" in js and "ON·중단 예외" in js

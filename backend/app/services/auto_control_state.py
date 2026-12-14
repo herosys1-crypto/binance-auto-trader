@@ -194,6 +194,11 @@ def build(db: Any) -> dict:
         _watch_line = board_summary(_json.loads(_raw)) if _raw else None
     except Exception:  # noqa: BLE001 — 화면이 죽지 않게
         _watch_line = None
+    try:                                   # 🎯 Fix 544: 지표 합의 실주문 준비 상태·실적 한 줄 (워커 스냅숏 읽기만)
+        from app.workers.pump_flip_i4_live_worker import board_line as _i4_board
+        _i4_line = _i4_board(get_redis_client().get("pumpflipi4:last"))
+    except Exception:  # noqa: BLE001 — 화면이 죽지 않게
+        _i4_line = None
     for p in ps:
         gate = _ctl_dict(p.gate, vals) if p.gate is not None else None
         state = "no_gate"
@@ -215,7 +220,7 @@ def build(db: Any) -> dict:
             "id": line_id(p),
             "legacy_hidden": bool(p.job and p.job in _hidden_jobs),
             "halt_exempt": bool(p.fam and p.fam in _exempt),
-            "watch_line": _watch_line if p.fam == "pumpflip" else None,
+            "watch_line": _watch_line if p.fam == "pumpflip" else (_i4_line if p.fam == "pumpflipi4" else None),
             "order": order.get(line_id(p), (999, SECTION_REST))[0],
             "section": order.get(line_id(p), (999, SECTION_REST))[1],
             "shelved": line_id(p) in shelf,
