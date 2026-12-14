@@ -1,6 +1,6 @@
 """Fix 501 실주문 숫자 불변식 (Hypothesis).
 
-L1 왕복: 엔진 ROI(가격폭×2) 를 다시 가격으로 되돌리면 판정 사건의 손절가·익절가가 나온다(1e-9 상대오차).
+L1 왕복: 엔진 ROI(가격폭×레버리지) 를 다시 가격으로 되돌리면 판정 사건의 손절가·익절가가 나온다(1e-9 상대오차).
 L2 부호: SHORT 손절가 > 진입 > 익절가 · LONG 손절가 < 진입 < 익절가 일 때만 통과, 아니면 ValueError.
 L3 상한: 통과한 손절 ROI < 100 (= 레버리지 2배에서 가격 50% 미만) — 증거금을 넘는 손실 설정이 나오지 않는다.
 L4 fail-closed: 설정이 하나라도 빠지면 실주문 준비(ok)가 아니다.
@@ -18,11 +18,11 @@ FR = st.floats(min_value=0.001, max_value=0.49)
 
 
 @settings(max_examples=300, deadline=None)
-@given(PX, FR, FR, st.sampled_from(["SHORT", "LONG"]))
-def test_l1_roundtrip(e, a, b, side):
+@given(PX, FR, FR, st.sampled_from(["SHORT", "LONG"]), st.sampled_from(list(L.LIVE_FAMS.values())))
+def test_l1_roundtrip(e, a, b, side, fam):
     sl, tp = (e * (1 + a), e * (1 - b)) if side == "SHORT" else (e * (1 - a), e * (1 + b))
-    n = L.order_numbers({"side": side, "price": e, "sl": sl, "tp": tp})
-    k = 1 / (100 * L.LEVERAGE)
+    n = L.order_numbers({"side": side, "price": e, "sl": sl, "tp": tp}, fam)
+    k = 1 / (100 * fam.leverage)
     sl2 = e * (1 + n["sl_roi"] * k) if side == "SHORT" else e * (1 - n["sl_roi"] * k)
     tp2 = e * (1 - n["tp_roi"] * k) if side == "SHORT" else e * (1 + n["tp_roi"] * k)
     assert abs(sl2 - sl) <= 1e-6 * e and abs(tp2 - tp) <= 1e-6 * e

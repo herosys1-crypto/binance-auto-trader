@@ -2,6 +2,7 @@
 
 판정하지 않는다 — Fix 543 그림자 워커가 방금 기록한 `cfm4hi4` 열린 행(4H 신호 뒤 −3% + 1h·4h RSI·MACD·OBV·CCI 모두 하락)을 그대로 주문한다.
 🪙 Fix 546: 1배로 바뀌어 주문에 쓰는 행 = `cfm4hs6`(손절 60%) 또는 `cfm4hn1`(손절 없음 · pumpflipi4_stop_enabled=0). 진입은 i4 와 같다.
+🥇 Fix 547: 1번(급등 정점 4H · FAM_4H)도 여기서 주문한다 — 행 = `cfm4hg1`(지표 8개 약세 첫 순간 · 가격 조건 없음 · 1배·10%/60%). 1번이 준비되면 i4 는 양보한다.
 그림자 워커 바로 뒤(매시 :02·:13)에 돈다. 실주문 조건은 전부 pump_flip_live(FAM_I4)가 본다:
   pumpflipi4_mode=on + 증거금 + 손실 한도 · 4H 실주문이 꺼져 있을 것 · 가격 이탈 3% 이내 · 같은 종목 보유 없음 · 동시 상한 · 누적 손실 차단기.
 한 신호는 한 번만 시도한다(Redis 표식을 주문 **전에** 남긴다 — 표식 실패 = 주문 안 함). 첫 실행에서 거절된 행은 다시 쫓지 않는다.
@@ -19,19 +20,25 @@ from app.workers import pump_flip_worker as W
 logger = logging.getLogger(__name__)
 ROW_MODES = {True: "cfm4hs6", False: "cfm4hn1"}      # 손절 켬 / 끔 (Fix 546 · 1배)
 FRESH_MS = 30 * 60_000          # Claude가 정함 — 진입 시각(1시간봉 시가)에서 이만큼 지나면 쫓지 않는다
-DONE_TTL = 3 * 86_400
-LAST_KEY = "pumpflipi4:last"
+DONE_TTL = 11 * 86_400           # 확인을 기다리는 가장 긴 설정(240시간 = 10일)보다 길게
+LAST_KEYS = {"pumpflip": "pumpflip:order_last", "pumpflipi4": "pumpflipi4:last"}      # pumpflip:last 는 4H 감시 워커 것
+TITLES = {"pumpflip": "🥇 급등 정점 1번 (실주문)", "pumpflipi4": "🎯 급등 정점 지표 합의 (실주문)"}
 REVIEW_N, REVIEW_WIN = 20, 90.0  # 사장님 12/14 「성율이 90% 이상이면」 (전에는 88)
 
 
-def record(db) -> dict:
-    """끝난 i4 실주문의 실적 {n, wins, sum}(반올림 전). 복제(서브계정) 행과 체결 없이 끝난 행(1단계 전 · 실현 손익 0)은 뺀다."""
+def row_mode(fam, stop: bool) -> str:
+    return "cfm4hg1" if fam.key == "pumpflip" else ROW_MODES[stop]
+
+
+def record(db, fam) -> dict:
+    """끝난 실주문의 실적 {n, wins, sum}(반올림 전). 복제(서브계정) 행과 체결 없이 끝난 행(1단계 전 · 실현 손익 0)은 뺀다.
+    전략 유형(stype)까지 맞춰 1번의 옛 방식(바로 진입·2배) 거래가 새 방식 실적에 섞이지 않게 한다."""
     from sqlalchemy import select
     from app.core.strategy_status import TERMINAL_STATUSES
     from app.models.strategy_instance import StrategyInstance as SI
-    from app.services.pump_flip_live import FAM_I4
-    v = [float(x or 0) for x in db.execute(select(SI.realized_pnl).where(
-        SI.entry_signal == FAM_I4.signal, SI.entry_origin == FAM_I4.origin, SI.copy_parent_id.is_(None), SI.current_stage >= 1, SI.realized_pnl != 0,
+    from app.models.strategy_template import StrategyTemplate as ST
+    v = [float(x or 0) for x in db.execute(select(SI.realized_pnl).join(ST, ST.id == SI.strategy_template_id).where(
+        ST.strategy_type == fam.stype, SI.entry_signal == fam.signal, SI.entry_origin == fam.origin, SI.copy_parent_id.is_(None), SI.current_stage >= 1, SI.realized_pnl != 0,
         SI.status.in_(tuple(TERMINAL_STATUSES)))).scalars()]
     return {"n": len(v), "wins": sum(x > 0 for x in v), "sum": sum(v)}
 
@@ -53,19 +60,32 @@ def board_line(raw) -> str | None:
     return ("실주문 준비됨" if d.get("ready") else f"실주문 안 함 — {d.get('why') or '?'}") + stop + " · " + record_text(d.get("record") or {})
 
 
-def _order(db, bc, PL, sym: str, ev: dict, stop: bool = True) -> tuple[bool, str]:
+def _order(db, bc, PL, sym: str, ev: dict, stop: bool, fam) -> tuple[bool, str]:
     """잠금 안에서 부른다 — 앞 종목·잠금 대기로 늦어졌을 수 있어 나이와 준비 상태를 주문 직전에 다시 본다."""
     px = W._last_price(bc, sym)                                  # 먼저 받아 둔다 — 시세 응답이 늦어도 아래 나이 판정이 나중이게
     age = W._now_ms() - ev["t"]
     if not 0 <= age <= FRESH_MS:
         return False, f"진입 시각에서 {age / 60_000:.0f}분 지남 — 쫓지 않음"
-    p = PL.live_params(db, PL.FAM_I4)
+    p = PL.live_params(db, fam)
     if p.get("stop", True) != stop:
         return False, "손절 설정이 방금 바뀜 — 이번 신호는 건너뜀"
-    return PL.open_live(db, sym, ev, p, price_now=px, fam=PL.FAM_I4)
+    return PL.open_live(db, sym, ev, p, price_now=px, fam=fam)
 
 
 def run_pump_flip_i4_live_once() -> dict:
+    """1번 → 지표 합의 차례로 {가족: 결과}. 한 가족의 실패가 다른 가족을 막지 않는다."""
+    from app.services import pump_flip_live as PL
+    out = {}
+    for fam in (PL.FAM_4H, PL.FAM_I4):
+        try:
+            out[fam.key] = run_family(fam)
+        except Exception as e:                                              # noqa: BLE001
+            logger.error("[%s] 실주문 회차 실패", fam.fix, exc_info=True)
+            out[fam.key] = {"error": type(e).__name__}
+    return out
+
+
+def run_family(fam) -> dict:
     from sqlalchemy import select
     from app.core.redis_client import get_redis_client
     from app.models.pump_flip_trade import PumpFlipTrade as Row
@@ -74,24 +94,24 @@ def run_pump_flip_i4_live_once() -> dict:
     lines: list[str] = []
     r = get_redis_client()
     with SessionLocal() as db:
-        live = PL.live_params(db, PL.FAM_I4)
+        live = PL.live_params(db, fam)
         stop = bool(live.get("stop", True))
-        stat["ready"], stat["why"], stat["stop"] = bool(live["ok"]), live["why"], stop
+        stat["ready"], stat["why"], stat["stop"] = bool(live["ok"]), live["why"], (stop if fam.s_stop else None)
         try:
-            stat["record"] = record(db)
+            stat["record"] = record(db, fam)
         except Exception as e:                                              # noqa: BLE001 — 실적 표시는 주문과 무관
             db.rollback()
-            logger.warning("[Fix544] 실적 조회 실패: %s", type(e).__name__)
+            logger.warning("[%s] 실적 조회 실패: %s", fam.fix, type(e).__name__)
         if live["ok"]:
             from app.integrations.binance.client import BinanceClient, get_ip_ban_remaining_sec
             now = W._now_ms()
             rows = [] if get_ip_ban_remaining_sec() > 0 else db.execute(select(Row).where(
-                Row.mode == ROW_MODES[stop], Row.side == "SHORT", Row.status == "OPEN",
+                Row.mode == row_mode(fam, stop), Row.side == "SHORT", Row.status == "OPEN",
                 Row.opened_at >= W._dt(now) - timedelta(milliseconds=FRESH_MS)).order_by(Row.entry_ts, Row.id)).scalars().all()
             todo = [(x.symbol, {"type": "open", "side": "SHORT", "price": float(x.entry_price), "sl": float(x.sl_price), "tp": float(x.tp_price),
                                       "t": int(x.entry_ts), "sig_t": int(x.signal_ts)}) for x in rows if 0 <= now - int(x.entry_ts) <= FRESH_MS]
             bc = BinanceClient(api_key="", api_secret="", is_testnet=False) if todo else None      # 현재가만 — 키 없음
-            for sym, ev in todo:                                            # 표식 = 종목+신호(행 번호 아님) — 손절 칸을 바꿔도 같은 신호를 두 번 사지 않는다
+            for sym, ev in todo:                                            # 표식 = 종목+신호 · 두 가족 공용 — 손절 칸이나 켠 줄을 바꿔도 같은 신호를 두 번 사지 않는다
                 try:
                     if not r.set(f"pumpflipi4:done:{sym}:{ev['sig_t']}", "1", nx=True, ex=DONE_TTL):
                         continue
@@ -101,22 +121,22 @@ def run_pump_flip_i4_live_once() -> dict:
                     continue
                 stat["rows"] += 1
                 try:
-                    ok, why = PL.with_open_lock(r, lambda: _order(db, bc, PL, sym, ev, stop))
+                    ok, why = PL.with_open_lock(r, lambda: _order(db, bc, PL, sym, ev, stop, fam))
                 except Exception as e:                                      # noqa: BLE001 — 한 종목 실패가 다음 종목을 막지 않게
                     db.rollback()
                     ok, why = False, f"오류 {type(e).__name__} — 사람 확인 필요"
-                    logger.error("[Fix544] %s 실주문 오류", sym, exc_info=True)
+                    logger.error("[%s] %s 실주문 오류", fam.fix, sym, exc_info=True)
                 stat["opened" if ok else "refused"] += 1
                 lines.append(f"💰 실주문 {sym} SHORT — {'진입 ' + why if ok else '안 함: ' + why}")
         if lines:
             try:
                 from app.services.notification_service import NotificationService
-                NotificationService(db).send_system_alert(title="🎯 급등 정점 지표 합의 (실주문)", body="\n".join(lines + [record_text(stat["record"])]))
+                NotificationService(db).send_system_alert(title=TITLES[fam.key], body="\n".join(lines + [record_text(stat["record"])]))
                 db.commit()
             except Exception as e:                                          # noqa: BLE001
-                logger.warning("[Fix544] 텔레그램 실패: %s", type(e).__name__)
+                logger.warning("[%s] 텔레그램 실패: %s", fam.fix, type(e).__name__)
     try:
-        r.setex(LAST_KEY, DONE_TTL, json.dumps({"at": W._now_ms(), **stat}))
+        r.setex(LAST_KEYS[fam.key], DONE_TTL, json.dumps({"at": W._now_ms(), **stat}))
     except Exception:                                                       # noqa: BLE001
         pass
     return stat

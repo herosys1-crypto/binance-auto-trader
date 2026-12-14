@@ -1,4 +1,5 @@
 """급등 정점 SHORT · 돌파 LONG 그림자 워커 (D-148 · 2026-12-01). 주문 없음 — 가상 기록만.
+🥇 Fix 547: 여기서 하던 「신호 즉시 실주문」(Fix 501)은 없앴다 — 1번 실주문은 지표 확인 뒤 pump_flip_i4_live_worker 가 낸다.
 
 15분마다(15분봉 마감 1분 뒤):
   1. 모드 `pumpflip_mode` (off | shadow, 기본 shadow). on 은 없다 — 실주문은 그림자 판정 뒤 사장님 결정으로 따로 만든다.
@@ -295,11 +296,8 @@ def _run(r, stat: dict, retry: bool) -> bool:
     with SessionLocal() as db:
         mode = _setting(db, "pumpflip_mode", "shadow").lower()
         stat["mode"] = mode
-        from app.services import pump_flip_live as PL   # 🧪 Fix 501 실주문 (기한 정리 없음 — 사장님 「기간은 정하지 않아야 해」)
         if mode not in ("shadow", "on"):
             return False
-        live = PL.live_params(db) if mode == "on" else {"ok": False, "why": "그림자"}
-        stat["live"] = live.get("why") or "준비됨"
         from app.integrations.binance.client import BinanceClient, get_ip_ban_remaining_sec
         if get_ip_ban_remaining_sec() > 0:
             stat["skipped"] = "ip_ban"
@@ -370,11 +368,6 @@ def _run(r, stat: dict, retry: bool) -> bool:
                     r.lpush("pumpflip:signals", json.dumps({"sym": sym, **ev}))
                     r.ltrim("pumpflip:signals", 0, 499)
                 line = _record(db, sym, ev, "shadow")         # 그림자 기록은 늘 (판정 기준과 같은 숫자)
-                if ev["type"] == "open" and live.get("ok") and 0 <= now - int(ev["t"]) <= 2 * M15:
-                    # 💰 Fix 501 실주문: 방금 마감한 4H 봉의 진입만(밀린 옛 사건·미래 시각 사건은 쫓지 않는다)
-                    ok, why = PL.with_open_lock(r, lambda: PL.open_live(db, sym, ev, live, price_now=_last_price(bc, sym)))   # Fix 526 가족 공용 잠금
-                    lines.append(f"💰 실주문 {sym} {ev['side']} — {'진입 ' + why if ok else '안 함: ' + why}"
-                                 + (" (4H 마감 직후 재시도)" if retry else ""))
                 if line:
                     lines.append(line)
                 stat["events"] += 1

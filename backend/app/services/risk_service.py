@@ -91,7 +91,7 @@ def resolve_force_sl(
     return enabled, threshold
 
 
-LIQ_GUARD_SIGNALS = frozenset({"pumpflipi4"})   # 🎯 Fix 544: 강제청산가 바로 앞에서 먼저 닫는 가족 (다른 가족은 무변경)
+LIQ_GUARD_SIGNALS = frozenset({"pumpflipi4", "pumpflip"})   # 🎯 Fix 544: 강제청산가 바로 앞에서 먼저 닫는 가족 (다른 가족은 무변경)
 FORCE_SL_EVENT_DEDUP_MINUTES = 60      # Fix 357: 같은 전략의 FORCE_STOP_LOSS_TRIGGERED 는 60분에 1건 (Claude 가 정함)
 
 

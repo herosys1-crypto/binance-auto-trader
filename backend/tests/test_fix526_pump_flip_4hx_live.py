@@ -35,7 +35,7 @@ def test_4hx_live_params_own_keys_fail_closed(settings):
         assert L.live_params(None, F)["sides"] == want            # 이상한 값 = 기본 SHORT
     settings["pumpflip4hx_mode"] = "shadow"
     assert L.live_params(None, F)["ok"] is False
-    assert L.live_params(None)["sides"] == "BOTH"                  # 4H 는 양방향 그대로
+    assert L.live_params(None)["sides"] == "SHORT"                 # Fix 547: 1번도 SHORT 만
 
 
 def test_4hx_open_tags_own_family(monkeypatch):
@@ -163,11 +163,12 @@ def test_open_lock_serializes_and_fails_closed():
 
 
 def test_both_workers_order_only_inside_lock():
-    for path in ("app/workers/pump_flip_worker.py", "app/workers/pump_flip_tf_worker.py"):
+    assert "open_live" not in open("app/workers/pump_flip_worker.py", encoding="utf-8").read()      # Fix 547: 신호 즉시 주문은 없앴다
+    for path in ("app/workers/pump_flip_tf_worker.py",):
         src = open(path, encoding="utf-8").read()
         assert src.count("PL.open_live(") == 1 and "PL.with_open_lock(r, lambda: PL.open_live(" in src.replace("\r\n", "\n")
     src = open("app/workers/pump_flip_i4_live_worker.py", encoding="utf-8").read()     # Fix 544: 잠금 안 _order 한 곳
-    assert src.count("PL.open_live(") == 1 and src.count("_order(") == 2 and "PL.with_open_lock(r, lambda: _order(db, bc, PL, sym, ev, stop))" in src
+    assert src.count("PL.open_live(") == 1 and src.count("_order(") == 2 and "PL.with_open_lock(r, lambda: _order(db, bc, PL, sym, ev, stop, fam))" in src
 
 
 def test_4hx_refuses_untagged_params_and_only_workers_call_open_live(monkeypatch):
@@ -180,4 +181,4 @@ def test_4hx_refuses_untagged_params_and_only_workers_call_open_live(monkeypatch
                                  price_now=100, fam=F)[1] and created == []
     callers = sorted(str(p).replace("\\", "/") for p in pathlib.Path("app").rglob("*.py")
                      if "open_live(" in p.read_text(encoding="utf-8").replace("def open_live(", ""))
-    assert callers == ["app/workers/pump_flip_i4_live_worker.py", "app/workers/pump_flip_tf_worker.py", "app/workers/pump_flip_worker.py"]
+    assert callers == ["app/workers/pump_flip_i4_live_worker.py", "app/workers/pump_flip_tf_worker.py"]

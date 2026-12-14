@@ -36,6 +36,12 @@ def pump_flip_status(db: Session = Depends(get_db), user_id: int = Depends(get_c
                 res[name] = json.loads(v) if v else None
             except ValueError:
                 res[name] = None
+        try:                                    # 🥇 Fix 547: 실주문 준비 상태는 주문 워커(매시 :02·:13)가 적는다
+            o = json.loads(r.get("pumpflip:order_last") or "null")
+            if o and res["last"]:
+                res["last"]["live"] = "준비됨" if o.get("ready") else (o.get("why") or "?")
+        except (ValueError, AttributeError):
+            pass
         for k in r.scan_iter("pumpflip:state:*"):
             sym = (k.decode() if isinstance(k, bytes) else k).split(":", 2)[2]
             try:

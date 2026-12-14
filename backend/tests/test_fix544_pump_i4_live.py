@@ -61,7 +61,7 @@ def test_open_uses_validated_exit(monkeypatch, settings):
     assert si.force_sl_enabled_override is True and si.force_sl_roi_override == Decimal("60.0") and si.tp1_pct_override == Decimal("12.5")
     kw = L.template_kwargs("XUSDT", "SHORT", 600, NOW, F)
     assert kw["tp1_qty_ratio"] == 100 and kw["tp2_qty_ratio"] == 25 and kw["strategy_type"] == "pump_flipi4" and kw["leverage"] == 1 and created[0]["leverage_override"] == 1
-    for f in (L.FAM_4H, L.FAM_4HX):
+    for f in (L.FAM_4HX,):
         assert L.template_kwargs("XUSDT", "SHORT", 600, NOW, f)["tp1_qty_ratio"] == 25 and L.template_kwargs("X", "SHORT", 1, NOW, f)["leverage"] == 2 and not f.full_tp and f.yields_to is None
 
 
@@ -158,7 +158,7 @@ def env(monkeypatch, settings):
     monkeypatch.setattr(B, "get_ip_ban_remaining_sec", lambda: st["ban"])
     monkeypatch.setattr(B, "BinanceClient", lambda **kw: None)
     monkeypatch.setattr("app.core.redis_client.get_redis_client", lambda: st["r"])
-    monkeypatch.setattr(LW, "record", lambda db: st["rec"])
+    monkeypatch.setattr(LW, "record", lambda db, fam: st["rec"])
     monkeypatch.setattr(N, "NotificationService", lambda db: type("S", (), {"send_system_alert": lambda self, title, body: st["tg"].append(body)})())
     monkeypatch.setattr(L, "open_live", lambda db, sym, ev, p, price_now=None, fam=None: st["opened"].append((sym, ev, p["ok"], fam.key)) or (True, "#1"))
 
@@ -172,16 +172,16 @@ def env(monkeypatch, settings):
 
 def test_worker_orders_once_per_signal(env, settings):
     env["row"]()
-    s = LW.run_pump_flip_i4_live_once()
+    s = LW.run_family(F)
     assert s["ready"] is False and env["opened"] == [] and env["tg"] == []                   # 기본 = 주문 없음
     settings.update(READY)
-    s = LW.run_pump_flip_i4_live_once()
+    s = LW.run_family(F)
     sym, ev, ok, fam = env["opened"][0]
     assert s["opened"] == 1 and (sym, ok, fam) == ("XUSDT", True, "pumpflipi4")
     assert (ev["side"], ev["price"], ev["sl"], ev["tp"], ev["t"]) == ("SHORT", 100.0, 160.0, 87.5, T)
     assert len(env["tg"]) == 1 and "진입 #1" in env["tg"][0]
     env["now"] += 11 * 60_000                                                               # :13 두 번째 실행 — 다시 사지 않는다
-    assert LW.run_pump_flip_i4_live_once()["rows"] == 0 and len(env["opened"]) == 1 and len(env["tg"]) == 1
+    assert LW.run_family(F)["rows"] == 0 and len(env["opened"]) == 1 and len(env["tg"]) == 1
     assert LW.board_line(env["r"].get("pumpflipi4:last")).startswith("실주문 준비됨")
 
 
@@ -189,11 +189,11 @@ def test_worker_ignores_everything_else(env, settings):
     settings.update(READY)
     env["row"]("A", t=T - W.H4); env["row"]("B", status="CLOSED"); env["row"]("C", mode="cfm4xi4"); env["row"]("D", mode="cfm4h03"); env["row"]("E", mode="shadow"); env["row"]("F", mode="cfm4hi4"); env["row"]("I", mode="cfm4hn1")
     env["row"]("G", side="LONG"); env["row"]("H", t=T + 3_600_000)
-    assert LW.run_pump_flip_i4_live_once()["rows"] == 0
+    assert LW.run_family(F)["rows"] == 0
     env["row"]("X"); env["ban"] = 30
-    assert LW.run_pump_flip_i4_live_once()["rows"] == 0
+    assert LW.run_family(F)["rows"] == 0
     env["ban"] = 0; settings.update(H4_READY)                                                # 4H 실주문 켜짐 → 양보
-    s = LW.run_pump_flip_i4_live_once()
+    s = LW.run_family(F)
     assert s["ready"] is False and "둘 중 하나만" in s["why"] and env["opened"] == []
     assert "둘 중 하나만" in LW.board_line(env["r"].get("pumpflipi4:last"))
 
@@ -203,11 +203,11 @@ def test_worker_isolates_errors_and_needs_mark(env, settings, monkeypatch):
     env["row"]("A"); env["row"]("B")
     real = L.open_live
     monkeypatch.setattr(L, "open_live", lambda db, sym, *a, **k: (_ for _ in ()).throw(RuntimeError("x")) if sym == "A" else real(db, sym, *a, **k))
-    s = LW.run_pump_flip_i4_live_once()
+    s = LW.run_family(F)
     assert (s["opened"], s["refused"]) == (1, 1) and [o[0] for o in env["opened"]] == ["B"] and "사람 확인" in env["tg"][0]
     env["row"]("C")
     monkeypatch.setattr(env["r"], "set", lambda *a, **k: (_ for _ in ()).throw(ConnectionError()))
-    s = LW.run_pump_flip_i4_live_once()                                                      # 표식을 못 남기면 주문하지 않는다
+    s = LW.run_family(F)                                                      # 표식을 못 남기면 주문하지 않는다
     assert s["opened"] == 0 and len(env["opened"]) == 1
 
 
@@ -215,12 +215,12 @@ def test_stop_switch_picks_the_row_and_never_buys_twice(env, settings):
     """Fix 546: 손절 끔 = 손절 없음 행(+90%) · 같은 신호는 칸을 바꿔도 한 번만."""
     settings.update(READY); env["row"](); env["row"](mode="cfm4hn1")
     assert L.live_params(None, F)["stop"] is True
-    LW.run_pump_flip_i4_live_once()
+    LW.run_family(F)
     for off in ("0", "off", "False", "no"):
         settings["pumpflipi4_stop_enabled"] = off
-        assert L.live_params(None, F)["stop"] is False and LW.run_pump_flip_i4_live_once()["rows"] == 0
+        assert L.live_params(None, F)["stop"] is False and LW.run_family(F)["rows"] == 0
     assert [o[1]["sl"] for o in env["opened"]] == [160.0] and "손절 없음" in LW.board_line(env["r"].get("pumpflipi4:last"))
-    env["row"]("YUSDT", mode="cfm4hn1"); LW.run_pump_flip_i4_live_once()
+    env["row"]("YUSDT", mode="cfm4hn1"); LW.run_family(F)
     assert env["opened"][-1][0] == "YUSDT" and env["opened"][-1][1]["sl"] == 190.0
     for bad in ("", "x", None):
         settings["pumpflipi4_stop_enabled"] = bad
@@ -232,14 +232,14 @@ def test_stop_switch_changed_while_waiting(env, settings, monkeypatch):
     settings.update(READY); env["row"]()
     real = L.with_open_lock
     monkeypatch.setattr(L, "with_open_lock", lambda r, fn, **k: settings.update({"pumpflipi4_stop_enabled": "0"}) or real(r, fn, **k))
-    assert LW.run_pump_flip_i4_live_once()["refused"] == 1 and env["opened"] == []
+    assert LW.run_family(F)["refused"] == 1 and env["opened"] == []
 
 
 def test_no_stop_order_numbers():
     n = L.order_numbers(dict(EV, sl=190.0), F)
     assert (n["sl_roi"], n["tp_roi"]) == (90.0, 12.5) and n["sl_roi"] <= F.sl_roi_max
     with pytest.raises(ValueError):
-        L.order_numbers(EV)                                                                  # 2배 가족은 지금처럼 50% 이상 손절을 거절
+        L.order_numbers(EV, L.FAM_4HX)                                                                  # 2배 가족은 지금처럼 50% 이상 손절을 거절
 
 
 def test_record_text():
@@ -257,5 +257,5 @@ def test_worker_rechecks_age_right_before_order(env, settings, monkeypatch):
         env["now"] += 31 * 60_000
         return real(r, fn, **k)
     monkeypatch.setattr(L, "with_open_lock", slow)
-    s = LW.run_pump_flip_i4_live_once()
+    s = LW.run_family(F)
     assert s["refused"] == 1 and env["opened"] == [] and "쫓지 않음" in env["tg"][0]

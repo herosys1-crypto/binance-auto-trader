@@ -43,24 +43,26 @@ def test_live_params_fail_closed(settings):
     assert L.live_params(None)["ok"] is False
 
 
-def test_order_numbers():
-    s = L.order_numbers({"side": "SHORT", "price": 100, "sl": 120, "tp": 87.5})
+def test_order_numbers():          # 2배 사다리 = Fix 547 부터 4hx 만 (1번은 test_fix547)
+    from functools import partial
+    f = partial(L.order_numbers, fam=L.FAM_4HX)
+    s = f({"side": "SHORT", "price": 100, "sl": 120, "tp": 87.5})
     assert s == {"side": "SHORT", "sl_roi": 40.0, "tp_roi": 25.0}
-    lg = L.order_numbers({"side": "LONG", "price": 100, "sl": 85, "tp": 125})
+    lg = f({"side": "LONG", "price": 100, "sl": 85, "tp": 125})
     assert lg == {"side": "LONG", "sl_roi": 30.0, "tp_roi": 50.0}
     for bad in ({"side": "SHORT", "price": 100, "sl": 90, "tp": 87.5}, {"side": "X", "price": 1, "sl": 1, "tp": 1},
                 {"side": "LONG", "price": 0, "sl": 1, "tp": 2}, {"side": "SHORT", "price": 100, "sl": 160, "tp": 87.5}):
         with pytest.raises(ValueError):
-            L.order_numbers(bad)
+            f(bad)
 
 
 def test_template_uses_instance_ladder():
     """익절 = 사장님 수동 전략과 같은 사다리 (TP1~5 = 10/15/20/25/30 · 25%씩 · TP6~ 자동 연장)."""
-    kw = L.template_kwargs("XUSDT", "SHORT", 100, NOW)
+    kw = L.template_kwargs("XUSDT", "SHORT", 100, NOW, L.FAM_4HX)
     assert kw["leverage"] == 2 and kw["stages_config"]["stages_count"] == 1 and kw["total_capital"] == Decimal("100")
     assert [kw[f"tp{n}_percent"] for n in range(1, 6)] == [Decimal(str(v)) for v in (10, 15, 20, 25, 30)]
     assert all(kw[f"tp{n}_qty_ratio"] == Decimal("25") for n in range(1, 5))
-    assert "tp6_percent" not in kw and kw["strategy_type"] == "pump_flip"
+    assert "tp6_percent" not in kw and kw["strategy_type"] == "pump_flip4hx"
     assert L.TP_START_ROI == 25.0 and L.TRAIL_RETRACE == 5.0   # 기본 = 지금 그대로 · 35·15 는 설정 키로(사장님 12/09 「차후에 진행여부를 정하자」)
 
 
@@ -120,9 +122,9 @@ def test_open_live_creates_and_tags(monkeypatch):
                           exec_factory=_START_OK)
     assert ok and why == "#42"
     kw = created[0]
-    assert kw["entry_origin"] == "auto_pumpflip" and kw["leverage_override"] == 2 and kw["exchange_account_id"] == 3
+    assert kw["entry_origin"] == "auto_pumpflip" and kw["leverage_override"] == 1 and kw["exchange_account_id"] == 3
     si = created_si[-1]
-    assert si.tp1_pct_override == Decimal("25.0") and si.force_sl_roi_override == Decimal("40.0") and si.force_sl_enabled_override
+    assert si.tp1_pct_override == Decimal("12.5") and si.force_sl_roi_override == Decimal("20.0") and si.force_sl_enabled_override
     assert si.trailing_retrace_pct == Decimal("5.0")
     assert si.entry_signal == "pumpflip" and "hold_until" not in si.entry_signal_meta
 

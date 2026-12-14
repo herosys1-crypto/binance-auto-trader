@@ -82,7 +82,7 @@ _BY_PREFIX: tuple[tuple[str, AutoFamily], ...] = (
     ("pump_dump_short", AutoFamily("pds", "세력 펌프·덤프 SHORT 마틴게일", "펌프덤프")),   # 🎰 Fix 477
     ("pump_flip4hx", AutoFamily("pumpflip4hx", "급등 정점 4H 완화", "급등정점완화")),        # 🧪 Fix 526 (pump_flip 보다 먼저 — 접두사)
     ("pump_flipi4", AutoFamily("pumpflipi4", "급등 정점 지표 합의 SHORT", "급등지표합의")),        # 🎯 Fix 544 (접두사 — pump_flip 보다 먼저)
-    ("pump_flip", AutoFamily("pumpflip", "급등 정점 SHORT·돌파 LONG", "급등정점")),          # 🧪 Fix 501
+    ("pump_flip", AutoFamily("pumpflip", "급등 정점 SHORT·돌파 LONG", "급등정점")),          # 🧪 Fix 501 · Fix 547 pump_flipg1 도 여기
 )
 MANAGED = AutoFamily("managed_reentry", "심볼 관리 재진입", "관리재진입")
 HUMAN_TEMPLATE_AUTO = AutoFamily("human_template_auto", "사람 전략 자동 재시작·재진입", "자동재시작")

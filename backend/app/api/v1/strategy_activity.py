@@ -40,12 +40,13 @@ SHADOW_MODES = {
     "cfm4hi4": "급등 정점 4H · 지표 합의", "cfm4xi4": "급등 정점 4H 완화 · 지표 합의",
     "cfm4hs6": "급등 정점 4H · 지표 합의 1배·손절 60%", "cfm4xs6": "급등 정점 4H 완화 · 지표 합의 1배·손절 60%",
     "cfm4hn1": "급등 정점 4H · 지표 합의 1배·손절 없음", "cfm4xn1": "급등 정점 4H 완화 · 지표 합의 1배·손절 없음",
+    "cfm4hg1": "급등 정점 4H · 지표 8개 약세 1배(1번 방식)", "cfm4xg1": "급등 정점 4H 완화 · 지표 8개 약세 1배",
 }
 # Fix 521: 가족마다 자기 알림 제목만 붙인다 (예전엔 종목만 맞으면 다른 가족 알림 — 급등 정점 SHORT 줄에 급등 초입 LONG 알림이 붙었다)
 NOTE_KEYS = {
     "shadow": ("급등 정점 SHORT", "급등 정점 포지션 관리"), "shadow4x": ("급등 정점 4hx", "급등 정점 포지션 관리"),
     "shadow1h": ("급등 정점 1h",), "shadow1d": ("급등 정점 1d",), "prepump": ("급등 초입",),
-    **{m: ("급등 정점 확인 진입",) for m in ("cfm4h03", "cfm4h10", "cfm4x03", "cfm4x10", "cfm4hi4", "cfm4xi4", "cfm4hs6", "cfm4xs6", "cfm4hn1", "cfm4xn1")},
+    **{m: ("급등 정점 확인 진입",) for m in ("cfm4h03", "cfm4h10", "cfm4x03", "cfm4x10", "cfm4hi4", "cfm4xi4", "cfm4hs6", "cfm4xs6", "cfm4hn1", "cfm4xn1", "cfm4hg1", "cfm4xg1")},
 }
 CHILD_MODES = {"add4h": ("shadow", "불리 추가"), "add4x": ("shadow4x", "불리 추가"),
                "pyr4h": ("shadow", "유리 추가"), "pyr4x": ("shadow4x", "유리 추가")}

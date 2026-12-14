@@ -55,7 +55,7 @@ def test_closes_before_exchange_liquidation(run):
     assert q == [Decimal("0.5")] and status != "STAGE1_OPEN"
 
 
-@pytest.mark.parametrize("kw", [dict(mark=65900, liq=68000), dict(mark=66000), dict(mark=66000, liq=68000, signal="pumpflip"), dict(mark=54000, liq=54500)])
+@pytest.mark.parametrize("kw", [dict(mark=65900, liq=68000), dict(mark=66000), dict(mark=66000, liq=68000, signal="pumpflip4hx"), dict(mark=54000, liq=54500)])
 def test_guard_does_not_fire(run, kw):
     """가드선 전 · 청산가 없음 · 다른 가족 · 깨진 청산가(평단 +10% 안쪽)는 지금 손절선 그대로."""
     assert run(**kw) == ([], "STAGE1_OPEN")
@@ -73,6 +73,13 @@ def test_owner_added_margin_is_never_closed_by_us(run):
 def test_1x_exits(run, mark, kw, want):
     """🪙 Fix 546."""
     q, status = run(mark, lev=1, tp="12.5", **{"sl_roi": "60", **kw})
+    assert (q, status) == ([], "STAGE1_OPEN") if want == "open" else q == [Decimal("0.5")] and status != "STAGE1_OPEN" and (want != "done" or status == "COMPLETED")
+
+
+@pytest.mark.parametrize("mark,want", [(45000, "done"), (45050, "open"), (79900, "open"), (80050, "stop")])
+def test_first_strategy_1x_exits(run, mark, want):
+    """🥇 Fix 547 1번: 가격 −10% 에서 전량 익절 · +60% 손절."""
+    q, status = run(mark, stype="pump_flipg1", signal="pumpflip", lev=1, tp="10", sl_roi="60")
     assert (q, status) == ([], "STAGE1_OPEN") if want == "open" else q == [Decimal("0.5")] and status != "STAGE1_OPEN" and (want != "done" or status == "COMPLETED")
 
 

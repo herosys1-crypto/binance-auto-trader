@@ -198,6 +198,8 @@ def build(db: Any) -> dict:
     try:                                   # 🎯 Fix 544: 지표 합의 실주문 준비 상태·실적 한 줄 (워커 스냅숏 읽기만)
         from app.workers.pump_flip_i4_live_worker import board_line as _i4_board
         _i4_line = _i4_board(get_redis_client().get("pumpflipi4:last"))
+        _g1_line = _i4_board(get_redis_client().get("pumpflip:order_last"))          # 🥇 Fix 547 1번 실주문 준비·실적
+        _watch_line = " · ".join(x for x in (_g1_line, _watch_line) if x) or None
     except Exception:  # noqa: BLE001 — 화면이 죽지 않게
         _i4_line = None
     for p in ps:

@@ -9,6 +9,8 @@
   s6·n1 = i4 와 같은 진입 · **레버리지 1배** · 익절 가격 12.5% 전량 (Fix 546 · 2026-12-14 사장님 「레버리지를 사용하지 않고 숏으로 진입하고 손절을 하지 않은 방식」
   → 「두 가지 모두 그림자로 개발」): s6 = 손절 60% · n1 = 손절 없음 — 1배도 약 +95% 에서 거래소 강제청산이라 그 직전 +90% 에서 먼저 닫는다.
   (근거 no_stop_1x_check_2026_12_14.py — s6 101건 91.1% +5,898 · n1 99건 94.9% +6,961 · 증거금 1,000)
+  g1 = 신호 뒤 내려오지 않았어도 **지표 8개가 처음 모두 약세가 된 1시간봉**의 다음 시가 · 1배 · 익절 10% 전량 · 손절 60% (Fix 547 · 2026-12-14 사장님
+  「1번 개선안으로 개발하고 배포까지」 — 급등 정점 4H(1번) 실주문이 이 갈래를 주문한다). 근거 pump_4h_winrate_*_2026_12_14.py — 118건 94.1% +6,664.
 청산 = 실주문 엔진 흉내(1시간봉): TP1 25 부터 5 간격으로 남은 수량 25%씩 · 첫 익절 뒤 고점 −5%p 추적 · 손절 = 행의 sl_price.
   연구 재생(pump_stop_rescue_study_2026_12_13.sim "now")과 같은 값이 나와야 한다(시험으로 고정). SHORT 전용 · 주문 없음.
 """
@@ -25,9 +27,9 @@ TP_PART = 0.25
 TRAIL = 5.0
 MAX_DAYS = 60                                       # 실주문은 기한 없음 — 기록이 영원히 열려 있지 않게만 (Claude가 정함)
 MAX_GAP = 0.5                                       # 1시간봉 시가/직전 종가 차이 50%↑ = 계약 변경 같은 가격 단절 (Fix 532 와 같은 값)
-ARMS = {"00": 0.0, "03": 0.03, "10": 0.10, "i4": 0.03, "s6": 0.03, "n1": 0.03}
+ARMS = {"00": 0.0, "03": 0.03, "10": 0.10, "i4": 0.03, "s6": 0.03, "n1": 0.03, "g1": None}      # None = 가격 조건 없음(지표만)
 IND_ARM = "i4"
-IND_ARMS = {"i4": 2, "s6": 1, "n1": 1}              # 지표 합의로 들어가는 갈래 → 레버리지 (진입은 셋이 같다)
+IND_ARMS = {"i4": 2, "s6": 1, "n1": 1, "g1": 1}     # 지표 합의로 들어가는 갈래 → 레버리지 (i4·s6·n1 은 진입이 같다 · g1 은 가격 조건 없음)
 NO_STOP_ARM = "n1"
 IND_WARM = 100 * 4 * H1                             # 지표 예열 = 4시간봉 100개 (RSI·EMA 시작값 영향이 사라지는 길이)
 IND_MIN = 34                                        # 지표가 나오기 시작하는 봉 수 (연구와 같음)
@@ -42,10 +44,12 @@ class Params:
     one_tp: float = 0.125                           # 1배 갈래(s6·n1) 익절 · s6 손절 · n1 강제청산 직전 멈춤 (가격폭 · Fix 546 연구 값)
     one_sl: float = 0.60
     one_cap: float = 0.90
+    g_tp: float = 0.10                              # g1 갈래(Fix 547) 익절·손절 가격폭
+    g_sl: float = 0.60
 
     def exits(self, arm: str) -> tuple[float, float]:
         """지표 합의 갈래의 (익절, 손절) 가격폭."""
-        return {"i4": (self.ind_tp, self.ind_sl), "s6": (self.one_tp, self.one_sl), "n1": (self.one_tp, self.one_cap)}[arm]
+        return {"i4": (self.ind_tp, self.ind_sl), "s6": (self.one_tp, self.one_sl), "n1": (self.one_tp, self.one_cap), "g1": (self.g_tp, self.g_sl)}[arm]
 
     @classmethod
     def from_raw(cls, raw: str | None) -> "Params":
@@ -63,7 +67,8 @@ class Params:
         return cls(wait_h=int(num("wait_h", 12, 240, cls.wait_h)), sl=float(num("sl", 0.05, 0.40, cls.sl)),
                    ind_tp=float(num("ind_tp", 0.02, 0.30, cls.ind_tp)), ind_sl=float(num("ind_sl", 0.05, 0.45, cls.ind_sl)),
                    one_tp=float(num("one_tp", 0.02, 0.45, cls.one_tp)), one_sl=float(num("one_sl", 0.05, 0.85, cls.one_sl)),
-                   one_cap=float(num("one_cap", 0.60, 0.92, cls.one_cap)))
+                   one_cap=float(num("one_cap", 0.60, 0.92, cls.one_cap)),
+                   g_tp=float(num("g_tp", 0.02, 0.45, cls.g_tp)), g_sl=float(num("g_sl", 0.05, 0.85, cls.g_sl)))
 
 
 def is_break(prev_c: float, o: float) -> bool:
@@ -114,14 +119,15 @@ def indicator_gate(rows: list[dict]) -> dict[int, bool]:
     return {x["t"]: z and closed.get((x["t"] + H1) // (4 * H1) * 4 * H1, False) for x, z in zip(r, bearish(r))}
 
 
-def find_entry(sig_px: float, sig_ts: int, rows: list[dict], drop: float, wait_h: int,
+def find_entry(sig_px: float, sig_ts: int, rows: list[dict], drop: float | None, wait_h: int,
                gate: dict[int, bool] | None = None) -> tuple[int, float] | str | None:
     """신호 뒤 처음으로 1시간봉 종가가 sig_px×(1−drop) 이하로 마감한 봉의 **다음 봉 시가**. → (시각, 가격) | "expired" | "void" | None(아직).
-    rows = sig_ts 부터 이어진 1시간봉 [{t,o,h,l,c,done}] — 빠진 봉이 있으면 그 뒤는 믿지 않는다. gate = 확인 봉이 함께 만족해야 할 조건."""
-    if drop <= 0:
+    rows = sig_ts 부터 이어진 1시간봉 [{t,o,h,l,c,done}] — 빠진 봉이 있으면 그 뒤는 믿지 않는다. gate = 확인 봉이 함께 만족해야 할 조건.
+    drop None = 가격은 보지 않고 gate 만(Fix 547) — 신호 봉이 마감된 순간(sig_ts)부터 본다. gate 없이 부르면 들어가지 않는다."""
+    if drop is not None and drop <= 0:
         return sig_ts, sig_px
-    level = sig_px * (1 - drop) * (1 + 1e-12)       # 정확히 −3% 가 부동소수 오차로 빠지지 않게
-    want, prev_c, armed = sig_ts, sig_px, False
+    level = float("inf") if drop is None else sig_px * (1 - drop) * (1 + 1e-12)       # 정확히 −3% 가 부동소수 오차로 빠지지 않게
+    want, prev_c, armed = sig_ts, sig_px, drop is None and gate is not None and gate.get(sig_ts - H1, False)
     for x in rows:
         if x["t"] < sig_ts:
             continue
@@ -135,7 +141,7 @@ def find_entry(sig_px: float, sig_ts: int, rows: list[dict], drop: float, wait_h
             return "expired"
         if not x["done"]:
             return None
-        armed = x["c"] <= level and (gate is None or gate.get(x["t"], False))
+        armed = x["c"] <= level and (drop is not None if gate is None else gate.get(x["t"], False))
         want, prev_c = want + H1, x["c"]
     return "expired" if not armed and want >= sig_ts + wait_h * H1 else None
 

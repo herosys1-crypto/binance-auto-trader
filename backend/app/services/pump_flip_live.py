@@ -26,6 +26,8 @@
   익절 = TP1 한 번에 전량(가격 8% = ROI 16%) · 손절 = 가격 40%(ROI 80%) · 추적 없음 — 25%씩 나누는 다른 두 가족과 다르다.
   🪙 Fix 546 (2026-12-14 사장님 「1배속 기준으로 모두 변경해서」): i4 실주문은 **레버리지 1배** · 익절 가격 12.5% 전량 ·
      pumpflipi4_stop_enabled 1 = 손절 60%(그림자 s6 행) / 0 = 손절 없음(그림자 n1 행 — 강제청산 직전 +90% 에서만 닫음). 위 8%·40%·2배는 그림자 i4 갈래에만 남는다.
+  🥇 Fix 547 (2026-12-14 사장님 「1번 개선안으로 개발하고 배포까지 진행해주고」): 1번(4H · FAM_4H)도 바로 들어가지 않고 **지표 8개(1h·4h RSI·MACD·OBV·CCI)가 모두
+     약세가 되는 첫 순간**의 그림자 행(cfm4hg1)을 주문한다 — 1배 · 익절 가격 10% 전량 · 손절 60% · SHORT 만. 아래 25%씩 사다리·2배·LONG 은 이제 4hx 에만 남는다.
   지금 방식(4H)과 같은 신호를 쓰므로 둘 중 하나만 실주문: 4H 실주문이 준비돼 있으면 i4 는 주문하지 않는다(yields_to).
   자동 멈춤 = 켠 뒤(또는 마지막으로 푼 뒤)부터의 누적 실현 손실이 pumpflipi4_loss_breaker_usdt 를 넘으면 새 진입 중단(7일 창 아님 — family_loss_breaker.CUMULATIVE).
 """
@@ -50,9 +52,10 @@ TP_START_ROI = 25.0          # 사장님 「+25%부터 수익을 실현」 (인�
 TRAIL_RETRACE = 5.0          # 첫 익절 뒤 고점 ROI 대비 되돌림 청산 %p = 엔진 기본 5 그대로 · 설정 S_TRAIL 이 우선
 # 12/09 사장님 「TP1 35 + 고점 대비 15%p 되돌림에 청산으로 만들어줘」 → 이어서 「기존상태로 … 개발을 해두고 차후에 진행여부를 정하자」:
 #   기본은 지금 그대로(25·5). 35·15 로 바꾸려면 관제실에서 pumpflip_tp1_roi=35 · pumpflip_trailing_retrace_pct=15 (사장님 결정)
-S_TP1, S_TRAIL = "pumpflip_tp1_roi", "pumpflip_trailing_retrace_pct"   # 급등 정점 실주문 가족 공통(4H·4hx) · 새 인스턴스에만
+S_TP1, S_TRAIL = "pumpflip_tp1_roi", "pumpflip_trailing_retrace_pct"   # 사다리 익절 가족(Fix 547 부터 4hx 만) · 새 인스턴스에만
 TEMPLATE_TPS = (10, 15, 20, 25, 30)   # 사장님 수동 전략 템플릿과 같은 사다리 (TP1 이 25 로 옮겨지면 25/30/35/40/45 …)
 MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판정 종가에서 이만큼 넘게 움직였으면 쫓지 않는다(손익 기준 유지)
+S_CONFIRM = "pumpflip_confirm_mode"
 SIDES = ("SHORT", "LONG", "BOTH")
 
 
@@ -76,11 +79,13 @@ class LiveFam:
     leverage: int = LEVERAGE
     sl_pct_max: float = 50.0     # 손절 가격폭 상한(미만) — 2배는 50, 1배는 강제청산(≈+95%) 앞까지
     s_stop: str | None = None    # 손절 켬/끔 칸이 있는 가족(Fix 546)
+    needs_rows: bool = False     # 확인 진입 그림자 행을 주문하는 가족(Fix 547) — 그림자가 꺼져 있으면 준비 안 됨
     yields_to: str | None = None  # 이 가족이 실주문 준비됨이면 나는 주문하지 않는다(같은 신호를 두 번 사지 않게)
 
 
-FAM_4H = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, STYPE, "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "BOTH",
-                 "PUMPFLIP_START_FAILED", FIX)
+FAM_4H = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, "pump_flipg1", "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "SHORT",
+                 "PUMPFLIP_START_FAILED", "Fix547", full_tp=True, sl_roi_max=92.0, leverage=1, sl_pct_max=92.5, needs_rows=True)
+#   stype = pump_flipg1 → 접두사 pump_flip 이라 가족(pumpflip)은 그대로 · 옛 방식(pump_flip) 거래와 실적·전량 익절 예외를 구별한다
 # 4hx SHORT 만 기본 — 실주문 사다리 재생(180일)에서 LONG 추가분 18번 +154 중 뒤 반기 +3.4(≈0) · SHORT 58번 +586 은 두 반기 모두 +. Claude가 정함.
 FAM_4HX = LiveFam("pumpflip4hx", "pumpflip4hx", "auto_pumpflip4hx", "pump_flip4hx", "PUMPFLIP4HX", "pumpflip4hx_mode",
                   "pumpflip4hx_margin_usdt", "pumpflip4hx_max_concurrent", "pumpflip4hx_loss_breaker_usdt", "pumpflip4hx_sides",
@@ -88,7 +93,7 @@ FAM_4HX = LiveFam("pumpflip4hx", "pumpflip4hx", "auto_pumpflip4hx", "pump_flip4h
 FAM_I4 = LiveFam("pumpflipi4", "pumpflipi4", "auto_pumpflipi4", "pump_flipi4", "PUMPFLIPI4", "pumpflipi4_mode",
                  "pumpflipi4_margin_usdt", "pumpflipi4_max_concurrent", "pumpflipi4_loss_breaker_usdt", None,
                  "SHORT", "PUMPFLIPI4_START_FAILED", "Fix546", full_tp=True, sl_roi_max=92.0, leverage=1, sl_pct_max=92.5,
-                 s_stop="pumpflipi4_stop_enabled", yields_to="pumpflip")
+                 s_stop="pumpflipi4_stop_enabled", needs_rows=True, yields_to="pumpflip")
 LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX, FAM_I4)}
 LIVE_SIGNALS = frozenset(f.signal for f in LIVE_FAMS.values())
 LIVE_ORIGINS = frozenset(f.origin for f in LIVE_FAMS.values())
@@ -138,7 +143,7 @@ def fam_by_origin(origin: Any) -> LiveFam | None:
 SETTINGS: dict[str, tuple[str, str, str]] = {
     S_MODE: ("shadow", "off | shadow(가상 기록만) | on(실주문 — 아래 증거금·손실 한도가 0 이면 안 나감 · 준비되면 자동매매 전면 중단 중에도 이 가족만 통과(Fix 502))",
              "사장님 12/01 「가상매매를 진행」 · 실주문 켜기는 사장님"),
-    S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 2배 고정 · 최대 15,000). 0 = 실주문 안 함 · 처음 100 으로 시작", "사장님이 정함 — 아직 0 (12/02 「처음이라 100으로」)"),
+    S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 1배 · 최대 15,000). 0 = 실주문 안 함 · 한 번 지면 증거금의 약 60%", "사장님이 정함 — 아직 0 (12/02 「처음이라 100으로」)"),
     S_LOSS: ("0", "이 가족 최근 7일 실현 손실 한도 USDT (손실 차단기). 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),
     S_MAXC: (str(MAXC_DEFAULT), "동시에 들고 있는 실주문 종목 수 상한", "사장님 12/02 「3번으로」"),
     # 🧪 Fix 526 4H 완화(4hx) — 모드 칸은 그림자 감시(pump_flip_tf_worker)와 같은 칸: on + 증거금 + 손실 한도 = 실주문
@@ -155,9 +160,9 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     FAM_I4.s_margin: ("0", "진입 1번 증거금 USDT (레버리지 1배 · 최대 15,000). 0 = 실주문 안 함 · 한 번 지면 증거금의 약 60%(손절 없음이면 약 90%)", "사장님이 정함 — 아직 0"),
     FAM_I4.s_stop: ("1", "켬 = 가격 +60% 손절 · 끔 = 손절 없음(강제청산 직전 +90% 에서만 닫음) — 새 진입부터", "기본 켬 Claude가 정함(한 번 손실이 작은 쪽) · 사장님 12/14 「손절을 하지 않은 방식」은 끔"),
     FAM_I4.s_maxc: (str(MAXC_DEFAULT), "이 가족 동시 실주문 종목 수 상한", "Claude가 정함 — 24개월 재생 실제 최대 동시 3"),
-    S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 4H·4hx 새 인스턴스에만 (열린 포지션은 그대로)",
+    S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 4hx 새 인스턴스에만 (1번·3번은 전량 익절이라 안 씀)",
             "기본 25 = 지금 그대로 · 후보 35(사장님 12/09 「차후에 진행여부를 정하자」)"),
-    S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 4H·4hx 새 인스턴스에만",
+    S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 4hx 새 인스턴스에만",
               "기본 5 = 엔진 기본 그대로 · 후보 15(사장님 12/09 「차후에 진행여부를 정하자」)"),
 }
 
@@ -198,8 +203,10 @@ def live_params(db, fam: LiveFam = FAM_4H) -> dict:
         why.append(f"{fam.s_margin} 없음")
     if loss is None:
         why.append(f"{fam.s_loss} 없음")
+    if fam.needs_rows and (_s(db, S_CONFIRM) or "shadow").lower() in ("off", "0", "false"):
+        why.append(f"확인 진입 그림자({S_CONFIRM})가 꺼져 있음 — 주문할 신호가 없다")
     if fam.yields_to and not why and live_params(db, LIVE_FAMS[fam.yields_to])["ok"]:      # 🎯 Fix 544 둘 중 하나만
-        why.append(f"지금 방식({fam.yields_to}) 실주문이 켜져 있음 — 둘 중 하나만")
+        why.append(f"1번({fam.yields_to}) 실주문이 켜져 있음 — 둘 중 하나만")
     p["ok"], p["why"] = not why, " · ".join(why)
     return p
 
