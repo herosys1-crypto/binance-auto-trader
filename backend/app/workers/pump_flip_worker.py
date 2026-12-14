@@ -7,6 +7,7 @@
   3. 24h 티커 1회(무게 40) → 24h +30% 이상 또는 고가/저가 1.5배 이상 종목을 3일 무장. 티커가 실패해도 이미 상태가 있는 종목은 계속 판정.
   4. 상태(WATCH·포지션)가 있는 종목은 전부, 무장만 된 IDLE 종목은 돌아가며 IDLE_CAP 개(평소엔 전부).
      새 4H 마감·15분봉을 **시간순으로 섞어** 처리 — 정지 뒤 밀린 봉도 순서대로(15분봉은 최대 15일치).
+     🪙 Fix 550: 코인 종목만 — 주식형(주식 병합 = 가짜 급등)은 무장에서 뺀다. 1번·3번 실주문도 같은 신호에서 나온다.
   5. 사건 → pump_flip_trades 행(유니크 = 종목·방향·진입 시각) · 텔레그램 한 줄(`pumpflip_telegram`).
 판정은 전부 app/services/pump_flip.py (순수 함수). 상태 = Redis `pumpflip:state:{sym}` (15일).
 병렬 실행은 scheduler 의 guarded_job 분산 잠금 + max_instances=1 로 막는다.
@@ -323,6 +324,10 @@ def _run(r, stat: dict, retry: bool) -> bool:
         dec = lambda k: k.decode() if isinstance(k, bytes) else k
         armed = {dec(k).split(":", 2)[2] for k in r.scan_iter("pumpflip:arm:*")}
         stated = {dec(k).split(":", 2)[2] for k in r.scan_iter("pumpflip:state:*")}
+        from app.services.pump_flip_live import non_coin_symbols
+        drop = non_coin_symbols(db, armed)      # 🪙 Fix 550: 주식형 등은 새로 감시하지 않는다(이미 신호 대기·가상 보유 중인 것은 끝까지 본다)
+        armed -= drop
+        stat["non_coin"] = len(drop)
 
         def _load(sym):
             raw = r.get(_k_state(sym))

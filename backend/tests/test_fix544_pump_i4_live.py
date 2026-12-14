@@ -159,6 +159,7 @@ def env(monkeypatch, settings):
     monkeypatch.setattr(B, "BinanceClient", lambda **kw: None)
     monkeypatch.setattr("app.core.redis_client.get_redis_client", lambda: st["r"])
     monkeypatch.setattr(LW, "record", lambda db, fam: st["rec"])
+    monkeypatch.setattr(L, "confirmed_coin", lambda db, sym: (True, ""))                                  # Fix 550 은 test_fix550 에서
     monkeypatch.setattr(N, "NotificationService", lambda db: type("S", (), {"send_system_alert": lambda self, title, body: st["tg"].append(body)})())
     monkeypatch.setattr(L, "open_live", lambda db, sym, ev, p, price_now=None, fam=None: st["opened"].append((sym, ev, p["ok"], fam.key)) or (True, "#1"))
 

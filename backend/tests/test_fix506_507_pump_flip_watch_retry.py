@@ -136,6 +136,7 @@ def _env(monkeypatch, now, bars, calls):
     monkeypatch.setattr(W, "_now_ms", lambda: now)
     monkeypatch.setattr(W, "_record", lambda db, sym, ev, mode: None)
     monkeypatch.setattr(C, "get_ip_ban_remaining_sec", lambda: 0)
+    monkeypatch.setattr("app.services.pump_flip_live.non_coin_symbols", lambda db, syms: set())       # Fix 550 은 test_fix550 에서
 
     class BC:
         def __init__(self, **kw): pass

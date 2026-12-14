@@ -141,6 +141,41 @@ def with_open_lock(r, fn: Callable[[], tuple[bool, str]], *, wait_s: float = OPE
             pass
 
 
+# 🪙 Fix 550 (2026-12-15 사장님 「주식형 종목 빼도록 고쳐서」): 1번·3번은 코인 종목만.
+#   주식형(TRADIFI) 종목은 주식 병합 때 가격이 8~10배로 뛰어 급등처럼 보인다 — SNXX 12/8 · CYPH 12/11 은 4시간봉 **안에서** 뛰어 Fix 532 봉 사이 틈 검사를 지나간다.
+#   근거 재생(24개월)의 자료도 코인뿐이었다(주식형 0종목). 종목 종류 판정은 Fix 425 공용 함수를 쓴다.
+def _coin_rows(db, symbols) -> dict[str, bool]:
+    """종목 표에 있는 것만 {종목: 코인인가}. 실패는 부르는 쪽이 정한다."""
+    from sqlalchemy import select
+    from app.models.symbol import Symbol
+    from app.services.ema_pullback import is_coin_row
+    syms = sorted(set(symbols))
+    return {s: is_coin_row(raw, ct) for s, raw, ct in db.execute(
+        select(Symbol.symbol, Symbol.raw_exchange_info, Symbol.contract_type).where(Symbol.symbol.in_(syms))).all()} if syms else {}
+
+
+def non_coin_symbols(db, symbols) -> set[str]:
+    """감시에서 뺄 종목 = 표에 「코인 아님」으로 적힌 것만. 모르는 종목·조회 실패는 계속 감시한다(신호 기록이 멈추지 않게 — 주문은 confirmed_coin 가 막는다)."""
+    try:
+        return {s for s, coin in _coin_rows(db, symbols).items() if not coin}
+    except Exception as e:  # noqa: BLE001
+        db.rollback()                                                       # 판정만 실패 — 뒤의 기록이 같은 세션을 쓴다
+        logger.warning("[Fix550] 종목 종류 조회 실패 → 이번 회차는 거르지 않음: %s", type(e).__name__)
+        return set()
+
+
+def confirmed_coin(db, symbol: str) -> tuple[bool, str]:
+    """실주문 직전 — 코인이라고 확인된 것만 (모름·조회 실패 = 주문 안 함)."""
+    try:
+        coin = _coin_rows(db, [symbol]).get(symbol)
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        return False, f"종목 종류 확인 실패 — 주문 안 함: {type(e).__name__}"
+    if coin is None:
+        return False, "종목 표에 없음 — 코인인지 몰라 주문 안 함"
+    return (True, "") if coin else (False, "코인 종목이 아님(주식형 등)")
+
+
 def fam_by_origin(origin: Any) -> LiveFam | None:
     o = str(origin or "")
     return next((f for f in LIVE_FAMS.values() if f.origin == o), None)

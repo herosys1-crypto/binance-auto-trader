@@ -84,8 +84,8 @@ def test_k3_order_numbers(px, sl, tp, drift):
         L._mainnet_account_id, L._s = orig, s0
 
 
-@given(st.lists(st.integers(0, 90), min_size=1, max_size=5), st.lists(st.integers(0, 130), min_size=1, max_size=8))
-def test_k4_once_per_signal(entries, runs):
+@given(st.lists(st.integers(0, 90), min_size=1, max_size=5), st.lists(st.integers(0, 130), min_size=1, max_size=8), st.sets(st.integers(0, 4)))
+def test_k4_once_per_signal(entries, runs, stock):
     from sqlalchemy import BigInteger, create_engine
     from sqlalchemy.ext.compiler import compiles
     from sqlalchemy.orm import Session
@@ -111,10 +111,11 @@ def test_k4_once_per_signal(entries, runs):
         mp.setattr(N, "NotificationService", lambda db: type("S", (), {"send_system_alert": lambda self, **k: None})())
         mp.setattr(L, "live_params", lambda db, fam=None: {"ok": True, "why": ""})
         mp.setattr(L, "open_live", lambda db, sym, ev, p, **k: got.append((sym, now[0] - ev["t"])) or (True, "#1"))
+        mp.setattr(L, "confirmed_coin", lambda db, sym: (int(sym[1:]) not in stock, "코인 아님"))          # Fix 550: 코인 아닌 종목은 절대 안 산다
         for m in runs:
             now[0] = t0 + m * 60_000
             LW.run_pump_flip_i4_live_once()
     syms = [s for s, _ in got]
     assert len(syms) == len(set(syms)) and all(0 <= age <= LW.FRESH_MS for _, age in got)
     for i, m in enumerate(entries):
-        assert (f"S{i}" in syms) == any(0 <= r - m <= 30 for r in runs)
+        assert (f"S{i}" in syms) == (i not in stock and any(0 <= r - m <= 30 for r in runs))
