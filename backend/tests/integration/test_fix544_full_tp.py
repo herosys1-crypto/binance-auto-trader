@@ -11,13 +11,13 @@ from app.services.tp_sl_orchestrator import TPSLOrchestratorService
 
 @pytest.fixture
 def run(db_session, make_template, make_strategy, make_position, fake_redis, fake_binance, fake_trade_client):
-    def _run(mark, stype="pump_flipi4", liq=None, signal="pumpflipi4", added=0):
+    def _run(mark, stype="pump_flipi4", liq=None, signal="pumpflipi4", added=0, lev=2, tp="16", sl_roi="80"):
         kw = L.template_kwargs("BTCUSDT", "SHORT", 600, datetime(2026, 12, 15, tzinfo=timezone.utc), L.FAM_I4)
         tpl = make_template(**{k: v for k, v in kw.items() if k.startswith("tp") or k in ("stages_config", "stop_loss_percent_of_capital")})
         tpl.strategy_type = stype
         s = make_strategy(symbol_str="BTCUSDT", side="SHORT", status="STAGE1_OPEN", current_position_qty=Decimal("-0.5"),
-                          avg_entry_price=Decimal("50000"), leverage=2, template=tpl, current_stage=1)
-        s.tp1_pct_override, s.force_sl_enabled_override, s.force_sl_roi_override = Decimal("16"), True, Decimal("80")
+                          avg_entry_price=Decimal("50000"), leverage=lev, template=tpl, current_stage=1)
+        s.tp1_pct_override, s.force_sl_enabled_override, s.force_sl_roi_override = Decimal(tp), True, Decimal(sl_roi)
         s.trailing_retrace_pct, s.entry_signal, s.liquidation_price = Decimal("5"), signal, (Decimal(str(liq)) if liq else None)
         if added:
             from app.models.risk_event import RiskEvent
@@ -64,6 +64,16 @@ def test_guard_does_not_fire(run, kw):
 def test_owner_added_margin_is_never_closed_by_us(run):
     """사람이 증거금을 추가한 인스턴스 = 우리 시스템은 닫지 않는다(Fix 492) — 청산가 앞 멈춤보다 우선 (심판 지적 확인)."""
     assert run(66000, liq=68000, added=500) == ([], "STAGE1_OPEN")
+
+
+@pytest.mark.parametrize("mark,kw,want", [
+    (43750, {}, "done"), (43800, {}, "open"), (79900, {}, "open"), (80050, {}, "stop"),                                  # 1배 · 익절 12.5% · 손절 60%
+    (94900, dict(sl_roi="90"), "open"), (95050, dict(sl_roi="90"), "stop"), (91000, dict(sl_roi="90", liq=93500), "stop"),   # 손절 없음 = +90% · 청산가가 더 가까우면 3% 앞
+    (90000, dict(sl_roi="90", liq=93500), "open")])
+def test_1x_exits(run, mark, kw, want):
+    """🪙 Fix 546."""
+    q, status = run(mark, lev=1, tp="12.5", **{"sl_roi": "60", **kw})
+    assert (q, status) == ([], "STAGE1_OPEN") if want == "open" else q == [Decimal("0.5")] and status != "STAGE1_OPEN" and (want != "done" or status == "COMPLETED")
 
 
 def test_other_family_safety_net_unchanged(run):

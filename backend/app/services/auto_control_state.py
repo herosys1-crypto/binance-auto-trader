@@ -23,6 +23,7 @@ from app.services.auto_control import (
     Ctl,
     LINE_ORDER,
     SECTION_REST,
+    WIN_OVER_90,
     _shared_rule_ctls,
     global_ctls,
     line_id,
@@ -224,6 +225,7 @@ def build(db: Any) -> dict:
             "order": order.get(line_id(p), (999, SECTION_REST))[0],
             "section": order.get(line_id(p), (999, SECTION_REST))[1],
             "shelved": line_id(p) in shelf,
+            "win_note": WIN_OVER_90.get(line_id(p)),          # 🙈 Fix 546: 없으면 화면이 기본으로 숨긴다(실주문 ON·보유 중이면 보임)
         })
     out_panels.sort(key=lambda x: (x["order"], x["label"]))
 

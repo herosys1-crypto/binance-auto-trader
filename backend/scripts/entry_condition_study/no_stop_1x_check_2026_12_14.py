@@ -18,3 +18,12 @@ if __name__ == "__main__":
         p = [x["p"] for x in stop(E, .125, .95)]; r = random.Random(1); b = sorted(sum(r.choice(p) for _ in p) for _ in range(5000)); print("합 5~95%", round(b[250]), round(b[4750]), "합이 음수일 비율", sum(x < 0 for x in b) / 5000)
         for x in stop(E, .125, .95):
             if x["p"] < -900: print("청산", x["sym"], f(x["T"]).date(), round((x["out"] - x["T"]) / DAY, 1), "일")
+    print("\n## 강제청산 직전 +90% 에서 먼저 닫기 (Fix 546 설계 값)")
+    for nm, E in G.items():
+        for tp in (.125,):
+            v = []
+            for s, q in E:
+                x = sim(SER[s], q, "SHORT", tp, liq=.90, tmax=60 * DAY)
+                if x["why"] == "청산": x["p"] = -902
+                v.append({**x, "sym": s})
+            line(f"{nm} 12.5 / +90% / 60일", cap(v, 3))

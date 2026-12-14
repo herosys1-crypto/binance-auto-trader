@@ -205,7 +205,7 @@ def test_worker_catches_up_same_answer(env):
     hold = {k: env["k"].pop(k) for k in list(env["k"]) if k.startswith("Z")}
     a = run(range(1, 150)); env["k"].update(hold); a = run([150])
     for i in range(8):
-        for arm in ("cfm4h00", "cfm4h03", "cfm4h10", "cfm4hi4"):
+        for arm in ("cfm4h00", "cfm4h03", "cfm4h10", "cfm4hi4", "cfm4hs6", "cfm4hn1"):
             x, y = a.get((arm, f"S{i}USDT")), a.get((arm, f"Z{i}USDT"))
             assert x == y, (arm, i, x, y)
     assert any(k[0] == "cfm4h03" and v[2] == "CLOSED" for k, v in a.items())
@@ -287,14 +287,19 @@ def test_indicator_arm_single_exit_and_worker(env):
     assert env["calls"] == 1 and int(r.entry_ts) == T0 + 6 * H1 and r.exit_reason == "익절"      # 0.994^6 = −3.5% 첫 확인은 6번째 봉 마감
     assert float(r.sl_price) == pytest.approx(float(r.entry_price) * 1.4) and float(r.tp_price) == pytest.approx(float(r.entry_price) * 0.92)
     assert any("지표 합의" in b for _, b in env["tg"])
+    for arm, sl in (("cfm4hs6", 1.6), ("cfm4hn1", 1.9)):                                # 🪙 Fix 546: 같은 진입 · 1배 · 익절 12.5% · 알림은 i4 것만
+        x = env["rows"]()[arm, "XUSDT"]; e = float(r.entry_price)
+        assert (int(x.entry_ts), float(x.entry_price), x.exit_reason) == (int(r.entry_ts), e, "익절")
+        assert float(x.sl_price) == pytest.approx(e * sl) and float(x.tp_price) == pytest.approx(e * 0.875) and float(x.roi_pct) == pytest.approx(12.5 - 0.1 - 0.0875, abs=1e-3)
+    assert not any("1배" in b.split("\n")[0] for _, b in env["tg"])
 
 
 def test_missed_rows_and_one_fetch_per_symbol(env):
     env["base"](); env["base"](mode="shadow4x"); env["k"]["XUSDT"] = [bar(i, 100, 101, 99, 100) for i in range(-400, 200)]
     env["now"] = T0 + 121 * H1
     s = CW.run_pump_flip_confirm_once(); r = env["rows"]()
-    assert env["calls"] == 1 and s["missed"] == 6
-    assert all(r[f + a, "XUSDT"].exit_reason == "미진입" and r[f + a, "XUSDT"].roi_pct is None and r[f + a, "XUSDT"].status == "CLOSED" for f in ("cfm4h", "cfm4x") for a in ("03", "10", "i4"))
+    assert env["calls"] == 1 and s["missed"] == 10
+    assert all(r[f + a, "XUSDT"].exit_reason == "미진입" and r[f + a, "XUSDT"].roi_pct is None and r[f + a, "XUSDT"].status == "CLOSED" for f in ("cfm4h", "cfm4x") for a in ("03", "10", "i4", "s6", "n1"))
     assert not env["tg"] and CW.run_pump_flip_confirm_once()["missed"] == 0
 
 

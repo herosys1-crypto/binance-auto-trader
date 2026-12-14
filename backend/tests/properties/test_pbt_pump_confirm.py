@@ -47,6 +47,17 @@ def test_replay_accounting_and_bounds(steps, sl, tp):
         assert z["exit_px"] == tpa and last["l"] <= tpa and last["h"] < slp
 
 
+@given(walks(80), st.floats(0.05, 0.92), st.floats(0.02, 0.3))
+def test_replay_1x_is_half_of_2x_and_never_below_margin(steps, sl, tp):
+    """Fix 546: 1배 = 같은 봉에서 같은 이유로 닫히고 손익은 2배의 절반 · 격리 증거금(−100%)보다 더 잃지 않는다."""
+    rows = bars(steps); a = C.replay(100.0, 100 * (1 + sl), T0, rows, 100 * (1 - tp)); b = C.replay(100.0, 100 * (1 + sl), T0, rows, 100 * (1 - tp), 1, "청산직전")
+    assert a["status"] == b["status"]
+    if b["status"] == "OPEN":
+        return
+    assert (b["exit_px"], b["closed_ts"]) == (a["exit_px"], a["closed_ts"]) and b["why"] == {"손절": "청산직전"}.get(a["why"], a["why"])
+    assert abs(b["roi"] - max(-100.0, a["roi"] / 2)) < 1e-6 and -100.0 <= b["roi"] <= tp * 100
+
+
 @given(walks(60), walks(30), st.one_of(st.none(), st.floats(0.02, 0.3)))
 def test_replay_ignores_future_and_is_stable(steps, other, tp):
     rows = bars(steps); tpa = None if tp is None else 100 * (1 - tp); z = C.replay(100.0, 125.0, T0, rows, tpa)

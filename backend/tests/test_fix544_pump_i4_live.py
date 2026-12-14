@@ -14,7 +14,7 @@ from tests.test_fix506_507_pump_flip_watch_retry import FakeRedis
 
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 F = L.FAM_I4
-EV = {"type": "open", "side": "SHORT", "price": 100.0, "sl": 140.0, "tp": 92.0, "t": 1, "sig_t": 0}
+EV = {"type": "open", "side": "SHORT", "price": 100.0, "sl": 160.0, "tp": 87.5, "t": 1, "sig_t": 0}
 OK = {"ok": True, "why": "", "margin": 600.0, "loss_limit": 960.0, "max_concurrent": 3, "fam": F.key, "sides": "SHORT"}
 READY = {"pumpflipi4_mode": "on", "pumpflipi4_margin_usdt": "600", "pumpflipi4_loss_breaker_usdt": "960"}
 H4_READY = {"pumpflip_mode": "on", "pumpflip_margin_usdt": "1000", "pumpflip_loss_breaker_usdt": "1500"}
@@ -58,11 +58,11 @@ def test_open_uses_validated_exit(monkeypatch, settings):
     assert ok, why
     si = created_si[-1]
     assert created[0]["entry_origin"] == "auto_pumpflipi4" and len(F.origin) <= 20 and si.entry_signal == "pumpflipi4"
-    assert si.force_sl_enabled_override is True and si.force_sl_roi_override == Decimal("80.0") and si.tp1_pct_override == Decimal("16.0")
+    assert si.force_sl_enabled_override is True and si.force_sl_roi_override == Decimal("60.0") and si.tp1_pct_override == Decimal("12.5")
     kw = L.template_kwargs("XUSDT", "SHORT", 600, NOW, F)
-    assert kw["tp1_qty_ratio"] == 100 and kw["tp2_qty_ratio"] == 25 and kw["strategy_type"] == "pump_flipi4" and kw["leverage"] == 2
+    assert kw["tp1_qty_ratio"] == 100 and kw["tp2_qty_ratio"] == 25 and kw["strategy_type"] == "pump_flipi4" and kw["leverage"] == 1 and created[0]["leverage_override"] == 1
     for f in (L.FAM_4H, L.FAM_4HX):
-        assert L.template_kwargs("XUSDT", "SHORT", 600, NOW, f)["tp1_qty_ratio"] == 25 and not f.full_tp and f.yields_to is None
+        assert L.template_kwargs("XUSDT", "SHORT", 600, NOW, f)["tp1_qty_ratio"] == 25 and L.template_kwargs("X", "SHORT", 1, NOW, f)["leverage"] == 2 and not f.full_tp and f.yields_to is None
 
 
 def test_open_refuses(monkeypatch, settings):
@@ -70,7 +70,7 @@ def test_open_refuses(monkeypatch, settings):
     c = []
     go = lambda ev=EV, px=100.0, act=(), p=OK: L.open_live(FakeDB(), "XUSDT", ev, p, svc_factory=_svc(c), active_fn=lambda db: list(act), now=NOW,   # noqa: E731
                                                            price_now=px, exec_factory=_START_OK, fam=F)[1]
-    assert "강제청산" in go(dict(EV, sl=141.0)) and "쫓지 않음" in go(px=96.9) and "현재가 없음" in go(px=None)
+    assert "강제청산" in go(dict(EV, sl=192.3)) and "범위 밖" in go(dict(EV, sl=193.0)) and "쫓지 않음" in go(px=96.9) and "현재가 없음" in go(px=None)
     assert "실주문 방향" in go(dict(EV, side="LONG", sl=60.0, tp=108.0)) and "불일치" in go(p=dict(OK, fam="pumpflip"))
     for sig in ("pumpflip", "pumpflip4hx", "pumpflipi4"):
         assert go(act=[FakeSI(symbol="XUSDT", entry_signal=sig)]) == "이미 보유"
@@ -162,10 +162,10 @@ def env(monkeypatch, settings):
     monkeypatch.setattr(N, "NotificationService", lambda db: type("S", (), {"send_system_alert": lambda self, title, body: st["tg"].append(body)})())
     monkeypatch.setattr(L, "open_live", lambda db, sym, ev, p, price_now=None, fam=None: st["opened"].append((sym, ev, p["ok"], fam.key)) or (True, "#1"))
 
-    def row(sym="XUSDT", mode="cfm4hi4", t=T, status="OPEN", side="SHORT"):
+    def row(sym="XUSDT", mode="cfm4hs6", t=T, status="OPEN", side="SHORT"):
         with Session(eng) as db:
-            db.add(Row(mode=mode, symbol=sym, side=side, signal_ts=T - 3 * W.H4, entry_ts=t, entry_price=Decimal("100"), sl_price=Decimal("140"),
-                       tp_price=Decimal("92"), status=status, opened_at=W._dt(t))); db.commit()
+            db.add(Row(mode=mode, symbol=sym, side=side, signal_ts=T - 3 * W.H4, entry_ts=t, entry_price=Decimal("100"), sl_price=Decimal("190" if mode.endswith("n1") else "160"),
+                       tp_price=Decimal("87.5"), status=status, opened_at=W._dt(t))); db.commit()
     st["row"] = row
     return st
 
@@ -178,7 +178,7 @@ def test_worker_orders_once_per_signal(env, settings):
     s = LW.run_pump_flip_i4_live_once()
     sym, ev, ok, fam = env["opened"][0]
     assert s["opened"] == 1 and (sym, ok, fam) == ("XUSDT", True, "pumpflipi4")
-    assert (ev["side"], ev["price"], ev["sl"], ev["tp"], ev["t"]) == ("SHORT", 100.0, 140.0, 92.0, T)
+    assert (ev["side"], ev["price"], ev["sl"], ev["tp"], ev["t"]) == ("SHORT", 100.0, 160.0, 87.5, T)
     assert len(env["tg"]) == 1 and "진입 #1" in env["tg"][0]
     env["now"] += 11 * 60_000                                                               # :13 두 번째 실행 — 다시 사지 않는다
     assert LW.run_pump_flip_i4_live_once()["rows"] == 0 and len(env["opened"]) == 1 and len(env["tg"]) == 1
@@ -187,7 +187,7 @@ def test_worker_orders_once_per_signal(env, settings):
 
 def test_worker_ignores_everything_else(env, settings):
     settings.update(READY)
-    env["row"]("A", t=T - W.H4); env["row"]("B", status="CLOSED"); env["row"]("C", mode="cfm4xi4"); env["row"]("D", mode="cfm4h03"); env["row"]("E", mode="shadow")
+    env["row"]("A", t=T - W.H4); env["row"]("B", status="CLOSED"); env["row"]("C", mode="cfm4xi4"); env["row"]("D", mode="cfm4h03"); env["row"]("E", mode="shadow"); env["row"]("F", mode="cfm4hi4"); env["row"]("I", mode="cfm4hn1")
     env["row"]("G", side="LONG"); env["row"]("H", t=T + 3_600_000)
     assert LW.run_pump_flip_i4_live_once()["rows"] == 0
     env["row"]("X"); env["ban"] = 30
@@ -211,9 +211,40 @@ def test_worker_isolates_errors_and_needs_mark(env, settings, monkeypatch):
     assert s["opened"] == 0 and len(env["opened"]) == 1
 
 
+def test_stop_switch_picks_the_row_and_never_buys_twice(env, settings):
+    """Fix 546: 손절 끔 = 손절 없음 행(+90%) · 같은 신호는 칸을 바꿔도 한 번만."""
+    settings.update(READY); env["row"](); env["row"](mode="cfm4hn1")
+    assert L.live_params(None, F)["stop"] is True
+    LW.run_pump_flip_i4_live_once()
+    for off in ("0", "off", "False", "no"):
+        settings["pumpflipi4_stop_enabled"] = off
+        assert L.live_params(None, F)["stop"] is False and LW.run_pump_flip_i4_live_once()["rows"] == 0
+    assert [o[1]["sl"] for o in env["opened"]] == [160.0] and "손절 없음" in LW.board_line(env["r"].get("pumpflipi4:last"))
+    env["row"]("YUSDT", mode="cfm4hn1"); LW.run_pump_flip_i4_live_once()
+    assert env["opened"][-1][0] == "YUSDT" and env["opened"][-1][1]["sl"] == 190.0
+    for bad in ("", "x", None):
+        settings["pumpflipi4_stop_enabled"] = bad
+        assert L.live_params(None, F)["stop"] is True                                        # 모르는 값 = 손절 있음
+    assert "stop" not in L.live_params(None)
+
+
+def test_stop_switch_changed_while_waiting(env, settings, monkeypatch):
+    settings.update(READY); env["row"]()
+    real = L.with_open_lock
+    monkeypatch.setattr(L, "with_open_lock", lambda r, fn, **k: settings.update({"pumpflipi4_stop_enabled": "0"}) or real(r, fn, **k))
+    assert LW.run_pump_flip_i4_live_once()["refused"] == 1 and env["opened"] == []
+
+
+def test_no_stop_order_numbers():
+    n = L.order_numbers(dict(EV, sl=190.0), F)
+    assert (n["sl_roi"], n["tp_roi"]) == (90.0, 12.5) and n["sl_roi"] <= F.sl_roi_max
+    with pytest.raises(ValueError):
+        L.order_numbers(EV)                                                                  # 2배 가족은 지금처럼 50% 이상 손절을 거절
+
+
 def test_record_text():
     assert "0건" in LW.record_text({"n": 0}) and LW.board_line(None) is None
-    assert "재검토" not in LW.record_text({"n": 19, "wins": 19, "sum": 5}) and "재검토" not in LW.record_text({"n": 201, "wins": 176, "sum": 5})   # 87.56%
+    assert "재검토" not in LW.record_text({"n": 19, "wins": 19, "sum": 5}) and "재검토" not in LW.record_text({"n": 201, "wins": 180, "sum": 5})   # 89.55%
     assert "재검토" not in LW.record_text({"n": 25, "wins": 23, "sum": -5}) and "재검토 조건 충족" in LW.record_text({"n": 20, "wins": 18, "sum": 5})
 
 

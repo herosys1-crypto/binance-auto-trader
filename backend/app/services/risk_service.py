@@ -238,6 +238,7 @@ class RiskService:
 
     def _liq_guard(self, strategy, side, avg_entry, mark_price) -> bool:
         """🎯 Fix 544: 손절이 멀게(가격 40%) 설계된 가족만 — 거래소 강제청산가 바로 앞(기본 3%)이면 손절선 전이라도 먼저 닫는다.
+        (Fix 546 부터 이 가족은 1배 = 손절 60% 또는 +90% · 청산 거리 약 +90~98%, 같은 규칙)
         2배 SHORT 의 강제청산 거리는 종목 유지증거금률에 따라 +42.8~48.5% 이고, 음수 펀딩비가 증거금을 깎으면 더 가까워진다
         (운영 실측 IOTXUSDT +47.8% → +35.6%). 청산가가 없거나 평단 +10% 안쪽(옛 값·깨진 값)이면 판정하지 않는다 = 손절 40% 그대로."""
         if str(getattr(strategy, "entry_signal", "") or "") not in LIQ_GUARD_SIGNALS or side != "SHORT":

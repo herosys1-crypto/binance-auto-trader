@@ -6,6 +6,9 @@
   i4 = 3% 확인 + 지표 합의(사장님 「보조지표의 rsi macd obv cci 지표를 같이 활용해서 … 성공율이 90% 이상이면 좋을것 같아」):
   RSI14<50 · MACD 히스토그램<0 · OBV<OBV 20평균 · CCI20<0 가 1시간봉·4시간봉 **둘 다** 4개 모두 → 익절 가격 8% 전량 · 손절 40%.
   (근거 pump_confirm_indicator_study/check_2026_12_14.py — 102건 승 91.2%(본전 83.7%) · 지면 원금 −80% 라 승률만 보지 않는다)
+  s6·n1 = i4 와 같은 진입 · **레버리지 1배** · 익절 가격 12.5% 전량 (Fix 546 · 2026-12-14 사장님 「레버리지를 사용하지 않고 숏으로 진입하고 손절을 하지 않은 방식」
+  → 「두 가지 모두 그림자로 개발」): s6 = 손절 60% · n1 = 손절 없음 — 1배도 약 +95% 에서 거래소 강제청산이라 그 직전 +90% 에서 먼저 닫는다.
+  (근거 no_stop_1x_check_2026_12_14.py — s6 101건 91.1% +5,898 · n1 99건 94.9% +6,961 · 증거금 1,000)
 청산 = 실주문 엔진 흉내(1시간봉): TP1 25 부터 5 간격으로 남은 수량 25%씩 · 첫 익절 뒤 고점 −5%p 추적 · 손절 = 행의 sl_price.
   연구 재생(pump_stop_rescue_study_2026_12_13.sim "now")과 같은 값이 나와야 한다(시험으로 고정). SHORT 전용 · 주문 없음.
 """
@@ -22,8 +25,10 @@ TP_PART = 0.25
 TRAIL = 5.0
 MAX_DAYS = 60                                       # 실주문은 기한 없음 — 기록이 영원히 열려 있지 않게만 (Claude가 정함)
 MAX_GAP = 0.5                                       # 1시간봉 시가/직전 종가 차이 50%↑ = 계약 변경 같은 가격 단절 (Fix 532 와 같은 값)
-ARMS = {"00": 0.0, "03": 0.03, "10": 0.10, "i4": 0.03}
+ARMS = {"00": 0.0, "03": 0.03, "10": 0.10, "i4": 0.03, "s6": 0.03, "n1": 0.03}
 IND_ARM = "i4"
+IND_ARMS = {"i4": 2, "s6": 1, "n1": 1}              # 지표 합의로 들어가는 갈래 → 레버리지 (진입은 셋이 같다)
+NO_STOP_ARM = "n1"
 IND_WARM = 100 * 4 * H1                             # 지표 예열 = 4시간봉 100개 (RSI·EMA 시작값 영향이 사라지는 길이)
 IND_MIN = 34                                        # 지표가 나오기 시작하는 봉 수 (연구와 같음)
 
@@ -34,6 +39,13 @@ class Params:
     sl: float = 0.25                                # 손절 가격폭 (실주문 최대 손절 −50% ÷ 2배)
     ind_tp: float = 0.08                            # 지표 합의 갈래의 익절·손절 가격폭 (연구 값)
     ind_sl: float = 0.40
+    one_tp: float = 0.125                           # 1배 갈래(s6·n1) 익절 · s6 손절 · n1 강제청산 직전 멈춤 (가격폭 · Fix 546 연구 값)
+    one_sl: float = 0.60
+    one_cap: float = 0.90
+
+    def exits(self, arm: str) -> tuple[float, float]:
+        """지표 합의 갈래의 (익절, 손절) 가격폭."""
+        return {"i4": (self.ind_tp, self.ind_sl), "s6": (self.one_tp, self.one_sl), "n1": (self.one_tp, self.one_cap)}[arm]
 
     @classmethod
     def from_raw(cls, raw: str | None) -> "Params":
@@ -49,7 +61,9 @@ class Params:
             ok = isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi      # NaN 은 비교에서 걸러진다
             return v if ok else default
         return cls(wait_h=int(num("wait_h", 12, 240, cls.wait_h)), sl=float(num("sl", 0.05, 0.40, cls.sl)),
-                   ind_tp=float(num("ind_tp", 0.02, 0.30, cls.ind_tp)), ind_sl=float(num("ind_sl", 0.05, 0.45, cls.ind_sl)))
+                   ind_tp=float(num("ind_tp", 0.02, 0.30, cls.ind_tp)), ind_sl=float(num("ind_sl", 0.05, 0.45, cls.ind_sl)),
+                   one_tp=float(num("one_tp", 0.02, 0.45, cls.one_tp)), one_sl=float(num("one_sl", 0.05, 0.85, cls.one_sl)),
+                   one_cap=float(num("one_cap", 0.60, 0.92, cls.one_cap)))
 
 
 def is_break(prev_c: float, o: float) -> bool:
@@ -126,13 +140,14 @@ def find_entry(sig_px: float, sig_ts: int, rows: list[dict], drop: float, wait_h
     return "expired" if not armed and want >= sig_ts + wait_h * H1 else None
 
 
-def replay(entry: float, sl: float, entry_ts: int, rows: list[dict], tp_all: float | None = None) -> dict:
+def replay(entry: float, sl: float, entry_ts: int, rows: list[dict], tp_all: float | None = None,
+           lev: int = LEV, sl_why: str = "손절") -> dict:
     """진입부터 마감된 1시간봉을 차례로 — 같은 입력이면 늘 같은 답(상태 저장 없음). roi = 증거금 대비 %(비용·부분 익절 포함).
-    tp_all 을 주면 사다리·추적 대신 그 가격에서 전량 익절(지표 합의 갈래)."""
-    roi = lambda px: (entry - px) / entry * 100 * LEV        # noqa: E731
-    px_of = lambda r: entry * (1 - r / (100 * LEV))          # noqa: E731
-    leg = lambda q, px: q * (roi(px) - 100 * LEV * COST * px / entry)   # noqa: E731 — 그 몫의 손익 − 정리 비용
-    real, qty, k, peak = -100.0 * LEV * COST, 1.0, 0, -1e9
+    tp_all 을 주면 사다리·추적 대신 그 가격에서 전량 익절(지표 합의 갈래). 1배는 격리 증거금이 전부라 −100% 밑으로 내려가지 않는다."""
+    roi = lambda px: (entry - px) / entry * 100 * lev        # noqa: E731
+    px_of = lambda r: entry * (1 - r / (100 * lev))          # noqa: E731
+    leg = lambda q, px: q * (roi(px) - 100 * lev * COST * px / entry)   # noqa: E731 — 그 몫의 손익 − 정리 비용
+    real, qty, k, peak = -100.0 * lev * COST, 1.0, 0, -1e9
     want, prev_c, last_ts = entry_ts, entry, entry_ts
 
     def out(status, px=None, why=None, ts=None, r=None):
@@ -151,7 +166,8 @@ def replay(entry: float, sl: float, entry_ts: int, rows: list[dict], tp_all: flo
         last_ts = t_end
         if h >= sl:                                          # 같은 봉 안이면 손절 먼저(보수적)
             px = max(o, sl)
-            return out("CLOSED", px, "손절", t_end, real + leg(qty, px))
+            r = real + leg(qty, px)
+            return out("CLOSED", px, sl_why, t_end, max(r, -100.0) if lev == 1 else r)
         if tp_all is not None:
             if l <= tp_all:
                 return out("CLOSED", tp_all, "익절", t_end, real + leg(qty, tp_all))

@@ -24,6 +24,8 @@
 🎯 Fix 544 (2026-12-14 사장님 「지표 4개 합의 … 로직으로 만들어 운영할수 있게」 · 「Fix 544 개발 진행해줘」): 급등 정점 지표 합의(i4) 가족.
   판정 = Fix 543 그림자의 「지표 합의」 갈래 그대로(신호가 −3% + 1시간·4시간봉 RSI·MACD·OBV·CCI 네 개 모두 하락) · 주문 = workers/pump_flip_i4_live_worker.py
   익절 = TP1 한 번에 전량(가격 8% = ROI 16%) · 손절 = 가격 40%(ROI 80%) · 추적 없음 — 25%씩 나누는 다른 두 가족과 다르다.
+  🪙 Fix 546 (2026-12-14 사장님 「1배속 기준으로 모두 변경해서」): i4 실주문은 **레버리지 1배** · 익절 가격 12.5% 전량 ·
+     pumpflipi4_stop_enabled 1 = 손절 60%(그림자 s6 행) / 0 = 손절 없음(그림자 n1 행 — 강제청산 직전 +90% 에서만 닫음). 위 8%·40%·2배는 그림자 i4 갈래에만 남는다.
   지금 방식(4H)과 같은 신호를 쓰므로 둘 중 하나만 실주문: 4H 실주문이 준비돼 있으면 i4 는 주문하지 않는다(yields_to).
   자동 멈춤 = 켠 뒤(또는 마지막으로 푼 뒤)부터의 누적 실현 손실이 pumpflipi4_loss_breaker_usdt 를 넘으면 새 진입 중단(7일 창 아님 — family_loss_breaker.CUMULATIVE).
 """
@@ -71,6 +73,9 @@ class LiveFam:
     fix: str
     full_tp: bool = False        # Fix 544: 판정이 준 익절가에서 TP1 전량(True) / 공용 사다리(False)
     sl_roi_max: float = 100.0    # 이보다 먼 손절은 거절 — 2배 강제청산(≈가격 +46~49%)보다 먼저 닫혀야 한다
+    leverage: int = LEVERAGE
+    sl_pct_max: float = 50.0     # 손절 가격폭 상한(미만) — 2배는 50, 1배는 강제청산(≈+95%) 앞까지
+    s_stop: str | None = None    # 손절 켬/끔 칸이 있는 가족(Fix 546)
     yields_to: str | None = None  # 이 가족이 실주문 준비됨이면 나는 주문하지 않는다(같은 신호를 두 번 사지 않게)
 
 
@@ -82,7 +87,8 @@ FAM_4HX = LiveFam("pumpflip4hx", "pumpflip4hx", "auto_pumpflip4hx", "pump_flip4h
                   "SHORT", "PUMPFLIP4HX_START_FAILED", "Fix526")
 FAM_I4 = LiveFam("pumpflipi4", "pumpflipi4", "auto_pumpflipi4", "pump_flipi4", "PUMPFLIPI4", "pumpflipi4_mode",
                  "pumpflipi4_margin_usdt", "pumpflipi4_max_concurrent", "pumpflipi4_loss_breaker_usdt", None,
-                 "SHORT", "PUMPFLIPI4_START_FAILED", "Fix544", full_tp=True, sl_roi_max=80.0, yields_to="pumpflip")
+                 "SHORT", "PUMPFLIPI4_START_FAILED", "Fix546", full_tp=True, sl_roi_max=92.0, leverage=1, sl_pct_max=92.5,
+                 s_stop="pumpflipi4_stop_enabled", yields_to="pumpflip")
 LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX, FAM_I4)}
 LIVE_SIGNALS = frozenset(f.signal for f in LIVE_FAMS.values())
 LIVE_ORIGINS = frozenset(f.origin for f in LIVE_FAMS.values())
@@ -146,7 +152,8 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     # 🎯 Fix 544 지표 합의(i4) — 그림자 기록은 Fix 543(pumpflip_confirm_mode)이 늘 따로 한다. 여기 칸은 실주문만.
     FAM_I4.s_mode: ("shadow", "off | shadow(실주문 안 함 · 가상 기록은 확인 진입 그림자가 계속) | on(실주문 — 아래 증거금·손실 한도가 있어야 하고, 4H 실주문이 켜져 있으면 안 나감)",
                     "사장님 12/14 「로직으로 만들어 운영할수 있게」 · 실주문 켜기는 사장님"),
-    FAM_I4.s_margin: ("0", "진입 1번 증거금 USDT (레버리지 2배 고정 · 최대 15,000). 0 = 실주문 안 함 · 한 번 지면 증거금의 약 80%", "사장님이 정함 — 아직 0 (권장: 지금 4H 증거금의 60% 이하)"),
+    FAM_I4.s_margin: ("0", "진입 1번 증거금 USDT (레버리지 1배 · 최대 15,000). 0 = 실주문 안 함 · 한 번 지면 증거금의 약 60%(손절 없음이면 약 90%)", "사장님이 정함 — 아직 0"),
+    FAM_I4.s_stop: ("1", "켬 = 가격 +60% 손절 · 끔 = 손절 없음(강제청산 직전 +90% 에서만 닫음) — 새 진입부터", "기본 켬 Claude가 정함(한 번 손실이 작은 쪽) · 사장님 12/14 「손절을 하지 않은 방식」은 끔"),
     FAM_I4.s_maxc: (str(MAXC_DEFAULT), "이 가족 동시 실주문 종목 수 상한", "Claude가 정함 — 24개월 재생 실제 최대 동시 3"),
     S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 4H·4hx 새 인스턴스에만 (열린 포지션은 그대로)",
             "기본 25 = 지금 그대로 · 후보 35(사장님 12/09 「차후에 진행여부를 정하자」)"),
@@ -182,6 +189,8 @@ def live_params(db, fam: LiveFam = FAM_4H) -> dict:
     maxc_raw = _pos_num(_s(db, fam.s_maxc), 20)
     p = {"mode": mode, "margin": margin, "loss_limit": loss, "max_concurrent": int(maxc_raw) if maxc_raw else MAXC_DEFAULT,
          "fam": fam.key, "sides": sides_of(_s(db, fam.s_sides), fam.sides_default) if fam.s_sides else fam.sides_default}
+    if fam.s_stop:                               # Fix 546: 없음·이상한 값 = 손절 있음(안전한 쪽)
+        p["stop"] = str(_s(db, fam.s_stop) or "1").lower() not in ("0", "off", "false", "no")
     why = []
     if mode != "on":
         why.append("모드 on 아님")
@@ -206,7 +215,7 @@ def exit_params(db) -> tuple[float, float]:
     return _rng(S_TP1, 5.0, 300.0, TP_START_ROI), _rng(S_TRAIL, 1.0, 50.0, TRAIL_RETRACE)
 
 
-def order_numbers(ev: dict) -> dict:
+def order_numbers(ev: dict, fam: LiveFam = FAM_4H) -> dict:
     """판정 사건 → 엔진 숫자 (순수 함수). 손절·익절 ROI% = 가격폭% × 레버리지."""
     e, sl, tp = float(ev["price"]), float(ev["sl"]), float(ev["tp"])
     if not (e > 0 and sl > 0 and tp > 0):
@@ -218,9 +227,9 @@ def order_numbers(ev: dict) -> dict:
         sl_pct, tp_pct = (1 - sl / e) * 100, (tp / e - 1) * 100
     else:
         raise ValueError(f"방향 {side}")
-    if not (0 < sl_pct < 50 and 0 < tp_pct < 50):
+    if not (0 < sl_pct < fam.sl_pct_max and 0 < tp_pct < 50):
         raise ValueError(f"손절 {sl_pct:.2f}% · 익절 {tp_pct:.2f}% 범위 밖")
-    return {"side": side, "sl_roi": round(sl_pct * LEVERAGE, 4), "tp_roi": round(tp_pct * LEVERAGE, 4)}
+    return {"side": side, "sl_roi": round(sl_pct * fam.leverage, 4), "tp_roi": round(tp_pct * fam.leverage, 4)}
 
 
 def template_kwargs(symbol: str, side: str, margin: float, now: datetime, fam: LiveFam = FAM_4H) -> dict:
@@ -228,7 +237,7 @@ def template_kwargs(symbol: str, side: str, margin: float, now: datetime, fam: L
     D = lambda v: Decimal(str(v))      # noqa: E731
     kw: dict[str, Any] = {
         "name": f"{fam.name_prefix}_{symbol}_{side}_{now:%Y%m%d_%H%M%S_%f}", "strategy_type": fam.stype, "side": side,
-        "leverage": LEVERAGE, "total_capital": D(margin),
+        "leverage": fam.leverage, "total_capital": D(margin),
         "stages_config": {"capitals": [float(margin)], "trigger_percents": [None], "stages_count": 1},
         "stage1_capital": D(margin), "stop_loss_percent_of_capital": D(90), "is_active": True,
     }
@@ -306,7 +315,7 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
         return False, f"{ev.get('side')} 는 실주문 방향({sides}) 아님 — 그림자만"
     now = now or datetime.now(timezone.utc)
     try:
-        nums = order_numbers(ev)
+        nums = order_numbers(ev, fam)
     except (KeyError, TypeError, ValueError) as e:
         return False, f"숫자 오류: {e}"
     if nums["sl_roi"] > fam.sl_roi_max + 1e-6:
@@ -337,7 +346,7 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
             return False, "실계정 없음"
         si = svc_factory(db).create_strategy_instance(
             user_id=1, exchange_account_id=acc_id, strategy_template_id=tpl.id, symbol=symbol, side=nums["side"],
-            start_price=Decimal(str(ev["price"])), leverage_override=LEVERAGE, entry_origin=fam.origin)
+            start_price=Decimal(str(ev["price"])), leverage_override=fam.leverage, entry_origin=fam.origin)
     except ValueError as e:
         db.rollback()
         from app.services.auto_family_registry import is_limit_error

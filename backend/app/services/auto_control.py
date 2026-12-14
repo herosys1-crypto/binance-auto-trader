@@ -356,17 +356,19 @@ def _external_panels() -> list[Panel]:
         ) if c is not None)
         out.append(Panel(fam="pumpflip4hx", label="급등 정점 4H 완화 SHORT · 돌파 LONG (Fix 514·526)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip_tf", every="15분"))
-    # 🎯 Fix 544 급등 정점 지표 합의 — 4H 신호 뒤 −3% + 1h·4h 네 지표 모두 하락일 때 · 첫 익절 전량(가격 8%) · 손절 가격 40%
+    # 🎯 Fix 544 급등 정점 지표 합의 — 4H 신호 뒤 −3% + 1h·4h 네 지표 모두 하락일 때 · 1배 · 첫 익절 전량(가격 12.5%) · 손절 60% 또는 없음 (Fix 546)
     gate = _ctl_from(S, "pumpflipi4_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_I4 · live_params)")
     if gate is not None:
         ctls = tuple(c for c in (
-            _ctl_from(S, "pumpflipi4_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 최대 15,000 · 한 번 지면 약 80%)", "num", lo=0, hi=15000,
+            _ctl_from(S, "pumpflipi4_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 레버리지 1배 · 최대 15,000 · 한 번 지면 약 60%, 손절 없음이면 약 90%)", "num", lo=0, hi=15000,
                       off_means="0", ref="services/pump_flip_live.py (MARGIN_MAX)"),
+            _ctl_from(S, "pumpflipi4_stop_enabled", "손절 60% (끔 = 손절 없음 · 강제청산 직전 +90% 에서만 닫음)", "switch",
+                      ref="services/pump_flip_live.py (live_params)"),
             _ctl_from(S, "pumpflipi4_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
         ) if c is not None)
-        out.append(Panel(fam="pumpflipi4", label="급등 정점 지표 합의 SHORT (Fix 543·544 · 4H 실주문과 둘 중 하나만)", group=G_EXTERNAL, gate=gate,
+        out.append(Panel(fam="pumpflipi4", label="급등 정점 지표 합의 SHORT 1배 (Fix 544·546 · 4H 실주문과 둘 중 하나만)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip_confirm", every="매시 :02 · :13",
-                         note="손실 차단 기준 = 최근 7일이 아니라 켠 뒤(푼 뒤) 누적 · 권장 = 증거금 × 1.6 (두 번 질 금액)"))
+                         note="손실 차단 기준 = 최근 7일이 아니라 켠 뒤(푼 뒤) 누적 · 권장 = 두 번 질 금액 (손절 60% = 증거금 × 1.2 · 손절 없음 = 증거금 × 1.8)"))
     return out
 
 
@@ -489,6 +491,14 @@ def panels() -> list[Panel]:
     return [_with_loss_breaker(_with_force_cci(p)) for p in
             (_rule_panels() + [_with_live_gate(p) for p in _worker_panels() + _external_panels()]
              + _gate_only_panels())]
+
+
+# 🙈 Fix 546 (2026-12-14 사장님 「자동매매가 승율이 90%이하는 모두 자동매매에서 숨김으로 만들어줘」):
+#   여기 없는 줄은 관제실에서 기본으로 숨긴다(화면만 — 설정·워커·그림자 기록은 그대로). 실주문 ON 이거나 실주문 포지션을 들고 있는 줄은 숨기지 않는다.
+#   기준 = 승률 90% 초과 **이면서 합계 플러스**. 근거가 새로 생기면 한 줄 더한다 (줄 식별자 = line_id).
+WIN_OVER_90: dict[str, str] = {
+    "pumpflipi4": "24개월 재생(1배) 손절 60% 101건 91.1% +5,898 · 손절 없음 99건 94.9% +6,961 (증거금 1,000 · 실주문 실적 아님)",
+}
 
 
 # ══════════════════════════════════════════════════════════════════════

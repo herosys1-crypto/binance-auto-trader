@@ -2,7 +2,7 @@
 
 K1 4H 실주문과 i4 실주문이 동시에 「준비됨」인 설정은 없다 · i4 준비됨 = 모드 on + 증거금 + 손실 한도가 모두 있다.
 K2 누적 멈춤: 막힘 ⇔ (이미 막힘) 또는 (마지막으로 푼 뒤 끝난 거래의 합 < −한도). 거래 사이 간격·다른 가족 거래와 무관.
-K3 주문 숫자: 손절 ROI 는 80 을 넘지 않고, 익절은 TP1 전량, 손절가·익절가는 진입가의 반대편에 있다. 넘으면 주문이 없다.
+K3 주문 숫자(Fix 546 부터 1배): 손절 ROI = 가격폭이고 92 를 넘지 않고, 익절은 TP1 전량, 손절가·익절가는 진입가의 반대편에 있다. 넘으면 주문이 없다.
 K4 주문 워커가 어떤 순서·시각으로 몇 번 돌아도 한 신호(행)는 많아야 한 번 주문되고, 진입 시각에서 30분이 지난 행은 주문되지 않는다.
 """
 from datetime import datetime, timedelta, timezone
@@ -66,7 +66,7 @@ def test_k2_cumulative_stop(trades, limit, reset_days, latched):
         FB.FORCE_OFF, H.FORCE_HALT, FB._trip, FB.datetime = keep
 
 
-@given(st.floats(1e-6, 1e5), st.floats(0.01, 0.6), st.floats(0.01, 0.6), st.floats(-0.06, 0.06))
+@given(st.floats(1e-6, 1e5), st.floats(0.01, 1.2), st.floats(0.01, 0.6), st.floats(-0.06, 0.06))
 def test_k3_order_numbers(px, sl, tp, drift):
     orig, L._mainnet_account_id = L._mainnet_account_id, lambda db: 3
     created: list = []
@@ -76,11 +76,11 @@ def test_k3_order_numbers(px, sl, tp, drift):
         ok, _ = L.open_live(FakeDB(), "XUSDT", ev, p, svc_factory=_svc(created), active_fn=lambda db: [], price_now=px * (1 + drift),
                             exec_factory=_START_OK, fam=F, now=datetime(2026, 12, 15, tzinfo=timezone.utc))
         if not ok:
-            assert not created and (sl > 0.3999 or tp > 0.4999 or abs(drift) > 0.0299)
+            assert not created and (sl > 0.9199 or tp > 0.4999 or abs(drift) > 0.0299)
             return
         si = created_si[-1]
-        assert Decimal("0") < si.force_sl_roi_override <= Decimal("80.0001") and abs(drift) <= 0.0301
-        assert float(si.force_sl_roi_override) == pytest.approx(sl * 200, abs=1e-3) and float(si.tp1_pct_override) == pytest.approx(tp * 200, abs=1e-3)
+        assert Decimal("0") < si.force_sl_roi_override <= Decimal("92.0001") and abs(drift) <= 0.0301
+        assert float(si.force_sl_roi_override) == pytest.approx(sl * 100, abs=1e-3) and float(si.tp1_pct_override) == pytest.approx(tp * 100, abs=1e-3)
     finally:
         L._mainnet_account_id = orig
 
@@ -102,8 +102,8 @@ def test_k4_once_per_signal(entries, runs):
     with Session(eng) as db:
         for i, m in enumerate(entries):
             t = t0 + m * 60_000
-            db.add(Row(mode="cfm4hi4", symbol=f"S{i}", side="SHORT", signal_ts=t0, entry_ts=t, entry_price=Decimal(100), sl_price=Decimal(140),
-                       tp_price=Decimal(92), status="OPEN", opened_at=W._dt(t)))
+            db.add(Row(mode="cfm4hs6", symbol=f"S{i}", side="SHORT", signal_ts=t0, entry_ts=t, entry_price=Decimal(100), sl_price=Decimal(160),
+                       tp_price=Decimal("87.5"), status="OPEN", opened_at=W._dt(t)))
         db.commit()
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(LW, "SessionLocal", lambda: Session(eng)); mp.setattr(W, "_now_ms", lambda: now[0]); mp.setattr(W, "_last_price", lambda b, s: 100.0)

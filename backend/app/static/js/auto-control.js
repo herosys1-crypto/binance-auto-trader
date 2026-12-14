@@ -24,6 +24,10 @@ const CHANGES = {};            // 키 -> 저장할 값 (사장님이 만진 것�
 const OPEN_KEY = 'autoControlOpen';
 const OPEN = new Set(readOpen());
 
+const HIDE_KEY = 'autoControlShowLowWin';
+let SHOW_LOW = false;          // 🙈 Fix 546: 승률 90% 이하·미확인 줄 보기 (기본 숨김)
+try { SHOW_LOW = localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { /* 저장 못 읽으면 숨김 */ }
+
 function readOpen() {
   try { return JSON.parse(localStorage.getItem(OPEN_KEY) || '[]'); } catch (e) { return []; }
 }
@@ -105,14 +109,12 @@ function render() {
 
   const q = (document.getElementById('q').value || '').trim().toLowerCase();
   const onlyOn = document.getElementById('only-on').checked;
-  const match = p => (!onlyOn || p.state === 'on') &&
-    (!q || [p.label, p.fam, p.id, p.gate && p.gate.key, ...(p.ctls || []).map(x => x.key + ' ' + x.label)]
-      .join(' ').toLowerCase().includes(q));
+  const match = p => isVisible(p, q, onlyOn);
 
   let html = globalItem();
   (s.sections || []).forEach(sec => {
     const list = s.panels.filter(p => p.section === sec && !p.shelved).filter(match);
-    const shared = sec.startsWith('⑤') && !onlyOn && (!q || '공용 규칙 가족'.includes(q) ||
+    const shared = sec.startsWith('⑤') && !onlyOn && (SHOW_LOW || q || (s.shared_rule || []).some(x => CHANGES[x.key] !== undefined)) && (!q || '공용 규칙 가족'.includes(q) ||
       (s.shared_rule || []).some(x => (x.key + x.label).toLowerCase().includes(q)));
     if (!list.length && !shared) return;
     const sw = list.filter(isSwitchable);
@@ -125,6 +127,7 @@ function render() {
     html += list.map(item).join('');
     if (shared) html += sharedRuleItem();
   });
+  if (!onlyOn && !q) html += hiddenItem();
   if (!onlyOn && !q) html += detectorItem();
   if (!onlyOn) html += shelfItems(match);
   if (s.shelf_error) html = `<div class="ks">⚠ ${esc(s.shelf_error)} — 보관 전략도 목록에 보입니다. 생성 관문은 이 동안 자동 전략을 막습니다.</div>` + html;
@@ -178,6 +181,7 @@ function item(p) {
         <div class="desc">${[p.job ? '워커 ' + esc(p.job) : '', (p.every && p.every !== '—') ? esc(p.every) + '마다' : '',
           p.fam ? '<span class="keyref">' + esc(p.fam) + '</span>' : ''].filter(Boolean).join(' · ')}
           ${p.note ? '<br>' + esc(p.note) : ''}
+          ${p.win_note ? '<br>승률 근거: ' + esc(p.win_note) : ''}
           ${p.watch_line ? '<br><span title="Fix 506 감시 후보 — 메인 🧪 카드에 종목별 표">' + esc(p.watch_line) + '</span>' : ''}
           ${p.breaker ? `<br>손실 차단기: 최근 ${p.breaker.days}일 실현 <b>${Number(p.breaker.pnl).toFixed(1)}</b> USDT (${p.breaker.n}건) · 기준 −${p.breaker.limit}${p.breaker.tripped ? ' · <b style="color:#fca5a5">막는 중</b>' : ''}` : ''}</div>
         ${main ? `<div class="fields">${main}</div>` : ''}
@@ -236,6 +240,35 @@ async function shelfArchiveOff() {
   } catch (e) {
     msg('❌ ' + e.message, 'err');
   }
+}
+
+/** 🙈 Fix 546 (사장님 「승율이 90%이하는 모두 자동매매에서 숨김으로」) — 화면에서만 숨긴다.
+ *  지금 실제로 주문할 수 있는 줄·실주문 보유 중·저장 전 변경이 있는 줄은 숨기지 않는다(돈이 나가는 줄이 안 보이면 안 된다).
+ *  ON 이어도 전면 중단에 막혀 있거나(예외 아님) 실행하지 않는 기존 로직이면 숨긴다 — 전체를 켜면 다시 보인다. 검색하면 숨긴 줄도 나온다. */
+function canOrder(p) { return p.state === 'on' && !p.legacy_hidden && (!STATE.halted || !!p.halt_exempt); }
+function lowWin(p) {
+  return !p.shelved && !p.win_note && !canOrder(p) && !p.live && !edited(p);
+}
+function edited(p) { return [p.gate, p.daily_max, ...(p.ctls || [])].some(c => c && CHANGES[c.key] !== undefined); }
+function isHidden(p, q) { return !SHOW_LOW && !q && lowWin(p); }
+/** 목록과 묶음 단추가 같은 조건을 쓴다 (숨김 · 켜진 것만 · 검색). */
+function isVisible(p, q, onlyOn) {
+  return !isHidden(p, q) && (!onlyOn || p.state === 'on') &&
+    (!q || [p.label, p.fam, p.id, p.gate && p.gate.key, ...(p.ctls || []).map(x => x.key + ' ' + x.label)]
+      .join(' ').toLowerCase().includes(q));
+}
+
+function toggleLow() {
+  SHOW_LOW = !SHOW_LOW;
+  try { localStorage.setItem(HIDE_KEY, SHOW_LOW ? '1' : '0'); } catch (e) { /* 저장 못 해도 동작 */ }
+  render();
+}
+
+function hiddenItem() {
+  const low = STATE.panels.filter(lowWin), n = low.length, on = low.filter(p => p.state === 'on').length;
+  if (!n) return '';
+  return `<div class="sec-title"><span>🙈 승률 90% 이하·미확인 전략 <span class="muted">${n}개 ${SHOW_LOW ? '보이는 중' : '숨김'} · 화면에서만 숨깁니다 (설정·그림자 기록은 그대로)${on ? ` · 그중 ${on}개는 켜진 채 대기 — 전체 사용을 켜면 주문할 수 있습니다` : ''}</span></span>
+      <span class="sec-btns"><button class="btn mini-btn" onclick="toggleLow()">${SHOW_LOW ? '다시 숨기기' : '숨긴 전략 보기'}</button></span></div>`;
 }
 
 function globalItem() {
@@ -317,7 +350,8 @@ function isSwitchable(p) {
 
 /** 묶음 한꺼번에 — 끄기(off) 또는 그림자(shadow)만. 저장은 아래 「💾 저장」으로 (켜기 일괄 없음). */
 function sectionSet(sec, target) {
-  const list = STATE.panels.filter(p => p.section === sec && !p.shelved && isSwitchable(p));
+  const q = (document.getElementById('q').value || '').trim().toLowerCase(), onlyOn = document.getElementById('only-on').checked;
+  const list = STATE.panels.filter(p => p.section === sec && !p.shelved && isSwitchable(p) && isVisible(p, q, onlyOn));   // 화면에 보이는 줄만
   let n = 0;
   list.forEach(p => {
     const c = p.gate;
