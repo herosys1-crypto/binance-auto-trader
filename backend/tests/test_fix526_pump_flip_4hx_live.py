@@ -168,7 +168,7 @@ def test_both_workers_order_only_inside_lock():
         src = open(path, encoding="utf-8").read()
         assert src.count("PL.open_live(") == 1 and "PL.with_open_lock(r, lambda: PL.open_live(" in src.replace("\r\n", "\n")
     src = open("app/workers/pump_flip_i4_live_worker.py", encoding="utf-8").read()     # Fix 544: 잠금 안 _order 한 곳
-    assert src.count("PL.open_live(") == 1 and src.count("_order(") == 2 and "PL.with_open_lock(r, lambda: _order(db, bc, PL, sym, ev, stop, fam))" in src
+    assert src.count("PL.open_live(") == 1 and src.count("_order(") == 2 and "PL.with_open_lock(r, lambda: _order(db, bc, PL, sym, ev, fam))" in src
 
 
 def test_4hx_refuses_untagged_params_and_only_workers_call_open_live(monkeypatch):

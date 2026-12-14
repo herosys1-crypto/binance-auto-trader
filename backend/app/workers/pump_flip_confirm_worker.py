@@ -1,12 +1,12 @@
 """🧪 Fix 543 급등 정점 SHORT 「내려온 것을 확인하고 진입」 그림자 워커 — 주문 없음 (판정 = app/services/pump_flip_confirm.py).
 
-매시 2분·13분: 1차 그림자 행(shadow = 4H · shadow4x = 4H 완화, SHORT)마다 일곱 갈래를 pump_flip_trades 에 가상 행으로 남긴다.
-  mode cfm4h00·03·10·i4·s6·n1 / cfm4x… 같음 (s6·n1 = 1배 · Fix 546 · g1 = 가격 조건 없는 1배 · Fix 547) · signal_ts = 1차 것 그대로(짝 비교 열쇠) · 손절가는 행에 박아 두고 그 값만 쓴다.
+매시 2분·13분: 1차 그림자 행(shadow = 4H · shadow4x = 4H 완화, SHORT)마다 열한 갈래를 pump_flip_trades 에 가상 행으로 남긴다.
+  mode cfm4h00·03·10·i4·s6·n1 / cfm4x… 같음 (s6·n1 = 1배 · Fix 546 · g1 = 가격 조건 없는 1배 · Fix 547 · g2·h2 = 2배+확장 · g3·h3 = 1배+확장 · Fix 548) · signal_ts = 1차 것 그대로(짝 비교 열쇠) · 손절가는 행에 박아 두고 그 값만 쓴다.
   1차가 이미 손절로 닫혔어도 확인은 계속 기다린다 — 이것이 지금 로직과의 차이다.
   기다리다 끝난 갈래는 닫힌 행(미진입 · roi 없음)으로 남긴다 → 판정 때 「안 들어감」과 「못 봄」이 섞이지 않는다.
   열린 행은 매번 진입부터 다시 재생한다(상태 저장 없음 → 멈췄다 살아나도 같은 답).
-🚫 실주문·인스턴스 코드를 import 하지 않고 1차 행은 읽기만 한다. (4H s6·n1·g1 갈래의 실주문은 따로 = pump_flip_i4_live_worker · Fix 544·546·547)
-설정: pumpflip_confirm_mode (기본 shadow · off = 끔 · on 이어도 그림자) · pumpflip_confirm_params {"wait_h":120,"sl":0.25,"ind_tp":0.08,"ind_sl":0.40,"one_tp":0.125,"one_sl":0.60,"one_cap":0.90,"g_tp":0.10,"g_sl":0.60} · pumpflip_confirm_telegram 1|0.
+🚫 실주문·인스턴스 코드를 import 하지 않고 1차 행은 읽기만 한다. (4H g2·h2 갈래의 실주문은 따로 = pump_flip_i4_live_worker · Fix 544~548)
+설정: pumpflip_confirm_mode (기본 shadow · off = 끔 · on 이어도 그림자) · pumpflip_confirm_params {"wait_h":120,"sl":0.25,"ind_tp":0.08,"ind_sl":0.40,"one_tp":0.125,"one_sl":0.60,"one_cap":0.90,"g_tp":0.10,"g_sl":0.60,"x_sl":0.60,"x_at":0.58,"x_part":0.50} · pumpflip_confirm_telegram 1|0.
 """
 from __future__ import annotations
 
@@ -24,7 +24,10 @@ H1 = C.H1
 BASES = {"shadow": "cfm4h", "shadow4x": "cfm4x"}
 NAMES = {"cfm4h": "4H", "cfm4x": "4H 완화"}
 ARM_NAMES = {"03": "3% 확인", "10": "10% 확인", "i4": "지표 합의(RSI·MACD·OBV·CCI)",
-             "s6": "지표 합의 1배·손절 60%", "n1": "지표 합의 1배·손절 없음", "g1": "지표 8개 약세 1배(가격 조건 없음)"}
+             "s6": "지표 합의 1배·손절 60%", "n1": "지표 합의 1배·손절 없음", "g1": "지표 8개 약세 1배(가격 조건 없음)",
+             "g2": "1번 방식 2배·확장", "g3": "1번 방식 1배·확장", "h2": "3번 방식 2배·확장", "h3": "3번 방식 1배·확장"}
+QUIET_IN = frozenset({"00", "s6", "n1", "g1", "g2", "g3", "h2", "h3"})     # 진입이 다른 갈래와 같거나 거의 겹친다 — 알림을 여러 번 보내지 않는다
+QUIET_OUT = frozenset({"00", "g3", "h3"})
 SL_WHY = {"n1": "청산직전"}       # 손절 없음 갈래가 강제청산 직전(+90%)에 닫힌 것 — 손절과 구별
 GRACE_DAYS = 2                # 기다림이 끝난 뒤에도 이만큼 더 본다(워커가 쉬던 사이 따라잡기)
 MAX_1H = 1500
@@ -83,7 +86,7 @@ def _one_base(db, b, kids: dict, need: list[str], rows: list[dict], p: C.Params)
         else:
             row = _new_row(b, arm, hit[0], hit[1], p)
             stat["opened"] += 1
-            if arm not in ("00", "s6", "n1", "g1"):                          # s6·n1 은 i4 와 같은 진입 · g1 은 거의 겹친다 — 알림을 여러 번 보내지 않는다
+            if arm not in QUIET_IN:
                 lines.append(f"🔴 SHORT {b.symbol} {NAMES[fam]} · {ARM_NAMES[arm]} 진입 {hit[1]:.6g} "
                              f"(신호가 {px0:.6g} · {(hit[0] - sig) / H1:.0f}시간 뒤)")
         db.add(row)
@@ -91,16 +94,16 @@ def _one_base(db, b, kids: dict, need: list[str], rows: list[dict], p: C.Params)
     for arm, k in kids.items():
         if k.status != "OPEN":
             continue
-        z = C.replay(float(k.entry_price), float(k.sl_price), int(k.entry_ts), rows, float(k.tp_price) if arm in C.IND_ARMS else None,
-                     C.IND_ARMS.get(arm, C.LEV), SL_WHY.get(arm, "손절"))
+        z = C.replay(float(k.entry_price), float(k.sl_price), int(k.entry_ts), rows, float(k.tp_price) if arm in C.IND_ARMS and arm not in C.EXT_ARMS else None,
+                     C.IND_ARMS.get(arm, C.LEV), SL_WHY.get(arm, "손절"), p.ext(arm))
         if z["status"] != "CLOSED":
             continue
-        k.status, k.exit_price, k.exit_reason = "CLOSED", Decimal(str(round(z["exit_px"], 10))), z["why"]
+        k.status, k.exit_price, k.exit_reason = "CLOSED", Decimal(str(round(z["exit_px"], 10))), z["why"] + ("·확장" if z["added"] and z["roi"] is not None else "")
         k.roi_pct = None if z["roi"] is None else Decimal(str(round(z["roi"], 4)))
         k.closed_at = W._dt(int(z["closed_ts"]))
         stat["closed"] += 1
-        if arm != "00":
-            res = "무효(가격 단절)" if z["roi"] is None else f"{z['why']} {z['roi']:+.1f}%"
+        if arm not in QUIET_OUT:
+            res = "무효(가격 단절)" if z["roi"] is None else f"{k.exit_reason} {z['roi']:+.1f}%"
             lines.append(f"🏁 SHORT {b.symbol} {NAMES[fam]} · {ARM_NAMES[arm]} — {res}")
     db.flush()
     return lines, stat

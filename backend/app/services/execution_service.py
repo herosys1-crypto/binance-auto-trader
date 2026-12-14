@@ -74,6 +74,9 @@ class PreflightCheckFailed(Exception):
     """
     pass
 
+EXTEND_ORIGIN = "pump_extend"   # 📐 Fix 548: 급등 정점 1번·3번의 계획된 포지션 확장 한 번 (services/pump_flip_extend.py 만 쓴다)
+
+
 class _CopySkipGate(Exception):
     """👥 3b: 복제 진입은 부모가 통과한 관문을 다시 재지 않는다(내부 신호용)."""
 
@@ -1503,7 +1506,7 @@ class ExecutionService:
                 "Kill-switch 를 해제한 후 재시도하세요."
             )
         _manual371 = _halt371.is_manual_action(origin)
-        _halt371.check_order(self.db, strategy, action="포지션 추가", manual_action=_manual371, manual_only=True)   # ⛔ Fix 371
+        _halt371.check_order(self.db, strategy, action="포지션 추가", manual_action=_manual371, manual_only=origin != EXTEND_ORIGIN)   # ⛔ Fix 371 · Fix 548: 계획된 확장은 진입과 같은 규칙(그 가족이 켜져 있을 때만)
         if amount_usdt is None or Decimal(str(amount_usdt)) <= 0:
             raise ValueError(f"amount_usdt must be > 0, got {amount_usdt}")
         order_type_u = (order_type or "").upper()

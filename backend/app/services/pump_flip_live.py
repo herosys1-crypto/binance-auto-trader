@@ -28,7 +28,11 @@
      pumpflipi4_stop_enabled 1 = 손절 60%(그림자 s6 행) / 0 = 손절 없음(그림자 n1 행 — 강제청산 직전 +90% 에서만 닫음). 위 8%·40%·2배는 그림자 i4 갈래에만 남는다.
   🥇 Fix 547 (2026-12-14 사장님 「1번 개선안으로 개발하고 배포까지 진행해주고」): 1번(4H · FAM_4H)도 바로 들어가지 않고 **지표 8개(1h·4h RSI·MACD·OBV·CCI)가 모두
      약세가 되는 첫 순간**의 그림자 행(cfm4hg1)을 주문한다 — 1배 · 익절 가격 10% 전량 · 손절 60% · SHORT 만. 아래 25%씩 사다리·2배·LONG 은 이제 4hx 에만 남는다.
-  지금 방식(4H)과 같은 신호를 쓰므로 둘 중 하나만 실주문: 4H 실주문이 준비돼 있으면 i4 는 주문하지 않는다(yields_to).
+  📐 Fix 548 (2026-12-14 사장님 「1번 말씀하신 방식, 2배 … 과 3번 말씀하신 방식, 2배 … 이걸로 개발해서 자동매매를 진행해줘」): **1번·3번 실주문 = 2배 ·
+     첫 익절 ROI 25% 부터 25%씩 사다리 · 손실 −58% 에서 첫 증거금의 절반만큼 포지션 확장 한 번(services/pump_flip_extend.py) · 손절 = 합친 증거금의 60%**.
+     위 Fix 546·547 의 1배·전량 익절은 그 방식으로 이미 열린 인스턴스와 그림자에만 남는다. 주문 신호 = 그림자 행 cfm4hg2(1번)·cfm4hh2(3번).
+  둘 다 켤 수 있다(사장님 「나는 둘다 켜야 하는데」): 3번 신호는 1번 신호에 거의 다 들어 있어 **같은 신호는 한 번만** 산다 — 1번이 먼저, 1번이 안 산(거절된) 신호만 3번이 산다.
+     (같은 계좌·같은 종목 SHORT 은 거래소에서 포지션 하나로 합쳐져 두 인스턴스가 나눠 들 수 없다.)
   자동 멈춤 = 켠 뒤(또는 마지막으로 푼 뒤)부터의 누적 실현 손실이 pumpflipi4_loss_breaker_usdt 를 넘으면 새 진입 중단(7일 창 아님 — family_loss_breaker.CUMULATIVE).
 """
 from __future__ import annotations
@@ -52,10 +56,14 @@ TP_START_ROI = 25.0          # 사장님 「+25%부터 수익을 실현」 (인�
 TRAIL_RETRACE = 5.0          # 첫 익절 뒤 고점 ROI 대비 되돌림 청산 %p = 엔진 기본 5 그대로 · 설정 S_TRAIL 이 우선
 # 12/09 사장님 「TP1 35 + 고점 대비 15%p 되돌림에 청산으로 만들어줘」 → 이어서 「기존상태로 … 개발을 해두고 차후에 진행여부를 정하자」:
 #   기본은 지금 그대로(25·5). 35·15 로 바꾸려면 관제실에서 pumpflip_tp1_roi=35 · pumpflip_trailing_retrace_pct=15 (사장님 결정)
-S_TP1, S_TRAIL = "pumpflip_tp1_roi", "pumpflip_trailing_retrace_pct"   # 사다리 익절 가족(Fix 547 부터 4hx 만) · 새 인스턴스에만
+S_TP1, S_TRAIL = "pumpflip_tp1_roi", "pumpflip_trailing_retrace_pct"   # 사다리 익절 가족(1번·3번·4hx) · 새 인스턴스에만
 TEMPLATE_TPS = (10, 15, 20, 25, 30)   # 사장님 수동 전략 템플릿과 같은 사다리 (TP1 이 25 로 옮겨지면 25/30/35/40/45 …)
 MAX_DRIFT_PCT = 3.0         # Claude가 정함 — 주문 직전 가격이 판정 종가에서 이만큼 넘게 움직였으면 쫓지 않는다(손익 기준 유지)
 S_CONFIRM = "pumpflip_confirm_mode"
+# 📐 Fix 548 포지션 확장 — 사장님 12/14 「-58%정도에 … 500을 넣고」(진입 1,000 → 500 = 50%). 만들 때 인스턴스에 박아 두고 그 뒤엔 바꾸지 않는다.
+S_EXT_ROI, S_EXT_MAX = "pumpflip_extend_roi", "pumpflip_extend_max_roi"          # 1번·3번 공용
+EXT_PART, EXT_ROI = 50.0, 58.0
+EXT_MAX_ROI = 70.0          # Claude가 정함 — 15초 사이에 급등해 손절선(−60%)을 건너뛰어도 여기까지는 확장이 먼저 · 이보다 크게는 못 정한다(합친 증거금 −60% 손절은 그대로라 최악 금액은 같다)
 SIDES = ("SHORT", "LONG", "BOTH")
 
 
@@ -78,22 +86,20 @@ class LiveFam:
     sl_roi_max: float = 100.0    # 이보다 먼 손절은 거절 — 2배 강제청산(≈가격 +46~49%)보다 먼저 닫혀야 한다
     leverage: int = LEVERAGE
     sl_pct_max: float = 50.0     # 손절 가격폭 상한(미만) — 2배는 50, 1배는 강제청산(≈+95%) 앞까지
-    s_stop: str | None = None    # 손절 켬/끔 칸이 있는 가족(Fix 546)
+    s_extend: str | None = None  # 포지션 확장 크기(첫 증거금의 %) 칸 — 있으면 확장하는 가족(Fix 548)
     needs_rows: bool = False     # 확인 진입 그림자 행을 주문하는 가족(Fix 547) — 그림자가 꺼져 있으면 준비 안 됨
-    yields_to: str | None = None  # 이 가족이 실주문 준비됨이면 나는 주문하지 않는다(같은 신호를 두 번 사지 않게)
 
 
-FAM_4H = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, "pump_flipg1", "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "SHORT",
-                 "PUMPFLIP_START_FAILED", "Fix547", full_tp=True, sl_roi_max=92.0, leverage=1, sl_pct_max=92.5, needs_rows=True)
-#   stype = pump_flipg1 → 접두사 pump_flip 이라 가족(pumpflip)은 그대로 · 옛 방식(pump_flip) 거래와 실적·전량 익절 예외를 구별한다
+FAM_4H = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, "pump_flipg2", "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "SHORT",
+                 "PUMPFLIP_START_FAILED", "Fix548", sl_roi_max=80.0, needs_rows=True, s_extend="pumpflip_extend_part_pct")
+#   stype = pump_flipg2 → 접두사 pump_flip 이라 가족(pumpflip)은 그대로 · 옛 방식(pump_flip · pump_flipg1=1배 전량 익절) 거래와 실적·전량 익절 예외를 구별한다
 # 4hx SHORT 만 기본 — 실주문 사다리 재생(180일)에서 LONG 추가분 18번 +154 중 뒤 반기 +3.4(≈0) · SHORT 58번 +586 은 두 반기 모두 +. Claude가 정함.
 FAM_4HX = LiveFam("pumpflip4hx", "pumpflip4hx", "auto_pumpflip4hx", "pump_flip4hx", "PUMPFLIP4HX", "pumpflip4hx_mode",
                   "pumpflip4hx_margin_usdt", "pumpflip4hx_max_concurrent", "pumpflip4hx_loss_breaker_usdt", "pumpflip4hx_sides",
                   "SHORT", "PUMPFLIP4HX_START_FAILED", "Fix526")
-FAM_I4 = LiveFam("pumpflipi4", "pumpflipi4", "auto_pumpflipi4", "pump_flipi4", "PUMPFLIPI4", "pumpflipi4_mode",
+FAM_I4 = LiveFam("pumpflipi4", "pumpflipi4", "auto_pumpflipi4", "pump_flipi4x", "PUMPFLIPI4", "pumpflipi4_mode",
                  "pumpflipi4_margin_usdt", "pumpflipi4_max_concurrent", "pumpflipi4_loss_breaker_usdt", None,
-                 "SHORT", "PUMPFLIPI4_START_FAILED", "Fix546", full_tp=True, sl_roi_max=92.0, leverage=1, sl_pct_max=92.5,
-                 s_stop="pumpflipi4_stop_enabled", needs_rows=True, yields_to="pumpflip")
+                 "SHORT", "PUMPFLIPI4_START_FAILED", "Fix548", sl_roi_max=80.0, needs_rows=True, s_extend="pumpflipi4_extend_part_pct")
 LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX, FAM_I4)}
 LIVE_SIGNALS = frozenset(f.signal for f in LIVE_FAMS.values())
 LIVE_ORIGINS = frozenset(f.origin for f in LIVE_FAMS.values())
@@ -143,7 +149,7 @@ def fam_by_origin(origin: Any) -> LiveFam | None:
 SETTINGS: dict[str, tuple[str, str, str]] = {
     S_MODE: ("shadow", "off | shadow(가상 기록만) | on(실주문 — 아래 증거금·손실 한도가 0 이면 안 나감 · 준비되면 자동매매 전면 중단 중에도 이 가족만 통과(Fix 502))",
              "사장님 12/01 「가상매매를 진행」 · 실주문 켜기는 사장님"),
-    S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 1배 · 최대 15,000). 0 = 실주문 안 함 · 한 번 지면 증거금의 약 60%", "사장님이 정함 — 아직 0 (12/02 「처음이라 100으로」)"),
+    S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 2배 · 최대 15,000). 0 = 실주문 안 함 · 확장까지 하고 지면 이 금액의 약 91%", "사장님이 정함 — 아직 0 (12/02 「처음이라 100으로」)"),
     S_LOSS: ("0", "이 가족 최근 7일 실현 손실 한도 USDT (손실 차단기). 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),
     S_MAXC: (str(MAXC_DEFAULT), "동시에 들고 있는 실주문 종목 수 상한", "사장님 12/02 「3번으로」"),
     # 🧪 Fix 526 4H 완화(4hx) — 모드 칸은 그림자 감시(pump_flip_tf_worker)와 같은 칸: on + 증거금 + 손실 한도 = 실주문
@@ -155,14 +161,17 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     FAM_4HX.s_sides: ("SHORT", "실주문 방향 SHORT | LONG | BOTH (그림자 기록은 늘 양방향)",
                       "Claude가 정함 — 재생에서 LONG 뒤 반기 ≈0 · 바꾸기는 사장님"),
     # 🎯 Fix 544 지표 합의(i4) — 그림자 기록은 Fix 543(pumpflip_confirm_mode)이 늘 따로 한다. 여기 칸은 실주문만.
-    FAM_I4.s_mode: ("shadow", "off | shadow(실주문 안 함 · 가상 기록은 확인 진입 그림자가 계속) | on(실주문 — 아래 증거금·손실 한도가 있어야 하고, 4H 실주문이 켜져 있으면 안 나감)",
+    FAM_I4.s_mode: ("shadow", "off | shadow(실주문 안 함 · 가상 기록은 확인 진입 그림자가 계속) | on(실주문 — 아래 증거금·손실 한도가 있어야 함 · 1번도 켜져 있으면 1번이 안 산 신호만 산다)",
                     "사장님 12/14 「로직으로 만들어 운영할수 있게」 · 실주문 켜기는 사장님"),
-    FAM_I4.s_margin: ("0", "진입 1번 증거금 USDT (레버리지 1배 · 최대 15,000). 0 = 실주문 안 함 · 한 번 지면 증거금의 약 60%(손절 없음이면 약 90%)", "사장님이 정함 — 아직 0"),
-    FAM_I4.s_stop: ("1", "켬 = 가격 +60% 손절 · 끔 = 손절 없음(강제청산 직전 +90% 에서만 닫음) — 새 진입부터", "기본 켬 Claude가 정함(한 번 손실이 작은 쪽) · 사장님 12/14 「손절을 하지 않은 방식」은 끔"),
+    FAM_I4.s_margin: ("0", "진입 1번 증거금 USDT (레버리지 2배 · 최대 15,000). 0 = 실주문 안 함 · 확장까지 하고 지면 이 금액의 약 91%", "사장님이 정함 — 아직 0"),
+    FAM_4H.s_extend: (f"{EXT_PART:g}", "1번 포지션 확장 크기 = 첫 증거금의 몇 % (1,000 이면 50 = 500) · 0 = 확장 안 함 — 새 진입부터", "사장님 12/14 「증거금 500을 넣고 … 전체포지션이 1500」"),
+    FAM_I4.s_extend: (f"{EXT_PART:g}", "3번 포지션 확장 크기 = 첫 증거금의 몇 % (1,000 이면 50 = 500) · 0 = 확장 안 함 — 새 진입부터", "사장님 12/14 「증거금 500을 넣고 … 전체포지션이 1500」"),
+    S_EXT_ROI: (f"{EXT_ROI:g}", "확장하는 손실 ROI% (1번·3번 공용 · 첫 익절 전에 한 번만) — 새 진입부터", "사장님 12/14 「-58%정도에」"),
+    S_EXT_MAX: (f"{EXT_MAX_ROI:g}", "이 손실 ROI% 를 넘었으면 확장하지 않고 손절 (1번·3번 공용) — 급등으로 손절선을 건너뛰었을 때의 한계", "Claude가 정함"),
     FAM_I4.s_maxc: (str(MAXC_DEFAULT), "이 가족 동시 실주문 종목 수 상한", "Claude가 정함 — 24개월 재생 실제 최대 동시 3"),
-    S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 4hx 새 인스턴스에만 (1번·3번은 전량 익절이라 안 씀)",
+    S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 1번·3번·4hx 새 인스턴스에만",
             "기본 25 = 지금 그대로 · 후보 35(사장님 12/09 「차후에 진행여부를 정하자」)"),
-    S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 4hx 새 인스턴스에만",
+    S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 1번·3번·4hx 새 인스턴스에만",
               "기본 5 = 엔진 기본 그대로 · 후보 15(사장님 12/09 「차후에 진행여부를 정하자」)"),
 }
 
@@ -194,8 +203,8 @@ def live_params(db, fam: LiveFam = FAM_4H) -> dict:
     maxc_raw = _pos_num(_s(db, fam.s_maxc), 20)
     p = {"mode": mode, "margin": margin, "loss_limit": loss, "max_concurrent": int(maxc_raw) if maxc_raw else MAXC_DEFAULT,
          "fam": fam.key, "sides": sides_of(_s(db, fam.s_sides), fam.sides_default) if fam.s_sides else fam.sides_default}
-    if fam.s_stop:                               # Fix 546: 없음·이상한 값 = 손절 있음(안전한 쪽)
-        p["stop"] = str(_s(db, fam.s_stop) or "1").lower() not in ("0", "off", "false", "no")
+    if fam.s_extend:
+        p["extend"] = extend_params(db, fam)
     why = []
     if mode != "on":
         why.append("모드 on 아님")
@@ -205,21 +214,27 @@ def live_params(db, fam: LiveFam = FAM_4H) -> dict:
         why.append(f"{fam.s_loss} 없음")
     if fam.needs_rows and (_s(db, S_CONFIRM) or "shadow").lower() in ("off", "0", "false"):
         why.append(f"확인 진입 그림자({S_CONFIRM})가 꺼져 있음 — 주문할 신호가 없다")
-    if fam.yields_to and not why and live_params(db, LIVE_FAMS[fam.yields_to])["ok"]:      # 🎯 Fix 544 둘 중 하나만
-        why.append(f"1번({fam.yields_to}) 실주문이 켜져 있음 — 둘 중 하나만")
     p["ok"], p["why"] = not why, " · ".join(why)
     return p
 
 
+def _rng(db, key, lo, hi, default):
+    try:
+        v = float(_s(db, key))
+    except Exception:  # noqa: BLE001 — 없음·이상·조회 실패 = 기본값
+        return default
+    return v if v == v and lo <= v <= hi else default
+
+
 def exit_params(db) -> tuple[float, float]:
     """(TP1 ROI%, 트레일 되돌림 %p) — 설정 키가 범위 안이면 그 값, 없음·이상하면 지금 그대로(25, 5)."""
-    def _rng(key, lo, hi, default):
-        try:
-            v = float(_s(db, key))
-        except Exception:  # noqa: BLE001 — 없음·이상·조회 실패 = 지금 그대로(25·5)
-            return default
-        return v if v == v and lo <= v <= hi else default
-    return _rng(S_TP1, 5.0, 300.0, TP_START_ROI), _rng(S_TRAIL, 1.0, 50.0, TRAIL_RETRACE)
+    return _rng(db, S_TP1, 5.0, 300.0, TP_START_ROI), _rng(db, S_TRAIL, 1.0, 50.0, TRAIL_RETRACE)
+
+
+def extend_params(db, fam: LiveFam) -> dict:
+    """📐 Fix 548 확장 계획 {part 0~1, roi, max_roi} — 범위 밖이면 기본값(50% · −58% · −70%). part 0 = 확장 안 함."""
+    roi = _rng(db, S_EXT_ROI, 5.0, EXT_MAX_ROI, EXT_ROI)
+    return {"part": _rng(db, fam.s_extend, 0.0, 100.0, EXT_PART) / 100, "roi": roi, "max_roi": max(roi, _rng(db, S_EXT_MAX, 5.0, EXT_MAX_ROI, EXT_MAX_ROI))}
 
 
 def order_numbers(ev: dict, fam: LiveFam = FAM_4H) -> dict:
@@ -366,6 +381,11 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
             "tp1_pct_override": Decimal(str(tp1_roi)), "trailing_retrace_pct": Decimal(str(trail)), "entry_signal": fam.signal,
             "entry_signal_meta": {"fix": fam.fix, "fam": fam.key, "side": nums["side"], "entry_ref": float(ev["price"]), "sl": float(ev["sl"]),
                                   "tp": float(ev["tp"]), "sig_t": ev.get("sig_t"), "entry_t": ev.get("t"), "opened_at": now.isoformat()}}
+    if fam.s_extend:
+        from app.services.pump_flip_extend import meta_for
+        ext = meta_for(p.get("extend"))
+        if ext:
+            tags["entry_signal_meta"]["ext"] = ext
     if not _tag(db, si, tags):
         _stop_untagged(db, si)
         return False, "표식 실패 → 멈춤"

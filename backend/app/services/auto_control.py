@@ -328,19 +328,23 @@ def _external_panels() -> list[Panel]:
     if gate is not None:
         out.append(Panel(fam="pds", label="세력 펌프·덤프 SHORT 마틴게일 일봉 (Fix 477)", group=G_EXTERNAL, gate=gate,
                          job="pump_profile", every="매일 09:15"))
-    # 🧪 Fix 501 급등 정점 4H — 🥇 Fix 547 부터 지표 8개 약세 확인 뒤 SHORT · 1배 · 익절 10% 전량 · 손절 60% — 실주문은 증거금·가족 손실 한도를 넣어야 나간다(0 이면 그림자만)
+    # 🧪 Fix 501 급등 정점 4H — 🥇 Fix 547 부터 지표 8개 약세 확인 뒤 SHORT · 📐 Fix 548 부터 2배 · 확장 한 번 · 25% 사다리 익절 — 실주문은 증거금·가족 손실 한도를 넣어야 나간다(0 이면 그림자만)
     S = _mod_settings("app.services.pump_flip_live")
     gate = _ctl_from(S, "pumpflip_mode", "모드", "mode3", ref="services/pump_flip_live.py (live_params)")
     if gate is not None:
         ctls = tuple(c for c in (
-            _ctl_from(S, "pumpflip_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 레버리지 1배 · 최대 15,000 · 한 번 지면 약 60%)", "num", lo=0, hi=15000, off_means="0",
+            _ctl_from(S, "pumpflip_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 레버리지 2배 · 최대 15,000 · 확장까지 하고 지면 이 금액의 약 91%)", "num", lo=0, hi=15000, off_means="0",
                       ref="services/pump_flip_live.py (MARGIN_MAX)"),
             # 가족 7일 손실 한도(pumpflip_loss_breaker_usdt)는 관제실이 모든 가족에 자동으로 붙이는 칸을 쓴다 (중복 금지)
             _ctl_from(S, "pumpflip_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
+            _ctl_from(S, "pumpflip_extend_part_pct", "포지션 확장 크기 — 진입 증거금의 % (50 = 1,000 이면 500 · 0 = 안 함)", "num", lo=0, hi=100, off_means="0",
+                      ref="services/pump_flip_live.py (extend_params)"),
+            _ctl_from(S, "pumpflip_extend_roi", "확장하는 손실 ROI% (1번·3번 공용)", "num", lo=5, hi=70, ref="services/pump_flip_live.py (extend_params)"),
+            _ctl_from(S, "pumpflip_extend_max_roi", "이 손실 ROI% 를 넘으면 확장 안 하고 손절 (1번·3번 공용)", "num", lo=5, hi=70, ref="services/pump_flip_live.py (extend_params)"),
         ) if c is not None)
-        out.append(Panel(fam="pumpflip", label="급등 정점 SHORT 4시간 · 지표 확인 1배 (Fix 498·547)", group=G_EXTERNAL, gate=gate,
+        out.append(Panel(fam="pumpflip", label="급등 정점 SHORT 4시간 1번 · 2배 · 확장 한 번 (Fix 498·548)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip", every="15분 · 주문 매시 :02·:13",
-                         note="신호 뒤 120시간 안에 1시간·4시간봉 RSI·MACD·OBV·CCI 가 처음 모두 약세가 되면 SHORT · 익절 가격 10% 전량 · 손절 가격 60% · 켜면 「지표 합의」 줄은 주문하지 않는다"))
+                         note="신호 뒤 120시간 안에 1시간·4시간봉 RSI·MACD·OBV·CCI 가 처음 모두 약세가 되면 SHORT 2배 · 손실 58% 에서 포지션 확장 한 번 · 손절 = 합친 증거금의 60% · 익절 = ROI 25% 부터 25%씩 · 3번과 함께 켜도 같은 신호는 한 번만 산다"))
     # 🧪 Fix 526 급등 정점 4H 완화(4hx) — 그림자 감시와 같은 모드 칸 · 실주문은 자기 증거금·손실 한도(관제실 자동 칸)를 넣어야 나간다
     gate = _ctl_from(S, "pumpflip4hx_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_4HX · live_params)")
     if gate is not None:
@@ -349,26 +353,26 @@ def _external_panels() -> list[Panel]:
                       ref="services/pump_flip_live.py (MARGIN_MAX)"),
             _ctl_from(S, "pumpflip4hx_max_concurrent", "동시 보유 종목 수 (4H 와 따로)", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
             _ctl_from(S, "pumpflip4hx_sides", "실주문 방향 SHORT | LONG | BOTH", "text", ref="services/pump_flip_live.py (sides_of)"),
-            # 12/09 사장님 「TP1 35 + 고점 대비 15%p 되돌림」 — Fix 547 부터 4hx 만 쓴다(1번은 전량 익절) · 새 인스턴스에만
-            _ctl_from(S, "pumpflip_tp1_roi", "첫 익절 TP1 ROI% (새 진입부터)", "num", lo=5, hi=300, ref="services/pump_flip_live.py (exit_params)"),
-            _ctl_from(S, "pumpflip_trailing_retrace_pct", "첫 익절 뒤 고점 대비 되돌림 청산 %p", "num", lo=1, hi=50,
+            # 12/09 사장님 「TP1 35 + 고점 대비 15%p 되돌림」 — Fix 548 부터 1번·3번·4hx 가 같이 쓴다 · 새 인스턴스에만
+            _ctl_from(S, "pumpflip_tp1_roi", "첫 익절 TP1 ROI% (1번·3번·4hx 공용 · 새 진입부터)", "num", lo=5, hi=300, ref="services/pump_flip_live.py (exit_params)"),
+            _ctl_from(S, "pumpflip_trailing_retrace_pct", "첫 익절 뒤 고점 대비 되돌림 청산 %p (1번·3번·4hx 공용)", "num", lo=1, hi=50,
                       ref="services/pump_flip_live.py (exit_params)"),
         ) if c is not None)
         out.append(Panel(fam="pumpflip4hx", label="급등 정점 4H 완화 SHORT · 돌파 LONG (Fix 514·526)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip_tf", every="15분"))
-    # 🎯 Fix 544 급등 정점 지표 합의 — 4H 신호 뒤 −3% + 1h·4h 네 지표 모두 하락일 때 · 1배 · 첫 익절 전량(가격 12.5%) · 손절 60% 또는 없음 (Fix 546)
+    # 🎯 Fix 544 급등 정점 지표 합의(3번) — 4H 신호 뒤 −3% + 1h·4h 네 지표 모두 하락일 때 · 📐 Fix 548 부터 1번과 같은 2배·확장·사다리
     gate = _ctl_from(S, "pumpflipi4_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_I4 · live_params)")
     if gate is not None:
         ctls = tuple(c for c in (
-            _ctl_from(S, "pumpflipi4_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 레버리지 1배 · 최대 15,000 · 한 번 지면 약 60%, 손절 없음이면 약 90%)", "num", lo=0, hi=15000,
+            _ctl_from(S, "pumpflipi4_margin_usdt", "진입 증거금 USDT (0 = 실주문 안 함 · 레버리지 2배 · 최대 15,000 · 확장까지 하고 지면 이 금액의 약 91%)", "num", lo=0, hi=15000,
                       off_means="0", ref="services/pump_flip_live.py (MARGIN_MAX)"),
-            _ctl_from(S, "pumpflipi4_stop_enabled", "손절 60% (끔 = 손절 없음 · 강제청산 직전 +90% 에서만 닫음)", "switch",
-                      ref="services/pump_flip_live.py (live_params)"),
+            _ctl_from(S, "pumpflipi4_extend_part_pct", "포지션 확장 크기 — 진입 증거금의 % (50 = 1,000 이면 500 · 0 = 안 함)", "num", lo=0, hi=100, off_means="0",
+                      ref="services/pump_flip_live.py (extend_params)"),
             _ctl_from(S, "pumpflipi4_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
         ) if c is not None)
-        out.append(Panel(fam="pumpflipi4", label="급등 정점 지표 합의 SHORT 1배 (Fix 544·546 · 1번과 둘 중 하나만)", group=G_EXTERNAL, gate=gate,
+        out.append(Panel(fam="pumpflipi4", label="급등 정점 지표 합의 SHORT 3번 · 2배 · 확장 한 번 (Fix 544·548)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip_confirm", every="매시 :02 · :13",
-                         note="손실 차단 기준 = 최근 7일이 아니라 켠 뒤(푼 뒤) 누적 · 권장 = 두 번 질 금액 (손절 60% = 증거금 × 1.2 · 손절 없음 = 증거금 × 1.8)"))
+                         note="손실 차단 기준 = 최근 7일이 아니라 켠 뒤(푼 뒤) 누적 · 권장 = 두 번 질 금액 (진입 증거금 × 1.8) · 1번과 함께 켜면 1번이 안 산 신호만 산다"))
     return out
 
 
@@ -495,10 +499,11 @@ def panels() -> list[Panel]:
 
 # 🙈 Fix 546 (2026-12-14 사장님 「자동매매가 승율이 90%이하는 모두 자동매매에서 숨김으로 만들어줘」):
 #   여기 없는 줄은 관제실에서 기본으로 숨긴다(화면만 — 설정·워커·그림자 기록은 그대로). 실주문 ON 이거나 실주문 포지션을 들고 있는 줄은 숨기지 않는다.
+#   📐 Fix 548: 지금 두 줄은 2배·확장 방식이라 90% 아래(88.9·87.0)지만 사장님이 실주문으로 직접 정했다 → 계속 보인다.
 #   기준 = 승률 90% 초과 **이면서 합계 플러스**. 근거가 새로 생기면 한 줄 더한다 (줄 식별자 = line_id).
 WIN_OVER_90: dict[str, str] = {
-    "pumpflip": "24개월 재생(1배·익절 10%·손절 60%) 118건 94.1% +6,664 (증거금 1,000 · 새 방식 실주문 실적 아님)",
-    "pumpflipi4": "24개월 재생(1배) 손절 60% 101건 91.1% +5,898 · 손절 없음 99건 94.9% +6,961 (증거금 1,000 · 실주문 실적 아님)",
+    "pumpflip": "사장님 12/14 실주문 지정 · 24개월 재생(2배·확장) 117건 88.9% +14,916 (증거금 1,000+500 · 실주문 실적 아님)",
+    "pumpflipi4": "사장님 12/14 실주문 지정 · 24개월 재생(2배·확장) 100건 87.0% +10,304 (증거금 1,000+500 · 실주문 실적 아님)",
 }
 
 

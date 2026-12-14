@@ -15,7 +15,7 @@ MIN_CLOSE_NOTIONAL = Decimal("5")
 # → 모든 자동 TP 평가 실패 → 사장님 자본 보호 critical 영향!
 # 즉시 fix: 표준 logging 패턴 적용.
 logger = logging.getLogger(__name__)
-FULL_TP_STYPES = frozenset({"pump_flipi4", "pump_flipg1"})   # 🎯 Fix 544: TP1 에서 전량 익절하도록 설계한 가족(strategy_type) — v127 안전망 예외
+FULL_TP_STYPES = frozenset({"pump_flipi4", "pump_flipg1"})   # 🎯 Fix 544: TP1 에서 전량 익절하도록 설계한 유형(strategy_type) — v127 안전망 예외 · Fix 548 부터는 그 전에 열린 1배 인스턴스만
 from app.core.risk_constants import (
     CRISIS_QTY_RATIO_DEFAULT as _CRISIS_QTY_RATIO_DEFAULT,
     CRISIS_RATIO_KEYS as _CRISIS_RATIO_KEYS,
@@ -86,6 +86,10 @@ class TPSLOrchestratorService:
                 if strategy.current_position_qty is None or abs(Decimal(str(strategy.current_position_qty))) == 0:
                     return
                 strategy_runs_total.labels(side=strategy.side, status=strategy.status).inc()
+                # 📐 Fix 548: 급등 정점 1번·3번 — 손절 바로 앞에서 포지션 확장 한 번 (다른 가족은 첫 줄에서 돌아온다)
+                from app.services.pump_flip_extend import maybe_extend
+                if maybe_extend(self.db, strategy, self.execution_service, self.risk_service):
+                    return
                 # 🚨 2026-06-24 손실 한도 강제 청산 (FORCE_SL_LOSS_LIMIT_SPEC) — 기존 SL 보다 먼저!
                 # 사장님 전역 옵션 (롱 기본 ON -10% / 숏 기본 OFF). 기존 SL(-80~90%)보다 빡빡하므로
                 # 켜져 있으면 먼저 발동. 아무 단계에서나 발동 (물타기 전 손절). 가격 없으면 청산 X.

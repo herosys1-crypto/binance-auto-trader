@@ -134,7 +134,7 @@ def test_every_entry_function_checks_halt_before_ordering(name, first_order_call
     assert 0 < i_ks < i_halt < i_order, name
     assert body.count("_halt371.check_order(") == 1
     call = body[i_halt:body.find(")   # ⛔ Fix 371", i_halt)]
-    assert ("manual_only=True" in call) is manual_only, name
+    assert (("manual_only=origin != EXTEND_ORIGIN" if name == "add_position_now" else "manual_only=True") in call) is manual_only, name   # Fix 548
     kw = {a.arg: d for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults)}
     assert "origin" in kw and ast.literal_eval(kw["origin"]) == "auto", name     # 기본 = 자동
 

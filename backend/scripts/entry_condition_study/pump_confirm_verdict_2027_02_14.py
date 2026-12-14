@@ -7,6 +7,7 @@
   P5 (지표 합의만) 들어간 거래 승률 ≥ 88%  — 본전 승률이 83.7% 라 승률만 높고 합계가 − 면 P1 에서 떨어진다
   Fix 546 (12/14 배포 때 미리 정함) 1배 갈래 s6(손절 60%)·n1(손절 없음)·g1(Fix 547 가격 조건 없음)은 위와 따로: 들어간 끝난 거래 ≥ 25 · 합계 > 0 · 승률 ≥ 90%(사장님 기준) ·
   합계의 부트스트랩 5% 값 ≥ 0 이면 「통과」, 합계 ≤ 0 이면 「채택 안 함」, 그 밖은 「보류」.
+  Fix 548 (12/14 배포 때 미리 정함) 확장 갈래 g2·h2(2배)·g3·h3(1배) 도 같은 식으로 보되 승률 기준은 85%(재생 88.9·87.0·80.3·83.9) · roi 는 첫 증거금 대비.
   모두 통과 → 실주문 전환을 사장님께 보고(켜기는 사장님). P1·P2 중 하나라도 실패 → 채택 안 함.
 """
 import sys
@@ -43,7 +44,7 @@ def verdict_1x(rows, arm):
     lo = sorted(sum(g.choice(v) for _ in v) for _ in range(2000))[100]
     win = 100 * sum(x > 0 for x in v) / len(v)
     return {"n": len(v), "합": round(sum(v)), "승률": round(win, 1), "합5%": round(lo),
-            "판정": "채택 안 함" if sum(v) <= 0 else "통과" if win >= 90 and lo >= 0 else "보류"}
+            "판정": "채택 안 함" if sum(v) <= 0 else "통과" if win >= (85 if arm[0] in "gh" and arm[1] in "23" else 90) and lo >= 0 else "보류"}
 
 
 def collect(rows):
@@ -79,5 +80,5 @@ if __name__ == "__main__":
         print("행", len(rows), "끝난 짝", len(ps))
         for arm in ("03", "10", "i4"):
             print(arm, verdict(ps, arm))
-        for arm in ("s6", "n1", "g1"):
+        for arm in ("s6", "n1", "g1", "g2", "h2", "g3", "h3"):
             print(arm, verdict_1x(rows, arm))

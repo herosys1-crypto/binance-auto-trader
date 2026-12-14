@@ -122,9 +122,9 @@ def test_open_live_creates_and_tags(monkeypatch):
                           exec_factory=_START_OK)
     assert ok and why == "#42"
     kw = created[0]
-    assert kw["entry_origin"] == "auto_pumpflip" and kw["leverage_override"] == 1 and kw["exchange_account_id"] == 3
+    assert kw["entry_origin"] == "auto_pumpflip" and kw["leverage_override"] == 2 and kw["exchange_account_id"] == 3
     si = created_si[-1]
-    assert si.tp1_pct_override == Decimal("12.5") and si.force_sl_roi_override == Decimal("20.0") and si.force_sl_enabled_override
+    assert si.tp1_pct_override == Decimal("25.0") and si.force_sl_roi_override == Decimal("40.0") and si.force_sl_enabled_override
     assert si.trailing_retrace_pct == Decimal("5.0")
     assert si.entry_signal == "pumpflip" and "hold_until" not in si.entry_signal_meta
 

@@ -1,4 +1,4 @@
-"""Fix 544 — 엔진 전체 흐름: 지표 합의 가족은 ROI 16% 첫 익절에서 전량 · 다른 가족의 100 은 지금처럼 25 로 되돌린다 · 손절 ROI 80%."""
+"""(Fix 548 뒤 = 그 전에 열린 1배·전량 익절 인스턴스가 끝까지 그 방식으로 닫히는지)  Fix 544 — 엔진 전체 흐름: 지표 합의 가족은 ROI 16% 첫 익절에서 전량 · 다른 가족의 100 은 지금처럼 25 로 되돌린다 · 손절 ROI 80%."""
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -13,6 +13,7 @@ from app.services.tp_sl_orchestrator import TPSLOrchestratorService
 def run(db_session, make_template, make_strategy, make_position, fake_redis, fake_binance, fake_trade_client):
     def _run(mark, stype="pump_flipi4", liq=None, signal="pumpflipi4", added=0, lev=2, tp="16", sl_roi="80"):
         kw = L.template_kwargs("BTCUSDT", "SHORT", 600, datetime(2026, 12, 15, tzinfo=timezone.utc), L.FAM_I4)
+        kw["tp1_qty_ratio"] = 100
         tpl = make_template(**{k: v for k, v in kw.items() if k.startswith("tp") or k in ("stages_config", "stop_loss_percent_of_capital")})
         tpl.strategy_type = stype
         s = make_strategy(symbol_str="BTCUSDT", side="SHORT", status="STAGE1_OPEN", current_position_qty=Decimal("-0.5"),
