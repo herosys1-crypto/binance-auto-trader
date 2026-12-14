@@ -45,6 +45,9 @@ SHADOW_MODES = {
     "cfm4hg3": "급등 정점 4H · 1번 방식 1배·확장", "cfm4xg3": "급등 정점 4H 완화 · 1번 방식 1배·확장",
     "cfm4hh2": "급등 정점 4H · 3번 방식 2배·확장 (실주문 신호)", "cfm4xh2": "급등 정점 4H 완화 · 3번 방식 2배·확장",
     "cfm4hh3": "급등 정점 4H · 3번 방식 1배·확장", "cfm4xh3": "급등 정점 4H 완화 · 3번 방식 1배·확장",
+    # Fix 549 손절 뒤 재진입 (부모 갈래 4 × 시도 1~3)
+    **{f"{m}{n}": f"급등 정점 {t} 손절 뒤 재진입 {n}번째" for m, t in (("rt4hg", "1번"), ("rt4h0", "1번 예전 방식"), ("rt4xg", "완화 1번"), ("rt4x0", "완화 예전 방식"))
+       for n in (1, 2, 3)},
 }
 # Fix 521: 가족마다 자기 알림 제목만 붙인다 (예전엔 종목만 맞으면 다른 가족 알림 — 급등 정점 SHORT 줄에 급등 초입 LONG 알림이 붙었다)
 NOTE_KEYS = {
@@ -52,6 +55,7 @@ NOTE_KEYS = {
     "shadow1h": ("급등 정점 1h",), "shadow1d": ("급등 정점 1d",), "prepump": ("급등 초입",),
     **{m: ("급등 정점 확인 진입",) for m in ("cfm4h03", "cfm4h10", "cfm4x03", "cfm4x10", "cfm4hi4", "cfm4xi4", "cfm4hs6", "cfm4xs6", "cfm4hn1", "cfm4xn1", "cfm4hg1", "cfm4xg1",
                                              "cfm4hg2", "cfm4xg2", "cfm4hg3", "cfm4xg3", "cfm4hh2", "cfm4xh2", "cfm4hh3", "cfm4xh3")},
+    **{f"{m}{n}": ("급등 정점 손절 뒤 재진입",) for m in ("rt4hg", "rt4h0", "rt4xg", "rt4x0") for n in (1, 2, 3)},
 }
 CHILD_MODES = {"add4h": ("shadow", "불리 추가"), "add4x": ("shadow4x", "불리 추가"),
                "pyr4h": ("shadow", "유리 추가"), "pyr4x": ("shadow4x", "유리 추가")}

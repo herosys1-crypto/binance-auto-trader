@@ -1145,6 +1145,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="2,13"),
         id="pump_flip_confirm", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 549 (2026-12-14 사장님 「그림자로 개발해서 서버에 배포해줘」): 급등 정점 1번이 손절된 뒤 꼭대기 근처 재진입 그림자 — 주문 없음.
+    #   :08 :23 :38 :53 (15분봉 마감 뒤). 끄기 = pumpflip_retry_mode = off.
+    def _pump_flip_retry():
+        from app.workers.pump_flip_retry_worker import run_pump_flip_retry_once
+        run_pump_flip_retry_once()
+    scheduler.add_job(
+        guarded_job("pump_flip_retry", 600, _pump_flip_retry),
+        trigger=CronTrigger(minute="8,23,38,53"),
+        id="pump_flip_retry", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🧪 Fix 515 (2026-12-07 사장님 「그림자 가족으로 개발 진행해줘」): 장기 하락 뒤 급등 초입 LONG 일봉 그림자 — 주문 없음.
     #   :09 :24 :39 :54. 끄기 = prepump_mode = off.
     def _prepump_long():
