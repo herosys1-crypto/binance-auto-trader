@@ -1132,6 +1132,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="11,26,41,56"),
         id="pump_flip_add", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 543 (2026-12-14 사장님 「Fix 543 그림자 로직 개발 진행해줘」): 급등 정점 SHORT 「내려온 것을 확인하고 진입」(바로·3%·10% 비교) 그림자 — 주문 없음.
+    #   매시 :13 (1시간봉 마감 뒤 · 다른 급등 정점 잡과 겹치지 않게). 끄기 = pumpflip_confirm_mode = off.
+    def _pump_flip_confirm():
+        from app.workers.pump_flip_confirm_worker import run_pump_flip_confirm_once
+        run_pump_flip_confirm_once()
+    scheduler.add_job(
+        guarded_job("pump_flip_confirm", 600, _pump_flip_confirm),
+        trigger=CronTrigger(minute="13"),
+        id="pump_flip_confirm", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🧪 Fix 515 (2026-12-07 사장님 「그림자 가족으로 개발 진행해줘」): 장기 하락 뒤 급등 초입 LONG 일봉 그림자 — 주문 없음.
     #   :09 :24 :39 :54. 끄기 = prepump_mode = off.
     def _prepump_long():

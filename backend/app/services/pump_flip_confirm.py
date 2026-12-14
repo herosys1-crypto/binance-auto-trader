@@ -1,0 +1,172 @@
+"""🧪 Fix 543 급등 정점 SHORT 「내려온 것을 확인하고 진입」 — 순수 함수 (2026-12-14 사장님 「Fix 543 그림자 로직 개발 진행해줘」).
+
+근거: scripts/entry_condition_study/pump_confirm_entry_study_2026_12_14.py — 손절 52건 중 46건이 24시간 안에 손절된 뒤 10일 안에
+  진입가로 돌아왔다(너무 이른 진입). 신호가보다 3~10% 내려온 1시간봉 종가를 보고 들어가면 앞 18개월·최근 6개월 모두 +.
+갈래: 00 = 바로 · 03 = 3% 확인 · 10 = 10% 확인 (셋은 같은 청산) ·
+  i4 = 3% 확인 + 지표 합의(사장님 「보조지표의 rsi macd obv cci 지표를 같이 활용해서 … 성공율이 90% 이상이면 좋을것 같아」):
+  RSI14<50 · MACD 히스토그램<0 · OBV<OBV 20평균 · CCI20<0 가 1시간봉·4시간봉 **둘 다** 4개 모두 → 익절 가격 8% 전량 · 손절 40%.
+  (근거 pump_confirm_indicator_study/check_2026_12_14.py — 102건 승 91.2%(본전 83.7%) · 지면 원금 −80% 라 승률만 보지 않는다)
+청산 = 실주문 엔진 흉내(1시간봉): TP1 25 부터 5 간격으로 남은 수량 25%씩 · 첫 익절 뒤 고점 −5%p 추적 · 손절 = 행의 sl_price.
+  연구 재생(pump_stop_rescue_study_2026_12_13.sim "now")과 같은 값이 나와야 한다(시험으로 고정). SHORT 전용 · 주문 없음.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+H1 = 3_600_000
+LEV = 2
+COST = 0.001                                        # 체결마다 명목 대비(수수료 0.05% + 슬리피지 0.05%) — 연구와 같음
+TP_LADDER = tuple(25.0 + 5.0 * k for k in range(20))   # 실주문 TP1 25 · +5 간격 · TP20 까지
+TP_PART = 0.25
+TRAIL = 5.0
+MAX_DAYS = 60                                       # 실주문은 기한 없음 — 기록이 영원히 열려 있지 않게만 (Claude가 정함)
+MAX_GAP = 0.5                                       # 1시간봉 시가/직전 종가 차이 50%↑ = 계약 변경 같은 가격 단절 (Fix 532 와 같은 값)
+ARMS = {"00": 0.0, "03": 0.03, "10": 0.10, "i4": 0.03}
+IND_ARM = "i4"
+IND_WARM = 100 * 4 * H1                             # 지표 예열 = 4시간봉 100개 (RSI·EMA 시작값 영향이 사라지는 길이)
+IND_MIN = 34                                        # 지표가 나오기 시작하는 봉 수 (연구와 같음)
+
+
+@dataclass(frozen=True)
+class Params:
+    wait_h: int = 120                               # 확인을 기다리는 시간 (연구 값)
+    sl: float = 0.25                                # 손절 가격폭 (실주문 최대 손절 −50% ÷ 2배)
+    ind_tp: float = 0.08                            # 지표 합의 갈래의 익절·손절 가격폭 (연구 값)
+    ind_sl: float = 0.40
+
+    @classmethod
+    def from_raw(cls, raw: str | None) -> "Params":
+        """설정 JSON → 범위 밖·깨진 값은 기본값."""
+        try:
+            d = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            d = {}
+        d = d if isinstance(d, dict) else {}
+
+        def num(k, lo, hi, default):
+            v = d.get(k, default)
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi      # NaN 은 비교에서 걸러진다
+            return v if ok else default
+        return cls(wait_h=int(num("wait_h", 12, 240, cls.wait_h)), sl=float(num("sl", 0.05, 0.40, cls.sl)),
+                   ind_tp=float(num("ind_tp", 0.02, 0.30, cls.ind_tp)), ind_sl=float(num("ind_sl", 0.05, 0.45, cls.ind_sl)))
+
+
+def is_break(prev_c: float, o: float) -> bool:
+    return prev_c > 0 and o > 0 and abs(o / prev_c - 1) > MAX_GAP
+
+
+def _ema(x: list[float], n: int) -> list[float]:
+    a, o = 2 / (n + 1), [x[0]]
+    for v in x[1:]:
+        o.append(o[-1] + a * (v - o[-1]))
+    return o
+
+
+def bearish(b: list[dict]) -> list[bool]:
+    """봉마다 RSI14<50 · MACD(12,26,9) 히스토그램<0 · OBV<20평균 · CCI20<0 이 모두인가 (그 봉 마감까지만 사용 · 앞 34봉은 False)."""
+    if not b:
+        return []
+    c = [x["c"] for x in b]
+    macd = [p - q for p, q in zip(_ema(c, 12), _ema(c, 26))]
+    sig, tp = _ema(macd, 9), [(x["h"] + x["l"] + x["c"]) / 3 for x in b]
+    obv, g, d, out = [0.0], 0.0, 0.0, [False]
+    for i in range(1, len(b)):
+        m = c[i] - c[i - 1]
+        up, dn = max(m, 0.0), max(-m, 0.0)
+        obv.append(obv[-1] + (b[i]["v"] if m > 0 else -b[i]["v"] if m < 0 else 0.0))
+        g, d = (g + up / 14, d + dn / 14) if i <= 14 else ((g * 13 + up) / 14, (d * 13 + dn) / 14)
+        if i < IND_MIN:
+            out.append(False)
+            continue
+        rsi = 100 - 100 / (1 + g / d) if d else 100.0
+        w = tp[i - 19:i + 1]
+        out.append(rsi < 50 and macd[i] < sig[i] and obv[i] < sum(obv[i - 19:i + 1]) / 20 and tp[i] < sum(w) / 20)   # CCI<0 ⇔ 대표가 < 20평균
+    return out
+
+
+def indicator_gate(rows: list[dict]) -> dict[int, bool]:
+    """1시간봉 시작 시각 → 그 봉 마감 순간 1시간봉과 「마지막으로 마감된 4시간봉」이 둘 다 약세 합의인가. 빠진 봉이 있으면 그 앞은 버린다."""
+    r: list[dict] = []
+    for x in rows:
+        if not x["done"]:
+            break
+        if r and x["t"] != r[-1]["t"] + H1:
+            r = []
+        r.append(x)
+    h4 = [r[i:i + 4] for i in range(next((i for i, x in enumerate(r) if x["t"] % (4 * H1) == 0), len(r)), len(r) - 3, 4)]
+    big = [{"t": q[0]["t"], "h": max(x["h"] for x in q), "l": min(x["l"] for x in q), "c": q[3]["c"], "v": sum(x["v"] for x in q)} for q in h4]
+    closed = {b["t"] + 4 * H1: z for b, z in zip(big, bearish(big))}
+    return {x["t"]: z and closed.get((x["t"] + H1) // (4 * H1) * 4 * H1, False) for x, z in zip(r, bearish(r))}
+
+
+def find_entry(sig_px: float, sig_ts: int, rows: list[dict], drop: float, wait_h: int,
+               gate: dict[int, bool] | None = None) -> tuple[int, float] | str | None:
+    """신호 뒤 처음으로 1시간봉 종가가 sig_px×(1−drop) 이하로 마감한 봉의 **다음 봉 시가**. → (시각, 가격) | "expired" | "void" | None(아직).
+    rows = sig_ts 부터 이어진 1시간봉 [{t,o,h,l,c,done}] — 빠진 봉이 있으면 그 뒤는 믿지 않는다. gate = 확인 봉이 함께 만족해야 할 조건."""
+    if drop <= 0:
+        return sig_ts, sig_px
+    level = sig_px * (1 - drop) * (1 + 1e-12)       # 정확히 −3% 가 부동소수 오차로 빠지지 않게
+    want, prev_c, armed = sig_ts, sig_px, False
+    for x in rows:
+        if x["t"] < sig_ts:
+            continue
+        if x["t"] != want:
+            return None
+        if is_break(prev_c, x["o"]):
+            return "void"
+        if armed:
+            return x["t"], x["o"]
+        if x["t"] >= sig_ts + wait_h * H1:
+            return "expired"
+        if not x["done"]:
+            return None
+        armed = x["c"] <= level and (gate is None or gate.get(x["t"], False))
+        want, prev_c = want + H1, x["c"]
+    return "expired" if not armed and want >= sig_ts + wait_h * H1 else None
+
+
+def replay(entry: float, sl: float, entry_ts: int, rows: list[dict], tp_all: float | None = None) -> dict:
+    """진입부터 마감된 1시간봉을 차례로 — 같은 입력이면 늘 같은 답(상태 저장 없음). roi = 증거금 대비 %(비용·부분 익절 포함).
+    tp_all 을 주면 사다리·추적 대신 그 가격에서 전량 익절(지표 합의 갈래)."""
+    roi = lambda px: (entry - px) / entry * 100 * LEV        # noqa: E731
+    px_of = lambda r: entry * (1 - r / (100 * LEV))          # noqa: E731
+    leg = lambda q, px: q * (roi(px) - 100 * LEV * COST * px / entry)   # noqa: E731 — 그 몫의 손익 − 정리 비용
+    real, qty, k, peak = -100.0 * LEV * COST, 1.0, 0, -1e9
+    want, prev_c, last_ts = entry_ts, entry, entry_ts
+
+    def out(status, px=None, why=None, ts=None, r=None):
+        return {"status": status, "exit_px": px, "why": why, "closed_ts": ts, "roi": r, "tp_n": k,
+                "peak": round(peak, 2) if peak > -1e9 else None, "last_ts": last_ts,
+                "mark_roi": None if why == "무효" else round(real + leg(qty, px if px is not None else prev_c), 4)}
+
+    for x in rows:
+        if x["t"] < entry_ts:
+            continue
+        if x["t"] != want or not x["done"]:
+            break
+        t_end, o, h, l, c = x["t"] + H1, x["o"], x["h"], x["l"], x["c"]
+        if is_break(prev_c, o):
+            return out("CLOSED", o, "무효", x["t"])
+        last_ts = t_end
+        if h >= sl:                                          # 같은 봉 안이면 손절 먼저(보수적)
+            px = max(o, sl)
+            return out("CLOSED", px, "손절", t_end, real + leg(qty, px))
+        if tp_all is not None:
+            if l <= tp_all:
+                return out("CLOSED", tp_all, "익절", t_end, real + leg(qty, tp_all))
+        elif k and roi(h) <= peak - TRAIL:                   # 앞 봉까지의 고점 기준
+            px = max(px_of(peak - TRAIL), o)
+            return out("CLOSED", px, "추적", t_end, real + leg(qty, px))
+        while tp_all is None and k < len(TP_LADDER) and l <= px_of(TP_LADDER[k]):
+            part = qty * TP_PART
+            real += leg(part, px_of(TP_LADDER[k]))
+            qty -= part
+            k += 1
+        peak = max(peak, roi(l))
+        if k and roi(c) <= peak - TRAIL:
+            return out("CLOSED", c, "추적", t_end, real + leg(qty, c))
+        if t_end - entry_ts >= MAX_DAYS * 24 * H1:
+            return out("CLOSED", c, "기한", t_end, real + leg(qty, c))
+        want, prev_c = want + H1, c
+    return out("OPEN")
