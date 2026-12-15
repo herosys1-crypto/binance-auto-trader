@@ -1155,6 +1155,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(hour="0,4,8,12,16,20", minute="19,49", timezone="UTC"),
         id="btc_weak_short", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 558 (2026-12-15 사장님 「그림자 워커 만들어줘」 — Fix 557 극단적 이탈 SHORT): 갈래 xdsA·xdsC 후보 · xdsA0·xdsB 비교 — 주문 없음.
+    #   4시간봉 마감 뒤 :23 · :53(따라잡기) UTC. 끄기 = xds_mode = off.
+    def _xds_short():
+        from app.workers.xds_short_worker import run_xds_short_once
+        run_xds_short_once()
+    scheduler.add_job(
+        guarded_job("xds_short", 900, _xds_short),
+        trigger=CronTrigger(hour="0,4,8,12,16,20", minute="23,53", timezone="UTC"),
+        id="xds_short", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🧪 Fix 551 (2026-12-15 사장님 「1번 3번 그림자 결과 매일 알려줘」): 1번·3번 그림자 하루 결과 텔레그램 — 읽기·알림만.
     #   매일 KST 09:20. 끄기 = pumpflip_shadow_report = 0.
     def _pump_flip_daily_report():

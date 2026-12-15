@@ -15,6 +15,7 @@ LOW_PRIORITY_CALLERS = frozenset({         # Claude가 정함 — 주문을 절�
     "pattern_learning", "prediction_outcome", "loss_cause",
     "emapb_watch",                          # 🗓 Fix 424: 알림 전용(주문 없음) — 15분봉 직후 몰릴 때 실매매 스캐너에 양보
     "btc_weak_short",                       # 🧪 Fix 552: 그림자 전용(주문 없음) — 4시간봉 마감 뒤 코인 훑기
+    "xds_short",                            # 🧪 Fix 558: 그림자 전용(주문 없음) — 4시간봉 마감 뒤 코인 훑기
 })
 
 
