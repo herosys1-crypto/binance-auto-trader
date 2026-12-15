@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
 
-
-def tier(x: np.ndarray, pairs) -> np.ndarray:
-    x = np.nan_to_num(np.asarray(x, float), nan=-np.inf); out = np.zeros(len(x))
-    for t, s in pairs:
-        out = np.where(x >= t, np.maximum(out, s), out)
+def tier(x, pairs) -> list[float]:
+    """지표값 → 원시 점수(문턱 넘은 것 중 최대). NaN 은 0점. (Fix 558 순수 파이썬)"""
+    out = []
+    for v in x:
+        v = float(v); s0 = 0.0
+        if v == v:
+            for t, s in pairs:
+                if v >= t and s > s0:
+                    s0 = float(s)
+        out.append(s0)
     return out
 
 
@@ -18,7 +22,7 @@ def overheat_parts(X: dict, cfg: dict) -> dict:
     T = cfg["tiers"]; sc = T["pump_scores"]
     price = tier(X["atr_extension"], T["atr_extension"])
     for n, thr in T["pump"].items():
-        price = np.maximum(price, tier(X[f"pump_{n}"], list(zip(thr, sc))))
+        price = [max(a, b) for a, b in zip(price, tier(X[f"pump_{n}"], list(zip(thr, sc))))]
     return {
         "price": price,
         "volume": tier(X["volume_ratio"], T["volume_ratio"]),
@@ -30,9 +34,12 @@ def overheat_parts(X: dict, cfg: dict) -> dict:
     }
 
 
-def overheat(X: dict, cfg: dict) -> tuple[np.ndarray, dict]:
+def overheat(X: dict, cfg: dict) -> tuple[list[float], dict]:
     P = overheat_parts(X, cfg); W = cfg["overheat_weights"]
-    s = sum(np.minimum(P[k], 25) / 25 * W[k] for k in W)
+    n = len(X["c"]); s = [0.0] * n
+    for k in W:                                         # 가중치 순서대로 더함(numpy 판과 같은 순서)
+        pk, wk = P[k], W[k]
+        s = [s[i] + min(pk[i], 25) / 25 * wk for i in range(n)]
     return s, P
 
 

@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import copy
 
-import numpy as np
-
 from . import config as XC, engine as XE, indicators as XI, risk as XR
 
 H1 = 3_600_000
@@ -54,16 +52,20 @@ def arm_cfg(arm: str) -> dict:
     return cfg
 
 
+NAN = float("nan")
+
+
 def _arrays(bars: list[dict]):
-    t = np.array([b["t"] for b in bars], dtype=np.int64)
-    a = np.array([[b["o"], b["h"], b["l"], b["c"], b["v"]] for b in bars], dtype=float)
-    return t, a
+    """봉 목록 → (시각 목록, [o,h,l,c,v] 행 목록) — 순수 파이썬(운영 이미지에 numpy 없음)."""
+    return [int(b["t"]) for b in bars], [[float(b[k]) for k in "ohlcv"] for b in bars]
 
 
-def btc_ret24(t4: np.ndarray, btc_close: dict[int, float]) -> np.ndarray:
-    c = np.array([btc_close.get(int(x), np.nan) for x in t4]); p = np.array([btc_close.get(int(x) - BTC_LAG * H4, np.nan) for x in t4])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        return c / p - 1
+def btc_ret24(t4, btc_close: dict[int, float]) -> list[float]:
+    out = []
+    for x in t4:
+        c = btc_close.get(int(x), NAN); p = btc_close.get(int(x) - BTC_LAG * H4, NAN)
+        out.append(c / p - 1 if p == p and c == c and p != 0 else NAN)
+    return out
 
 
 def last_bar_signals(bars4: list[dict], btc_close: dict[int, float]) -> dict[str, dict]:
@@ -71,6 +73,7 @@ def last_bar_signals(bars4: list[dict], btc_close: dict[int, float]) -> dict[str
     if len(bars4) < MIN_BARS:
         return {}
     t4, a = _arrays(bars4)
+    cols = list(zip(*a))
     ext = {"btc_ret24": btc_ret24(t4, btc_close)}                 # 펀딩 기록 없음 → 「극단적 음수 펀딩」 필터 생략(문서 참고)
     last = len(t4) - 1
     X: dict[bool, dict] = {}
@@ -79,7 +82,7 @@ def last_bar_signals(bars4: list[dict], btc_close: dict[int, float]) -> dict[str
     for arm, (st, ov, flag) in ARMS.items():
         cfg = arm_cfg(arm); wb = bool(cfg["wick_based_extension"])
         if wb not in X:
-            X[wb] = XI.compute(*a.T, wick_based=wb)
+            X[wb] = XI.compute(*cols, wick_based=wb)
         key = repr(sorted(ov.items(), key=lambda kv: kv[0]))
         if key not in runs:
             runs[key] = XE.run(X[wb], t4, cfg, ext)[0]
@@ -111,10 +114,10 @@ def replay(arm: str, entry_ts: int, stop: float, atr: float, hours: list[dict]) 
         return None
     cfg = arm_cfg(arm)
     t1, a1 = _arrays(hours)
-    r = XR.simulate(t1, a1, 0, float(a1[0, 0]), stop, atr, cfg, None)
+    r = XR.simulate(t1, a1, 0, float(a1[0][0]), stop, atr, cfg, None)
     if r is None or "skip" in r:
         return None
     margin = r["qty"] * r["entry"] / cfg["risk"]["leverage"]
-    px = r["fills"][-1][1] if r["fills"] else float(a1[-1, 3])
+    px = r["fills"][-1][1] if r["fills"] else float(a1[-1][3])
     return {"why": r["why"], "px": float(px), "t": int(r["exit_t"]), "roi": r["pnl"] / margin * 100, "R": float(r["R_mult"]),
             "tp_hits": int(r["tp_hits"]), "liquidated": bool(r["liquidated"])}

@@ -261,3 +261,16 @@ def test_worker_replay_error_isolated(env, monkeypatch):
     r = env["WK"].run_xds_short_once()
     st = {z[1]: z[2] for z in env["rows"]()}
     assert r["closed"] == 1 and st["PUSDT"] == "OPEN" and st["ZUSDT"] == "CLOSED" and r["opened"] >= 1
+
+
+def test_runtime_imports_without_numpy():
+    """운영 이미지엔 numpy 가 없다(2026-12-15 배포에서 ModuleNotFoundError) — 워커·xds 패키지는 numpy 없이 읽혀야 한다."""
+    import pathlib, subprocess, sys
+    code = ("import sys; sys.modules['numpy'] = None\n"
+            "from app.services.xds import shadow, engine, scoring, indicators, risk, config, paper\n"
+            "from app.workers import xds_short_worker\n"
+            "b = [{'t': i * 14400000, 'o': 1.0, 'h': 1.01, 'l': 0.99, 'c': 1.0, 'v': 1e6} for i in range(150)]\n"
+            "print(shadow.last_bar_signals(b, {}))")
+    r = subprocess.run([sys.executable, "-c", code], cwd=pathlib.Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert r.stdout.strip() == "{}"

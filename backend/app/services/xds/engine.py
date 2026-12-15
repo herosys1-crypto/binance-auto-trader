@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
-
 from . import scoring as S
 
 STATES = ("NORMAL", "WATCH", "OVERHEATED", "PEAK_TRACKING", "EXHAUSTION", "SHORT_READY", "SHORT_ENTRY",
@@ -74,7 +72,8 @@ def blocked(X, i, ev, cfg, ext, new_high: bool) -> list[str]:
     fund = ext.get("funding_prev_day") if ext else None
     if fund is not None and not math.isnan(_f(fund[i])) and fund[i] <= F["neg_funding_daily"]:
         why.append("극단적 음수 펀딩")
-    qv = np.nanmean((v * c)[max(0, i - 19):i + 1])
+    qw = [v[k] * c[k] for k in range(max(0, i - 19), i + 1)]; qw = [x for x in qw if x == x]    # numpy.nanmean 과 같음
+    qv = math.fsum(qw) / len(qw) if qw else float("nan")
     if not qv >= F["min_quote_vol_4h"]:
         why.append("유동성 부족")
     if c[i] <= ev["hi"] * (1 - F["max_drop_from_peak"]):

@@ -55,7 +55,7 @@ def test_compute_zero_denominators_are_nan_not_crash():
 def test_tier_takes_max_and_overheat_bounds():
     assert list(XS.tier(np.array([1, 2, 6, 25, np.nan]), [[2, 5], [5, 15], [20, 25]])) == [0, 5, 15, 25, 0]
     t, o, h, l, c, v = pump_series()
-    cfg = XC.load(); X = XI.compute(o, h, l, c, v); s, P = XS.overheat(X, cfg)
+    cfg = XC.load(); X = XI.compute(o, h, l, c, v); s, P = XS.overheat(X, cfg); s = np.asarray(s)   # Fix 558: 목록 반환
     assert (s >= 0).all() and (s <= 100 + 1e-9).all() and s[150:155].max() > s[:140].max()
 
 
