@@ -158,7 +158,7 @@ def env(monkeypatch):
         return "INTEGER"
     eng = create_engine("sqlite+pysqlite:///:memory:", future=True)
     Row.__table__.create(eng)
-    s = {"set": {}, "k": {}, "ban": 0, "calls": [], "tg": [], "regime": B.WEAK, "fire": {}, "drop": set(), "tick": ["XUSDT", "YUSDT", "BTCUSDT", "ABCBUSD"]}
+    s = {"set": {}, "k": {}, "ban": 0, "calls": [], "tg": [], "redis": {}, "regime": B.WEAK, "fire": {}, "drop": set(), "tick": ["XUSDT", "YUSDT", "BTCUSDT", "ABCBUSD"]}
     monkeypatch.setattr(WK, "SessionLocal", lambda: Session(eng))
     monkeypatch.setattr(WK, "PACE_S", 0)
     monkeypatch.setattr(W, "_setting", lambda db, k, d: s["set"].get(k, d))
@@ -181,7 +181,13 @@ def env(monkeypatch):
             b = [x for x in b if x["t"] >= start_time][:limit] if start_time is not None else b[-limit:]
             return [[x["t"], *(str(x[q]) for q in "ohlcv"), 0] for x in b]
     monkeypatch.setattr(BCm, "BinanceClient", BC)
-    monkeypatch.setattr("app.core.redis_client.get_redis_client", lambda: type("R", (), {"setex": lambda *a: None})())
+    class FR:
+        def setex(self, k, ttl, v): s["redis"][k] = v
+
+        def set(self, k, v): s["redis"][k] = v
+
+        def get(self, k): return s["redis"].get(k)
+    monkeypatch.setattr("app.core.redis_client.get_redis_client", lambda: FR())
     monkeypatch.setattr(N, "NotificationService", lambda db: type("S", (), {"send_system_alert": lambda self, title, body: s["tg"].append((title, body))})())
     s["k"][("BTCUSDT", "1d")] = [{"t": T0 - (100 - i) * DAY, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1} for i in range(101)]   # 마지막 = 오늘(진행 중)
     for sym in ("XUSDT", "YUSDT", "BTCUSDT"):
@@ -330,3 +336,44 @@ def test_worker_ban_after_close_still_alerts(env, monkeypatch):
     monkeypatch.setattr(BCm, "get_ip_ban_remaining_sec", lambda: next(seq, 5))
     r = env["WK"].run_btc_weak_short_once()
     assert r["skipped"] == "ip_ban_mid" and "AUSDT 손절" in env["tg"][0][1]
+
+
+def test_worker_flip_to_weak_alerts_once(env):
+    """Fix 554 — 엇갈림 → 약세가 된 첫 실행에만 📉 알림, 같은 날 :49·다음 실행엔 다시 안 보냄, 약세가 풀렸다 다시 오면 또 알림."""
+    env["regime"] = B.MIXED
+    env["WK"].run_btc_weak_short_once()
+    assert not env["tg"]                                                      # 엇갈림 = 알림 없음
+    env["regime"] = B.WEAK
+    r = env["WK"].run_btc_weak_short_once()
+    assert r["flip"] and len(env["tg"]) == 1 and env["tg"][0][1].startswith("📉")
+    r = env["WK"].run_btc_weak_short_once()
+    assert not r["flip"] and len(env["tg"]) == 1                              # 신호 없으면 메시지도 없음
+    env["regime"] = B.STRONG
+    env["WK"].run_btc_weak_short_once()
+    env["regime"] = B.WEAK
+    assert env["WK"].run_btc_weak_short_once()["flip"] and len(env["tg"]) == 2
+
+
+def test_worker_flip_first_run_and_unknown(env):
+    """지난 국면 기록이 없거나 깨졌으면 약세일 때 알림 · 오늘 국면을 모르면(None) 기록을 건드리지 않는다."""
+    env["redis"]["btcweak:regime"] = "깨진값"
+    assert env["WK"].run_btc_weak_short_once()["flip"]
+    env["redis"]["btcweak:regime"] = '{"g": true}'
+    assert env["WK"].run_btc_weak_short_once()["flip"]                        # bool 은 국면 아님
+    before = env["redis"]["btcweak:regime"]
+    env["k"][("BTCUSDT", "1d")] = env["k"][("BTCUSDT", "1d")][:-2]
+    assert env["WK"].run_btc_weak_short_once()["regime"] is None and env["redis"]["btcweak:regime"] == before
+
+
+def test_worker_flip_retries_when_send_fails(env, monkeypatch):
+    """바뀜 알림 전송이 실패하면 기록을 남기지 않아 다음 실행에 다시 보낸다 · 텔레그램 끔이면 기록만."""
+    import app.services.notification_service as N
+
+    def boom(db):
+        raise RuntimeError("tg down")
+    monkeypatch.setattr(N, "NotificationService", boom)
+    env["regime"] = B.WEAK
+    assert env["WK"].run_btc_weak_short_once()["flip"] and "btcweak:regime" not in env["redis"]
+    env["set"]["btcweak_telegram"] = "0"
+    env["WK"].run_btc_weak_short_once()
+    assert '"g": -1' in env["redis"]["btcweak:regime"]

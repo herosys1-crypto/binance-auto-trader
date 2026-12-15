@@ -7,6 +7,7 @@
      같은 갈래·같은 종목이 열려 있거나 그 시각보다 늦게 닫혔으면 새로 열지 않는다(겹침 없음).
   행은 pump_flip_trades 에 mode = bwk1(후보)·bwk0(비교)로 — 다른 잡은 모두 자기 mode 로만 읽는다.
 🚫 실주문·인스턴스·계정 코드를 import 하지 않는다. 공개 시세만(키 없음).
+Fix 554: 국면이 약세로 바뀐 첫 실행에 텔레그램 한 줄(📉) — Redis btcweak:regime 에 지난 국면.
 설정: btcweak_mode (기본 shadow · off = 끔 · on 이어도 그림자) · btcweak_params(JSON, btc_weak_short.Params) · btcweak_telegram 1|0
 """
 from __future__ import annotations
@@ -25,6 +26,27 @@ LOUD = "bwk1"            # 알림은 후보 갈래만
 PACE_S = 0.25            # 종목 사이 쉼(초) — Claude가 정함 · 4시간봉 300개 = 무게 2 → 분당 약 480
 LIMIT_4H = 300           # 180봉 창 + 지표 예열
 TITLE = "🧪 비트코인 약세 SHORT (그림자 · 주문 없음)"
+REGIME_KEY = "btcweak:regime"   # Fix 554 지난 실행의 국면 — 약세로 바뀐 첫 실행에 한 번 알림(TTL 없음)
+FLIP_LINE = "📉 비트코인 국면이 약세로 바뀌었습니다 (어제 일봉 OBV<20일 평균 · MACD 히스토<0) → 오늘부터 새 진입 가능"
+
+
+def _prev_regime() -> int | None:
+    """지난 실행의 국면(-1·0·1). 없거나 깨졌거나 Redis 실패면 None(= 처음 → 약세면 알림)."""
+    try:
+        from app.core.redis_client import get_redis_client
+        v = get_redis_client().get(REGIME_KEY)
+        g = json.loads(v).get("g") if v else None
+        return g if type(g) is int and g in (-1, 0, 1) else None
+    except Exception:                                                       # noqa: BLE001
+        return None
+
+
+def _keep_regime(g: int, now: int) -> None:
+    try:
+        from app.core.redis_client import get_redis_client
+        get_redis_client().set(REGIME_KEY, json.dumps({"g": g, "at": now}))
+    except Exception:                                                       # noqa: BLE001
+        pass
 
 
 def _bars(raw, step: int, now: int, vol: bool = True) -> tuple[list[dict], dict | None]:
@@ -156,7 +178,7 @@ def _scan(db, bc, fetch, now: int, p: B.Params, stat: dict, lines: list[str]) ->
 
 
 def run_btc_weak_short_once(now_ms: int | None = None) -> dict:
-    stat: dict = {"mode": None, "regime": None, "universe": 0, "sig": {m: 0 for m in B.MODES}, "opened": 0, "closed": 0, "failed": 0, "skipped": None}
+    stat: dict = {"mode": None, "regime": None, "universe": 0, "sig": {m: 0 for m in B.MODES}, "opened": 0, "closed": 0, "failed": 0, "skipped": None, "flip": False}
     lines: list[str] = []
     try:
         with SessionLocal() as db:
@@ -179,21 +201,30 @@ def run_btc_weak_short_once(now_ms: int | None = None) -> dict:
                 kw = {"start_time": start_ms} if start_ms is not None else {}
                 return bc.get_klines(symbol=sym, interval=interval, limit=limit, **kw) or []
 
+            flip = False
             try:
                 stat["closed"] = _manage(db, fetch, now, lines)
                 daily, _ = _bars(fetch("BTCUSDT", "1d", 400, None), B.DAY, now)
                 stat["regime"] = B.btc_regime(daily) if daily and _contig(daily, B.DAY) and daily[-1]["t"] + B.DAY == now - now % B.DAY else None   # 어제 일봉까지 있어야
+                if stat["regime"] == B.WEAK and _prev_regime() != B.WEAK:
+                    flip = True
+                    lines.insert(0, FLIP_LINE)
                 if stat["regime"] == B.WEAK:
                     _scan(db, bc, fetch, now, p, stat, lines)
             except W.Banned:
                 db.rollback()
                 stat["skipped"] = "ip_ban_mid"
+            sent = False
             if tg and lines:
                 try:
                     from app.services.notification_service import NotificationService
                     NotificationService(db).send_system_alert(title=TITLE, body="\n".join(lines))
+                    sent = True
                 except Exception as e:                                      # noqa: BLE001
                     logger.warning("[Fix552] 텔레그램 실패: %s", type(e).__name__)
+            stat["flip"] = flip
+            if stat["regime"] is not None and (not flip or sent or not tg):   # 바뀜 알림이 실패하면 다음 실행(:49)에 다시
+                _keep_regime(stat["regime"], now)
     except Exception as e:                                                  # noqa: BLE001 — 잡이 죽지 않게
         logger.exception("[Fix552] 실패: %s", type(e).__name__)
         stat["skipped"] = f"error:{type(e).__name__}"
