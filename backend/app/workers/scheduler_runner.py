@@ -1145,6 +1145,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="2,13"),
         id="pump_flip_confirm", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 551 (2026-12-15 사장님 「1번 3번 그림자 결과 매일 알려줘」): 1번·3번 그림자 하루 결과 텔레그램 — 읽기·알림만.
+    #   매일 KST 09:20. 끄기 = pumpflip_shadow_report = 0.
+    def _pump_flip_daily_report():
+        from app.workers.pump_flip_daily_report_worker import run_pump_flip_daily_report_once
+        run_pump_flip_daily_report_once()
+    scheduler.add_job(
+        guarded_job("pump_flip_daily_report", 120, _pump_flip_daily_report),
+        trigger=CronTrigger(hour=9, minute=20, timezone="Asia/Seoul"),
+        id="pump_flip_daily_report", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=1800,
+    )
     # 🧪 Fix 549 (2026-12-14 사장님 「그림자로 개발해서 서버에 배포해줘」): 급등 정점 1번이 손절된 뒤 꼭대기 근처 재진입 그림자 — 주문 없음.
     #   :08 :23 :38 :53 (15분봉 마감 뒤). 끄기 = pumpflip_retry_mode = off.
     def _pump_flip_retry():

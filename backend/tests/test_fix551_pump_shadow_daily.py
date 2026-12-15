@@ -1,0 +1,161 @@
+"""Fix 551 급등 정점 1번·3번 그림자 하루 보고 — 순수 함수 + 워커(읽기·알림만)."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+from hypothesis import given, settings, strategies as st
+
+from app.services import pump_flip_daily_report as R
+
+NOW = 1_797_300_000_000
+D = R.DAY_MS
+
+
+def row(mode="cfm4hg2", sym="AAAUSDT", status="CLOSED", entry=NOW - 2 * D, closed=NOW - 3_600_000, roi=25.0, why="추적", px=1.0):
+    return {"mode": mode, "symbol": sym, "side": "SHORT", "entry_ts": entry, "entry_price": px, "status": status,
+            "exit_reason": why if status == "CLOSED" else None, "roi_pct": roi if status == "CLOSED" else None,
+            "closed_at": closed if status == "CLOSED" else None}
+
+
+def test_empty():
+    t = R.build_report([], NOW, NOW - 10 * D)
+    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 2 and "닫힌 거래 0건" in t and R.FOOT in t
+
+
+def test_other_modes_ignored():
+    t = R.build_report([row(mode="cfm4hg1", sym="ZZZUSDT"), row(mode="shadow", sym="ZZZUSDT")], NOW, NOW - 10 * D)
+    assert "ZZZUSDT" not in t
+
+
+def test_window_edges():
+    inside = row(sym="INUSDT", closed=NOW - D)                  # 경계 포함
+    outside = row(sym="OUTUSDT", closed=NOW - D - 1)
+    at_now = row(sym="NOWUSDT", closed=NOW)                      # 끝은 제외
+    t = R.build_report([inside, outside, at_now], NOW, NOW - 10 * D)
+    assert "닫힘 INUSDT" in t and "닫힘 OUTUSDT" not in t and "닫힘 NOWUSDT" not in t
+
+
+def test_new_and_open():
+    t = R.build_report([row(sym="NEWUSDT", status="OPEN", entry=NOW - 5 * 3_600_000, px=0.0123)], NOW, NOW - 10 * D)
+    assert "진입 NEWUSDT · 0.0123" in t and "보유 중 1건: NEWUSDT 5시간" in t
+
+
+def test_cumulative_and_breakeven():
+    rs = [row(sym=f"W{i}USDT", roi=25.0) for i in range(3)] + [row(sym="LUSDT", roi=-90.7)]
+    s = R.stats(rs, NOW - 10 * D)
+    assert s["n"] == 4 and s["win"] == 3 and abs(s["rate"] - 75.0) < 1e-9 and s["sum"] == 3 * 250 - 907 and s["worst"] == -907
+    assert abs(s["be"] - 100 * 907 / (907 + 250)) < 1e-9
+    t = R.build_report(rs, NOW, NOW - 10 * D)
+    assert "성공률 75.0%" in t and "합 -157 USDT" in t and "본전 성공률 78.4%" in t
+
+
+def test_before_since_not_counted_and_missing_roi():
+    rs = [row(sym="OLDUSDT", entry=NOW - 20 * D, roi=25.0), row(sym="NOROI", roi=None)]
+    rs[1]["roi_pct"] = None
+    s = R.stats(rs, NOW - 10 * D)
+    assert s["n"] == 0 and s["missing"] == 1
+    t = R.build_report(rs, NOW, NOW - 10 * D)
+    assert "손익 미기록 1건" in t and "닫힘 NOROI · 추적 · 손익 미기록" in t
+
+
+def test_tiny_win_and_zero():
+    s = R.stats([row(roi=0.04), row(sym="Z", roi=0.0), row(sym="Y", roi=0.0)], NOW - 10 * D)
+    assert s["win"] == 1 and s["n"] == 3 and s["be"] is None          # 0.04% 도 성공 · 본전 거래만으로는 손실 없음
+
+
+def test_only_wins_breakeven_dash():
+    assert R.stats([row(roi=25.0)], NOW - 10 * D)["be"] is None
+    assert "본전 성공률 -" in R.build_report([row(roi=25.0)], NOW, NOW - 10 * D)
+
+
+def test_truncate():
+    rs = [row(sym=f"S{i:04d}USDT", status="OPEN", entry=NOW - 3_600_000) for i in range(800)] + \
+         [row(sym=f"C{i:04d}USDT", closed=NOW - 60_000) for i in range(800)]
+    t = R.build_report(rs, NOW, NOW - 10 * D)
+    assert len(t) <= R.MAX_LEN and "… 외" in t and t.endswith(R.FOOT)
+
+
+_r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "x"]), sym=st.text("ABCXYZ", min_size=1, max_size=12),
+               status=st.sampled_from(["OPEN", "CLOSED"]), entry=st.integers(NOW - 40 * D, NOW + D), closed=st.integers(NOW - 40 * D, NOW + D),
+               roi=st.one_of(st.none(), st.floats(-200, 500, allow_nan=False)), px=st.floats(0, 1e6, allow_nan=False))
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(_r, max_size=300), st.integers(NOW - 30 * D, NOW))
+def test_props(rs, since):
+    """불변식: ① 메시지는 항상 한도 안 · 끝은 참고 줄 ② 누적 성공 ≤ 건수, 합 = 각 손익 합 ③ 최악 ≤ 0 이거나 모두 이익일 때 최악 = 최소 이익"""
+    t = R.build_report(rs, NOW, since)
+    assert len(t) <= R.MAX_LEN and t.endswith(R.FOOT)
+    for m in R.MODES:
+        s = R.stats([r for r in rs if r["mode"] == m], since)
+        p = [r["roi_pct"] * 10 for r in rs if r["mode"] == m and r["status"] == "CLOSED" and r["entry_ts"] >= since and r["roi_pct"] is not None]
+        assert s["n"] == len(p) and 0 <= s["win"] <= s["n"] and s["sum"] == int(round(sum(p)))
+        assert (s["worst"] is None) == (not p) and (not p or s["worst"] == int(round(min(p))))
+        w, l = [x for x in p if x > 0], [-x for x in p if x < 0]
+        if w and l:
+            al, aw = sum(l) / len(l), sum(w) / len(w)
+            assert abs(s["be"] - 100 * al / (al + aw)) < 1e-6 and 0 <= s["be"] <= 100
+        else:
+            assert s["be"] is None
+        assert s["win"] == len(w) and (s["rate"] is None) == (not p) and (not p or abs(s["rate"] - 100 * len(w) / len(p)) < 1e-9)
+
+
+# ── 워커 ──
+class _DB:
+    def __init__(self, rows): self.rows = rows
+    def execute(self, q): return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: self.rows))
+
+
+def _setup(monkeypatch, settings_map, rows):
+    from app.workers import pump_flip_daily_report_worker as WK
+    sent = []
+
+    @contextmanager
+    def sess():
+        yield _DB(rows)
+    monkeypatch.setattr(WK, "SessionLocal", sess)
+    monkeypatch.setattr(WK.W, "_setting", lambda db, k, d: settings_map.get(k, d))
+    import app.services.notification_service as NS
+    monkeypatch.setattr(NS, "NotificationService", lambda db: SimpleNamespace(send_system_alert=lambda title, body: sent.append((title, body))))
+    return WK, sent
+
+
+def _orm(**k):
+    from datetime import datetime, timezone
+    base = dict(mode="cfm4hg2", symbol="AAAUSDT", side="SHORT", entry_ts=NOW - 2 * D, entry_price=1.0, status="CLOSED", exit_reason="추적", roi_pct=25,
+                closed_at=datetime.fromtimestamp((NOW - 3_600_000) / 1000, timezone.utc), opened_at=datetime.fromtimestamp((NOW - 2 * D) / 1000, timezone.utc))
+    base.update(k)
+    return SimpleNamespace(**base)
+
+
+def test_worker_off(monkeypatch):
+    WK, sent = _setup(monkeypatch, {"pumpflip_shadow_report": "0"}, [_orm()])
+    r = WK.run_pump_flip_daily_report_once(NOW)
+    assert r["sent"] is False and not sent
+
+
+def test_worker_sends(monkeypatch):
+    WK, sent = _setup(monkeypatch, {"pumpflip_shadow_report_since_ms": "abc"}, [_orm(), _orm(symbol="BBBUSDT", status="OPEN", roi_pct=None, closed_at=None, exit_reason=None)])
+    r = WK.run_pump_flip_daily_report_once(NOW)
+    assert r == {"ok": True, "sent": True, "n_rows": 2} and len(sent) == 1
+    assert sent[0][0] == WK.TITLE and "닫힘 AAAUSDT · 추적 · +250 USDT" in sent[0][1] and "BBBUSDT" in sent[0][1]
+
+
+def test_worker_error_swallowed(monkeypatch):
+    WK, sent = _setup(monkeypatch, {}, [])
+
+    @contextmanager
+    def boom():
+        raise RuntimeError("db down")
+        yield
+    monkeypatch.setattr(WK, "SessionLocal", boom)
+    assert WK.run_pump_flip_daily_report_once(NOW) == {"ok": False, "sent": False, "why": "RuntimeError", "n_rows": 0}
+
+
+def test_worker_no_writes():
+    import ast, pathlib
+    src = pathlib.Path(__file__).resolve().parents[1] / "app/workers/pump_flip_daily_report_worker.py"
+    tree = ast.parse(src.read_text(encoding="utf-8"))
+    names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    assert not names & {"commit", "add", "delete", "update", "insert", "open_live", "flush"}
