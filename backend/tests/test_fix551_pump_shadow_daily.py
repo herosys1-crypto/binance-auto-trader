@@ -20,7 +20,7 @@ def row(mode="cfm4hg2", sym="AAAUSDT", status="CLOSED", entry=NOW - 2 * D, close
 
 def test_empty():
     t = R.build_report([], NOW, NOW - 10 * D)
-    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 2 and "닫힌 거래 0건" in t and R.FOOT in t
+    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 4 and "닫힌 거래 0건" in t and R.FOOT in t and t.endswith(R.FOOT_B) and "오늘 비트코인" not in t
 
 
 def test_other_modes_ignored():
@@ -73,10 +73,10 @@ def test_truncate():
     rs = [row(sym=f"S{i:04d}USDT", status="OPEN", entry=NOW - 3_600_000) for i in range(800)] + \
          [row(sym=f"C{i:04d}USDT", closed=NOW - 60_000) for i in range(800)]
     t = R.build_report(rs, NOW, NOW - 10 * D)
-    assert len(t) <= R.MAX_LEN and "… 외" in t and t.endswith(R.FOOT)
+    assert len(t) <= R.MAX_LEN and "… 외" in t and t.endswith(R.FOOT + "\n" + R.FOOT_B)
 
 
-_r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "x"]), sym=st.text("ABCXYZ", min_size=1, max_size=12),
+_r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "bwk1", "bwk0", "x"]), sym=st.text("ABCXYZ", min_size=1, max_size=12),
                status=st.sampled_from(["OPEN", "CLOSED"]), entry=st.integers(NOW - 40 * D, NOW + D), closed=st.integers(NOW - 40 * D, NOW + D),
                roi=st.one_of(st.none(), st.floats(-200, 500, allow_nan=False)), px=st.floats(0, 1e6, allow_nan=False))
 
@@ -85,11 +85,16 @@ _r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "x"]), sym=st.te
 @given(st.lists(_r, max_size=300), st.integers(NOW - 30 * D, NOW))
 def test_props(rs, since):
     """불변식: ① 메시지는 항상 한도 안 · 끝은 참고 줄 ② 누적 성공 ≤ 건수, 합 = 각 손익 합 ③ 최악 ≤ 0 이거나 모두 이익일 때 최악 = 최소 이익"""
-    t = R.build_report(rs, NOW, since)
-    assert len(t) <= R.MAX_LEN and t.endswith(R.FOOT)
-    for m in R.MODES:
-        s = R.stats([r for r in rs if r["mode"] == m], since)
-        p = [r["roi_pct"] * 10 for r in rs if r["mode"] == m and r["status"] == "CLOSED" and r["entry_ts"] >= since and r["roi_pct"] is not None]
+    t = R.build_report(rs, NOW, since, regime=-1)
+    assert len(t) <= R.MAX_LEN and t.endswith(R.FOOT + "\n" + R.FOOT_B)
+    if "… 외" not in t:                                                          # 안 잘렸으면 비트코인 구역 누적 줄이 독립 계산과 같다
+        for m, name in R.MODES_B.items():
+            k = R.stats([r for r in rs if r["mode"] == m], 0)
+            seg = t[t.index("■ " + name):]
+            assert (f"누적(시작 뒤) {k['n']}건" if k["n"] else "누적(시작 뒤) 닫힌 거래 0건") in seg
+    for m, sn in [(m, since) for m in R.MODES] + [(m, 0) for m in R.MODES_B]:        # 비트코인 약세는 처음부터 누적
+        s = R.stats([r for r in rs if r["mode"] == m], sn)
+        p = [r["roi_pct"] * 10 for r in rs if r["mode"] == m and r["status"] == "CLOSED" and r["entry_ts"] >= sn and r["roi_pct"] is not None]
         assert s["n"] == len(p) and 0 <= s["win"] <= s["n"] and s["sum"] == int(round(sum(p)))
         assert (s["worst"] is None) == (not p) and (not p or s["worst"] == int(round(min(p))))
         w, l = [x for x in p if x > 0], [-x for x in p if x < 0]
@@ -99,6 +104,17 @@ def test_props(rs, since):
         else:
             assert s["be"] is None
         assert s["win"] == len(w) and (s["rate"] is None) == (not p) and (not p or abs(s["rate"] - 100 * len(w) / len(p)) < 1e-9)
+
+
+def test_btc_weak_section():
+    """Fix 553: 비트코인 약세 SHORT 는 처음부터 누적(그림자 전환 시각 무관) · 국면 줄."""
+    rs = [row(mode="bwk1", sym="OLDUSDT", entry=NOW - 20 * D, roi=29.8), row(mode="bwk1", sym="LUSDT", roi=-30.2),
+          row(mode="bwk0", sym="NEWUSDT", status="OPEN", entry=NOW - 3 * 3_600_000)]
+    t = R.build_report(rs, NOW, NOW - 10 * D, regime=-1)
+    b = t[t.index("── 비트코인"):]
+    assert "오늘 비트코인: 약세 → 새 진입 가능" in b and "누적(시작 뒤) 2건 · 성공 1 · 성공률 50.0% · 합 -4 USDT" in b
+    assert "닫힘 LUSDT · 추적 · -302 USDT" in b and "보유 중 1건: NEWUSDT 3시간" in b and "OLDUSDT" not in t[:t.index("── 비트코인")]
+    assert "오늘 비트코인" not in R.build_report(rs, NOW, NOW - 10 * D, regime=7)
 
 
 # ── 워커 ──
@@ -127,6 +143,22 @@ def _orm(**k):
                 closed_at=datetime.fromtimestamp((NOW - 3_600_000) / 1000, timezone.utc), opened_at=datetime.fromtimestamp((NOW - 2 * D) / 1000, timezone.utc))
     base.update(k)
     return SimpleNamespace(**base)
+
+
+def test_worker_regime_line(monkeypatch):
+    import json
+    WK, sent = _setup(monkeypatch, {}, [_orm(mode="bwk1", symbol="QQQUSDT")])
+    import app.core.redis_client as RC
+    monkeypatch.setattr(RC, "get_redis_client", lambda: SimpleNamespace(get=lambda k: json.dumps({"at": NOW - 3_600_000, "regime": 0})))
+    WK.run_pump_flip_daily_report_once(NOW)
+    assert "오늘 비트코인: 엇갈림" in sent[0][1] and "QQQUSDT" in sent[0][1]
+    monkeypatch.setattr(RC, "get_redis_client", lambda: SimpleNamespace(get=lambda k: json.dumps({"at": NOW - 2 * D, "regime": 0})))
+    assert WK._regime(NOW) is None                                           # 하루 넘게 묵은 값은 안 씀
+    for bad in ({"at": NOW - 60_000, "regime": True}, {"at": NOW + 3_600_000, "regime": -1}, {"at": "x", "regime": -1}, {"at": NOW - 60_000, "regime": -1.0}):
+        monkeypatch.setattr(RC, "get_redis_client", lambda b=bad: SimpleNamespace(get=lambda k: json.dumps(b)))
+        assert WK._regime(NOW) is None, bad
+    monkeypatch.setattr(RC, "get_redis_client", lambda: SimpleNamespace(get=lambda k: json.dumps({"at": NOW - 60_000, "regime": -1})))
+    assert WK._regime(NOW) == -1
 
 
 def test_worker_off(monkeypatch):

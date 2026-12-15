@@ -3,6 +3,8 @@
 1번(cfm4hg2)·3번(cfm4hh2)은 12/15 사장님 지시로 실주문을 끄고 그림자 기록만 한다(D-206). 매일 KST 09:20 직전 24시간 결과 + 그림자 전환 뒤 누적을
 텔레그램 한 통으로 만든다. 주문·DB·네트워크 없음 — 워커(workers/pump_flip_daily_report_worker.py)가 행을 읽어 넣는다.
 손익 USDT = roi_pct(첫 증거금 대비 %) × 증거금 ÷ 100.
+🧪 Fix 553 (같은 날 사장님 「비트코인 약세 숏도 매일 결과 알려줘」): 같은 보고 아래에 Fix 552 비트코인 약세 SHORT(bwk1 후보 · bwk0 비교)를 덧붙인다.
+  누적은 처음부터(모두 그림자) · 오늘 비트코인 국면 한 줄(워커가 넘김, 모르면 생략).
 """
 from __future__ import annotations
 
@@ -15,6 +17,9 @@ SINCE_DEFAULT_MS = 1_797_292_773_000          # 2026-12-14 23:59:33 UTC = 1번·
 MAX_LEN = 3900                                # 텔레그램 한 메시지 4,096자 − 제목·여유
 OPEN_SHOW = 10
 FOOT = "참고: 만들 때 쓴 자료 88.9%/87.0% · 안 본 자료 72.2%/71.4% · 본전 약 77%"
+MODES_B = {"bwk1": "비트코인 약세 SHORT 후보(bwk1)", "bwk0": "비교: 코인 지표 없이(bwk0)"}
+FOOT_B = "참고(비트코인 약세): 연구 bwk1 807건 승 70.8% 건당 +9.68% · bwk0 1,268건 +7.88% · 1배 손절30%/익절30%/30일"
+REGIME = {-1: "약세 → 새 진입 가능", 0: "엇갈림 → 새 진입 없음", 1: "강세 → 새 진입 없음"}
 KST = timezone(timedelta(hours=9))
 
 
@@ -52,7 +57,7 @@ def stats(rows: list[dict], since_ms: int, margin: float = 1000.0) -> dict:
             "worst": int(round(min(p))) if p else None, "be": be, "missing": len(done) - len(p)}
 
 
-def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: float) -> list[str]:
+def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: float, cum: str = "그림자 전환 뒤") -> list[str]:
     lo = now_ms - DAY_MS
     closed = sorted((r for r in rows if r.get("status") == "CLOSED" and _in(r.get("closed_at"), lo, now_ms)), key=lambda r: int(r["closed_at"]))
     new = sorted((r for r in rows if _in(r.get("entry_ts"), lo, now_ms)), key=lambda r: int(r["entry_ts"]))
@@ -74,30 +79,36 @@ def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: floa
     s = stats(rows, since_ms, margin)
     if s["n"]:
         be = f"{s['be']:.1f}%" if s["be"] is not None else "-"
-        out.append(f"  누적(그림자 전환 뒤) {s['n']}건 · 성공 {s['win']} · 성공률 {s['rate']:.1f}% · 합 {s['sum']:+,} USDT · 최악 {s['worst']:+,} · 본전 성공률 {be}")
+        out.append(f"  누적({cum}) {s['n']}건 · 성공 {s['win']} · 성공률 {s['rate']:.1f}% · 합 {s['sum']:+,} USDT · 최악 {s['worst']:+,} · 본전 성공률 {be}")
     else:
-        out.append("  누적(그림자 전환 뒤) 닫힌 거래 0건")
+        out.append(f"  누적({cum}) 닫힌 거래 0건")
     if s["missing"]:
         out.append(f"  손익 미기록 {s['missing']}건")
     return out
 
 
-def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS, margin: float = 1000.0) -> str:
-    """rows = pump_flip_trades 행 dict(시각은 ms int) · 1번·3번 외 mode 는 무시. 4,096자를 넘으면 줄을 잘라 「… 외 N줄」."""
-    by = {m: [r for r in rows or [] if r.get("mode") == m] for m in MODES}
+def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS, margin: float = 1000.0, regime: int | None = None) -> str:
+    """rows = pump_flip_trades 행 dict(시각은 ms int) · 1번·3번·bwk1·bwk0 외 mode 는 무시. 4,096자를 넘으면 줄을 잘라 「… 외 N줄」.
+    regime = 오늘 비트코인 국면(-1·0·1, 모르면 None → 줄 생략)."""
+    rows = rows or []
     head = [f"기간 {_kst(now_ms - DAY_MS)} ~ {_kst(now_ms)} KST"]          # 제목은 알림 제목(워커 TITLE)으로 붙는다
     body: list[str] = []
     for m, name in MODES.items():
-        body += _block(name, by[m], now_ms, since_ms, margin)
-    lines = head + body + [FOOT]
-    text = "\n".join(lines)
+        body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, since_ms, margin)
+    body.append("── 비트코인 OBV·MACD 약세 SHORT ──")
+    if regime in REGIME:
+        body.append(f"  오늘 비트코인: {REGIME[regime]}")
+    for m, name in MODES_B.items():
+        body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, margin, cum="시작 뒤")
+    feet = [FOOT, FOOT_B]
+    text = "\n".join(head + body + feet)
     if len(text) <= MAX_LEN:
         return text
     keep = head[:]
     for i, ln in enumerate(body):
         tail = f"… 외 {len(body) - i}줄"
-        if len("\n".join(keep + [ln, tail, FOOT])) > MAX_LEN:
+        if len("\n".join(keep + [ln, tail] + feet)) > MAX_LEN:
             keep.append(tail)
             break
         keep.append(ln)
-    return "\n".join(keep + [FOOT])
+    return "\n".join(keep + feet)

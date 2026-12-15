@@ -2,6 +2,7 @@
 
 매일 KST 09:20(scheduler_runner). pump_flip_trades 의 1번(cfm4hg2)·3번(cfm4hh2) 행을 읽기만 하고 텔레그램 한 통.
 설정: pumpflip_shadow_report ('1' 기본 · '0'/'off' = 보내지 않음) · pumpflip_shadow_report_since_ms (누적 시작 · 기본 = 그림자 전환 시각).
+🧪 Fix 553: 비트코인 약세 SHORT(bwk1·bwk0) 행 전부 + 오늘 비트코인 국면(Redis btcweak:last 읽기, 없으면 생략)을 같은 보고에 덧붙인다.
 🚫 주문·인스턴스·설정 쓰기 없음. 예외는 밖으로 던지지 않는다.
 """
 from __future__ import annotations
@@ -13,7 +14,23 @@ from app.services import pump_flip_daily_report as R
 from app.workers import pump_flip_worker as W
 
 logger = logging.getLogger(__name__)
-TITLE = "🧪 급등 정점 1번·3번 그림자 하루 결과 (주문 없음)"
+TITLE = "🧪 그림자 하루 결과 — 급등 정점 1번·3번 · 비트코인 약세 SHORT (주문 없음)"
+
+
+def _regime(now_ms: int) -> int | None:
+    """Fix 552 워커가 남긴 오늘 국면. 하루 넘게 묵었거나 읽기 실패면 None."""
+    try:
+        import json
+
+        from app.core.redis_client import get_redis_client
+        raw = get_redis_client().get("btcweak:last")
+        d = json.loads(raw) if raw else {}
+        g, at = d.get("regime"), d.get("at")
+        ok_g = type(g) is int and g in (-1, 0, 1)                            # true/false 는 국면이 아니다
+        ok_at = type(at) is int and 0 <= now_ms - at < R.DAY_MS               # 미래 시각·하루 넘은 값은 안 씀
+        return g if ok_g and ok_at else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _ms(dt) -> int | None:
@@ -42,12 +59,14 @@ def run_pump_flip_daily_report_once(now_ms: int | None = None) -> dict:
             except ValueError:
                 since = R.SINCE_DEFAULT_MS
             lo = datetime.fromtimestamp((now_ms - R.DAY_MS) / 1000, timezone.utc)
-            q = select(Row).where(Row.mode.in_(tuple(R.MODES)), or_(Row.status == "OPEN", Row.closed_at >= lo, Row.entry_ts >= min(since, now_ms - R.DAY_MS)))
+            q = select(Row).where(or_(
+                Row.mode.in_(tuple(R.MODES_B)),                                   # 비트코인 약세 SHORT = 처음부터 누적(행 수 적음)
+                Row.mode.in_(tuple(R.MODES)) & or_(Row.status == "OPEN", Row.closed_at >= lo, Row.entry_ts >= min(since, now_ms - R.DAY_MS))))
             rows = [_row(x) for x in db.execute(q).scalars().all()]
-            text = R.build_report(rows, now_ms, since)
+            text = R.build_report(rows, now_ms, since, regime=_regime(now_ms))
             from app.services.notification_service import NotificationService
             NotificationService(db).send_system_alert(title=TITLE, body=text)
-            logger.info("[Fix551] 1번·3번 그림자 하루 보고 보냄 · 행 %d", len(rows))
+            logger.info("[Fix551·553] 그림자 하루 보고 보냄 · 행 %d", len(rows))
             return {"ok": True, "sent": True, "n_rows": len(rows)}
     except Exception as e:  # noqa: BLE001 — 보고 실패가 스케줄러를 멈추지 않게
         logger.error("[Fix551] 그림자 하루 보고 실패: %s", type(e).__name__, exc_info=True)
