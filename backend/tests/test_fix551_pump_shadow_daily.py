@@ -20,7 +20,7 @@ def row(mode="cfm4hg2", sym="AAAUSDT", status="CLOSED", entry=NOW - 2 * D, close
 
 def test_empty():
     t = R.build_report([], NOW, NOW - 10 * D)
-    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 6 and "닫힌 거래 0건" in t and R.FOOT in t and t.endswith(R.FOOT_B) and "오늘 비트코인" not in t
+    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 10 and "닫힌 거래 0건" in t and R.FOOT in t and t.endswith(R.FOOT_X) and "── 극단적 이탈 SHORT" in t and "오늘 비트코인" not in t
 
 
 def test_other_modes_ignored():
@@ -73,10 +73,10 @@ def test_truncate():
     rs = [row(sym=f"S{i:04d}USDT", status="OPEN", entry=NOW - 3_600_000) for i in range(800)] + \
          [row(sym=f"C{i:04d}USDT", closed=NOW - 60_000) for i in range(800)]
     t = R.build_report(rs, NOW, NOW - 10 * D)
-    assert len(t) <= R.MAX_LEN and "… 외" in t and t.endswith(R.FOOT + "\n" + R.FOOT_B)
+    assert len(t) <= R.MAX_LEN and "… 외" in t and t.endswith(R.FOOT + "\n" + R.FOOT_B + "\n" + R.FOOT_X)
 
 
-_r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "bwk1", "bwk0", "x"]), sym=st.text("ABCXYZ", min_size=1, max_size=12),
+_r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "bwk1", "bwk0", "xdsA", "xdsC", "xdsA0", "xdsB", "x"]), sym=st.text("ABCXYZ", min_size=1, max_size=12),
                status=st.sampled_from(["OPEN", "CLOSED"]), entry=st.integers(NOW - 40 * D, NOW + D), closed=st.integers(NOW - 40 * D, NOW + D),
                roi=st.one_of(st.none(), st.floats(-200, 500, allow_nan=False)), px=st.floats(0, 1e6, allow_nan=False))
 
@@ -86,13 +86,24 @@ _r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "bwk1", "bwk0", 
 def test_props(rs, since):
     """불변식: ① 메시지는 항상 한도 안 · 끝은 참고 줄 ② 누적 성공 ≤ 건수, 합 = 각 손익 합 ③ 최악 ≤ 0 이거나 모두 이익일 때 최악 = 최소 이익"""
     t = R.build_report(rs, NOW, since, regime=-1)
-    assert len(t) <= R.MAX_LEN and t.endswith(R.FOOT + "\n" + R.FOOT_B)
+    assert len(t) <= R.MAX_LEN and t.endswith(R.FOOT + "\n" + R.FOOT_B + "\n" + R.FOOT_X)
     if "… 외" not in t:                                                          # 안 잘렸으면 비트코인 구역 누적 줄이 독립 계산과 같다
         for m, name in R.MODES_B.items():
             k = R.stats([r for r in rs if r["mode"] == m], 0)
             seg = t[t.index("■ " + name):]
             assert (f"누적(시작 뒤) {k['n']}건" if k["n"] else "누적(시작 뒤) 닫힌 거래 0건") in seg
-    for m, sn in [(m, since) for m in R.MODES] + [(m, 0) for m in R.MODES_B]:        # 비트코인 약세는 처음부터 누적
+    if "… 외" not in t:                                                          # 극단적 이탈 구역 누적 줄 = 증거금 대비 % 독립 계산(소수 둘째 자리)
+        for m, name in R.MODES_X.items():
+            p = [r["roi_pct"] for r in rs if r["mode"] == m and r["status"] == "CLOSED" and r["roi_pct"] is not None]
+            seg = t[t.index("■ " + name):]
+            seg = seg[:seg.index("\n■ ")] if "\n■ " in seg else seg
+            want = (f"누적(시작 뒤) {len(p)}건 · 성공 {sum(1 for x in p if x > 0)} · " if p else "누적(시작 뒤) 닫힌 거래 0건")
+            assert want in seg and (not p or (f"합 {sum(p):+.2f}% · 최악 {min(p):+.2f}%" in seg and " USDT" not in seg.split("누적")[1]))
+    for m in R.MODES_X:                                                               # % 갈래 집계(반올림 전 값)
+        s = R.stats([r for r in rs if r["mode"] == m], 0, 100.0)
+        p = [r["roi_pct"] for r in rs if r["mode"] == m and r["status"] == "CLOSED" and r["roi_pct"] is not None]
+        assert s["n"] == len(p) and abs(s["sum_f"] - sum(p)) < 1e-9 and (s["worst_f"] is None) == (not p) and (not p or s["worst_f"] == min(p))
+    for m, sn in [(m, since) for m in R.MODES] + [(m, 0) for m in R.MODES_B]:
         s = R.stats([r for r in rs if r["mode"] == m], sn)
         p = [r["roi_pct"] * 10 for r in rs if r["mode"] == m and r["status"] == "CLOSED" and r["entry_ts"] >= sn and r["roi_pct"] is not None]
         assert s["n"] == len(p) and 0 <= s["win"] <= s["n"] and s["sum"] == int(round(sum(p)))
@@ -115,6 +126,18 @@ def test_btc_weak_section():
     assert "오늘 비트코인: 약세 → 새 진입 가능" in b and "누적(시작 뒤) 2건 · 성공 1 · 성공률 50.0% · 합 -4 USDT" in b
     assert "닫힘 LUSDT · 추적 · -302 USDT" in b and "보유 중 1건: NEWUSDT 3시간" in b and "OLDUSDT" not in t[:t.index("── 비트코인")]
     assert "오늘 비트코인" not in R.build_report(rs, NOW, NOW - 10 * D, regime=7)
+
+
+def test_xds_section():
+    """Fix 559: 극단적 이탈 SHORT 4갈래 — 처음부터 누적 · 손익은 증거금 대비 % 그대로(USDT 환산 없음)."""
+    rs = [row(mode="xdsA", sym="OLDUSDT", entry=NOW - 20 * D, roi=12.4), row(mode="xdsA", sym="LUSDT", roi=-6.2, why="손절"),
+          row(mode="xdsC", sym="NEWUSDT", status="OPEN", entry=NOW - 3 * 3_600_000), row(mode="xdsB", sym="BUSDT", roi=3.0, why="전부 익절")]
+    t = R.build_report(rs, NOW, NOW - 10 * D)
+    x = t[t.index("── 극단적 이탈"):]
+    assert "■ A 공격형·상단 재진입 후보(xdsA)" in x and "누적(시작 뒤) 2건 · 성공 1 · 성공률 50.0% · 합 +6.20% · 최악 -6.20%" in x
+    assert "닫힘 LUSDT · 손절 · -6.20%" in x and "보유 중 1건: NEWUSDT 3시간" in x and "닫힘 BUSDT · 전부 익절 · +3.00%" in x
+    assert "USDT · 손절 · -6 USDT" not in x and "OLDUSDT" not in t[:t.index("── 극단적 이탈")]
+    assert x.index("xdsA)") < x.index("xdsC)") < x.index("xdsA0)") < x.index("xdsB)")
 
 
 # ── 워커 ──
@@ -191,3 +214,17 @@ def test_worker_no_writes():
     tree = ast.parse(src.read_text(encoding="utf-8"))
     names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     assert not names & {"commit", "add", "delete", "update", "insert", "open_live", "flush"}
+
+
+def test_worker_title_and_query_include_xds(monkeypatch):
+    WK, sent = _setup(monkeypatch, {}, [_orm(mode="xdsC", symbol="XDSUSDT", roi_pct=4.6, exit_reason="손절(익절 뒤)")])
+    assert WK.run_pump_flip_daily_report_once(NOW)["sent"] is True
+    assert "극단적 이탈" in sent[0][0] and "닫힘 XDSUSDT · 손절(익절 뒤) · +4.60%" in sent[0][1]
+    import inspect
+    assert "R.MODES_X" in inspect.getsource(WK.run_pump_flip_daily_report_once)
+
+
+def test_xds_small_values_not_rounded_away():
+    t = R.build_report([row(mode="xdsC", sym="TINYUSDT", roi=0.04, why="시간 손절"), row(mode="xdsC", sym="T2USDT", roi=-0.3, why="손절")], NOW, NOW - 10 * D)
+    x = t[t.index("── 극단적 이탈"):]
+    assert "닫힘 TINYUSDT · 시간 손절 · +0.04%" in x and "합 -0.26% · 최악 -0.30%" in x and "성공 1" in x

@@ -5,6 +5,8 @@
 손익 USDT = roi_pct(첫 증거금 대비 %) × 증거금 ÷ 100.
 🧪 Fix 553 (같은 날 사장님 「비트코인 약세 숏도 매일 결과 알려줘」): 같은 보고 아래에 Fix 552 비트코인 약세 SHORT(bwk1 후보 · bwk0 비교)를 덧붙인다.
   누적은 처음부터(모두 그림자) · 오늘 비트코인 국면 한 줄(워커가 넘김, 모르면 생략).
+🧪 Fix 559 (같은 날 사장님 「매일 그림자 보고에 극단적 이탈 SHORT 결과도 넣어줘」): Fix 558 극단적 이탈 SHORT(xdsA·xdsC 후보 · xdsA0·xdsB 비교)를
+  맨 아래 구역으로 덧붙인다. 이 갈래의 roi_pct 는 위험 예산으로 정한 증거금 대비 % 라 USDT 대신 % 로 보인다 · 누적은 처음부터.
 """
 from __future__ import annotations
 
@@ -20,6 +22,8 @@ FOOT = "참고: 만들 때 쓴 자료 88.9%/87.0% · 안 본 자료 72.2%/71.4% 
 MODES_B = {"bwk1": "비트코인 약세 SHORT 후보(bwk1)", "bwk0": "비교: 코인 지표 없이(bwk0)"}
 FOOT_B = "참고(비트코인 약세): 연구 bwk1 807건 승 70.8% 건당 +9.68% · bwk0 1,268건 +7.88% · 1배 손절30%/익절30%/30일"
 REGIME = {-1: "약세 → 새 진입 가능", 0: "엇갈림 → 새 진입 없음", 1: "강세 → 새 진입 없음"}
+MODES_X = {"xdsA": "A 공격형·상단 재진입 후보(xdsA)", "xdsC": "C 추세 확인형 후보(xdsC)", "xdsA0": "비교: A 공격형 전체(xdsA0)", "xdsB": "비교: B 확인형(xdsB)"}
+FOOT_X = "참고(극단적 이탈): 손익 = 증거금 대비 %(2배·건당 위험 0.5%) · 백테스트 시험 기간 xdsA 15건 +0.48R · xdsC 38건 +0.29R · xdsA0 41건 +0.11R · xdsB 136건 −0.07R"
 KST = timezone(timedelta(hours=9))
 
 
@@ -46,7 +50,7 @@ def _in(ms, lo: int, hi: int) -> bool:
 def stats(rows: list[dict], since_ms: int, margin: float = 1000.0) -> dict:
     """그림자 전환 뒤(entry_ts ≥ since_ms) 닫힌 거래의 누적. roi 없는 행은 따로 센다."""
     done = [r for r in rows if r.get("status") == "CLOSED" and r.get("entry_ts") is not None and int(r["entry_ts"]) >= since_ms]
-    p = [v * margin / 100 for v in (_num(r.get("roi_pct")) for r in done) if v is not None]      # 반올림은 표시할 때만
+    p = [v if margin == 100 else v * margin / 100 for v in (_num(r.get("roi_pct")) for r in done) if v is not None]   # 반올림은 표시할 때만 · % 갈래(100)는 값 그대로
     win = [x for x in p if x > 0]
     loss = [-x for x in p if x < 0]                                                              # 0 은 평균에서 뺀다(성공률 분모엔 들어감)
     be = None
@@ -54,10 +58,12 @@ def stats(rows: list[dict], since_ms: int, margin: float = 1000.0) -> dict:
         al, aw = sum(loss) / len(loss), sum(win) / len(win)
         be = 100 * al / (al + aw)
     return {"n": len(p), "win": len(win), "rate": 100 * len(win) / len(p) if p else None, "sum": int(round(sum(p))),
-            "worst": int(round(min(p))) if p else None, "be": be, "missing": len(done) - len(p)}
+            "worst": int(round(min(p))) if p else None, "be": be, "missing": len(done) - len(p),
+            "sum_f": sum(p), "worst_f": min(p) if p else None}                                     # Fix 559: % 표시는 소수 둘째 자리
 
 
-def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: float, cum: str = "그림자 전환 뒤") -> list[str]:
+def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: float, cum: str = "그림자 전환 뒤", unit: str = " USDT") -> list[str]:
+    """unit = 손익 뒤에 붙는 단위. 극단적 이탈 갈래는 margin=100·unit='%' 로 불러 roi_pct 를 그대로 % 로 보인다."""
     lo = now_ms - DAY_MS
     closed = sorted((r for r in rows if r.get("status") == "CLOSED" and _in(r.get("closed_at"), lo, now_ms)), key=lambda r: int(r["closed_at"]))
     new = sorted((r for r in rows if _in(r.get("entry_ts"), lo, now_ms)), key=lambda r: int(r["entry_ts"]))
@@ -65,7 +71,8 @@ def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: floa
     out = [f"■ {name}"]
     for r in closed:
         v = _num(r.get("roi_pct"))
-        out.append(f"  닫힘 {r.get('symbol')} · {r.get('exit_reason') or '-'} · " + (f"{_usdt(v, margin):+,} USDT" if v is not None else "손익 미기록"))
+        amt = f"{v:+.2f}%" if unit == "%" and v is not None else f"{_usdt(v, margin):+,}{unit}" if v is not None else None
+        out.append(f"  닫힘 {r.get('symbol')} · {r.get('exit_reason') or '-'} · " + (amt or "손익 미기록"))
     for r in new:
         out.append(f"  진입 {r.get('symbol')} · {_num(r.get('entry_price')) or 0:.6g} ({_kst(int(r['entry_ts']))})")
     if not closed and not new:
@@ -79,7 +86,11 @@ def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: floa
     s = stats(rows, since_ms, margin)
     if s["n"]:
         be = f"{s['be']:.1f}%" if s["be"] is not None else "-"
-        out.append(f"  누적({cum}) {s['n']}건 · 성공 {s['win']} · 성공률 {s['rate']:.1f}% · 합 {s['sum']:+,} USDT · 최악 {s['worst']:+,} · 본전 성공률 {be}")
+        if unit == "%":                                                    # 극단적 이탈: 증거금 대비 % 를 소수 둘째 자리까지(DB 넷째 자리 · 읽기용)
+            sm, wo = f"{s['sum_f']:+.2f}%", f"{s['worst_f']:+.2f}%"
+        else:
+            sm, wo = f"{s['sum']:+,}{unit}", f"{s['worst']:+,}"
+        out.append(f"  누적({cum}) {s['n']}건 · 성공 {s['win']} · 성공률 {s['rate']:.1f}% · 합 {sm} · 최악 {wo} · 본전 성공률 {be}")
     else:
         out.append(f"  누적({cum}) 닫힌 거래 0건")
     if s["missing"]:
@@ -88,7 +99,7 @@ def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: floa
 
 
 def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS, margin: float = 1000.0, regime: int | None = None) -> str:
-    """rows = pump_flip_trades 행 dict(시각은 ms int) · 1번·3번·bwk1·bwk0 외 mode 는 무시. 4,096자를 넘으면 줄을 잘라 「… 외 N줄」.
+    """rows = pump_flip_trades 행 dict(시각은 ms int) · 1번·3번·bwk1·bwk0·xds* 외 mode 는 무시. 4,096자를 넘으면 줄을 잘라 「… 외 N줄」.
     regime = 오늘 비트코인 국면(-1·0·1, 모르면 None → 줄 생략)."""
     rows = rows or []
     head = [f"기간 {_kst(now_ms - DAY_MS)} ~ {_kst(now_ms)} KST"]          # 제목은 알림 제목(워커 TITLE)으로 붙는다
@@ -100,7 +111,10 @@ def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS
         body.append(f"  오늘 비트코인: {REGIME[regime]}")
     for m, name in MODES_B.items():
         body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, margin, cum="시작 뒤")
-    feet = [FOOT, FOOT_B]
+    body.append("── 극단적 이탈 SHORT (Fix 558) ──")
+    for m, name in MODES_X.items():
+        body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, 100.0, cum="시작 뒤", unit="%")
+    feet = [FOOT, FOOT_B, FOOT_X]
     text = "\n".join(head + body + feet)
     if len(text) <= MAX_LEN:
         return text

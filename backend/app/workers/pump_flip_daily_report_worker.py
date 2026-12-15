@@ -2,6 +2,7 @@
 
 매일 KST 09:20(scheduler_runner). pump_flip_trades 의 1번(cfm4hg2)·3번(cfm4hh2) 행을 읽기만 하고 텔레그램 한 통.
 설정: pumpflip_shadow_report ('1' 기본 · '0'/'off' = 보내지 않음) · pumpflip_shadow_report_since_ms (누적 시작 · 기본 = 그림자 전환 시각).
+🧪 Fix 559: 극단적 이탈 SHORT(xdsA·xdsC·xdsA0·xdsB) 행 전부도 같은 보고 맨 아래에.
 🧪 Fix 553: 비트코인 약세 SHORT(bwk1·bwk0) 행 전부 + 오늘 비트코인 국면(Redis btcweak:last 읽기, 없으면 생략)을 같은 보고에 덧붙인다.
 🚫 주문·인스턴스·설정 쓰기 없음. 예외는 밖으로 던지지 않는다.
 """
@@ -14,7 +15,7 @@ from app.services import pump_flip_daily_report as R
 from app.workers import pump_flip_worker as W
 
 logger = logging.getLogger(__name__)
-TITLE = "🧪 그림자 하루 결과 — 급등 정점 1번·3번 · 비트코인 약세 SHORT (주문 없음)"
+TITLE = "🧪 그림자 하루 결과 — 급등 정점 1번·3번 · 비트코인 약세 SHORT · 극단적 이탈 SHORT (주문 없음)"
 
 
 def _regime(now_ms: int) -> int | None:
@@ -61,6 +62,7 @@ def run_pump_flip_daily_report_once(now_ms: int | None = None) -> dict:
             lo = datetime.fromtimestamp((now_ms - R.DAY_MS) / 1000, timezone.utc)
             q = select(Row).where(or_(
                 Row.mode.in_(tuple(R.MODES_B)),                                   # 비트코인 약세 SHORT = 처음부터 누적(행 수 적음)
+                Row.mode.in_(tuple(R.MODES_X)),                                   # 🧪 Fix 559 극단적 이탈 SHORT = 처음부터 누적
                 Row.mode.in_(tuple(R.MODES)) & or_(Row.status == "OPEN", Row.closed_at >= lo, Row.entry_ts >= min(since, now_ms - R.DAY_MS))))
             rows = [_row(x) for x in db.execute(q).scalars().all()]
             text = R.build_report(rows, now_ms, since, regime=_regime(now_ms))
