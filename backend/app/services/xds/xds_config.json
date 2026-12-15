@@ -1,0 +1,313 @@
+{
+  "_doc": "Fix 557 극단적 이탈 후 추세 반전 SHORT (extreme_deviation_short_strategy.md). 숫자 출처: 기획서 verbatim / 'Claude가 정함' 은 _claude 목록. 운영에선 system_settings 'xds_params'(JSON) 로 덮어쓴다.",
+  "_claude": [
+    "event_hours_default 48",
+    "reentry_hold 3",
+    "walk_bars 3 of 4",
+    "repump_vol 5",
+    "repump_body_atr 1.0",
+    "neg_funding_daily -0.003",
+    "min_quote_vol_4h 300000",
+    "max_drop_from_peak 0.30",
+    "btc_rise_24h 0.05",
+    "rr_target bb_mid",
+    "leverage 2",
+    "mmr 0.01",
+    "liq_buffer 0.05",
+    "trail_atr 2.0",
+    "hold_bars 60",
+    "fee/slippage",
+    "funding_default_daily -0.0003",
+    "equity 10000",
+    "gates 0(끔) — 15장 최적화 변수(거래량 배율·RSI 최고점·CCI 최고점·중심선 이격률)를 이벤트 최고값 문턱으로 씀",
+    "wick_based_extension false — 켜면 가격 급등·중심선 이격을 고가로 계산(꼬리 급등 비교용, 기획서 밖)"
+  ],
+  "mode": "backtest",
+  "tiers": {
+    "volume_ratio": [
+      [
+        2,
+        5
+      ],
+      [
+        3,
+        10
+      ],
+      [
+        5,
+        15
+      ],
+      [
+        10,
+        20
+      ],
+      [
+        20,
+        25
+      ]
+    ],
+    "macd_gap_pct": [
+      [
+        0.3,
+        5
+      ],
+      [
+        0.5,
+        10
+      ],
+      [
+        1,
+        15
+      ],
+      [
+        2,
+        20
+      ],
+      [
+        3,
+        25
+      ]
+    ],
+    "rsi6": [
+      [
+        70,
+        5
+      ],
+      [
+        75,
+        10
+      ],
+      [
+        80,
+        15
+      ],
+      [
+        85,
+        20
+      ],
+      [
+        90,
+        25
+      ]
+    ],
+    "cci9": [
+      [
+        100,
+        5
+      ],
+      [
+        150,
+        10
+      ],
+      [
+        180,
+        15
+      ],
+      [
+        200,
+        20
+      ],
+      [
+        250,
+        25
+      ]
+    ],
+    "obv_strength": [
+      [
+        2,
+        5
+      ],
+      [
+        3,
+        10
+      ],
+      [
+        5,
+        20
+      ],
+      [
+        10,
+        25
+      ]
+    ],
+    "bb_mid_gap_pct": [
+      [
+        5,
+        5
+      ],
+      [
+        10,
+        10
+      ],
+      [
+        15,
+        15
+      ],
+      [
+        20,
+        20
+      ],
+      [
+        30,
+        25
+      ]
+    ],
+    "atr_extension": [
+      [
+        2,
+        5
+      ],
+      [
+        3,
+        10
+      ],
+      [
+        4,
+        15
+      ],
+      [
+        5,
+        20
+      ],
+      [
+        7,
+        25
+      ]
+    ],
+    "pump": {
+      "1": [
+        5,
+        10,
+        20
+      ],
+      "3": [
+        10,
+        20,
+        30
+      ],
+      "6": [
+        15,
+        30,
+        50
+      ],
+      "24": [
+        30,
+        50,
+        100
+      ]
+    },
+    "pump_scores": [
+      5,
+      15,
+      25
+    ]
+  },
+  "overheat_weights": {
+    "price": 20,
+    "volume": 15,
+    "macd": 15,
+    "rsi": 15,
+    "cci": 10,
+    "obv": 10,
+    "bb": 15
+  },
+  "state": {
+    "watch": 40,
+    "overheated": 60
+  },
+  "event_hours": 48,
+  "exhaustion": {
+    "weights": {
+      "macd_decline": 10,
+      "macd_2down": 10,
+      "rsi_drop": 10,
+      "rsi_gap_half": 10,
+      "cci_drop": 10,
+      "obv_retr": 10,
+      "vol_shift": 10,
+      "bb_reentry": 15,
+      "reversal_candle": 5,
+      "prev_low_break": 10
+    },
+    "macd_decline_pct": 30,
+    "macd_down_bars": 2,
+    "rsi_drop": 10,
+    "rsi_gap_decline_pct": 50,
+    "cci_drop": 80,
+    "obv_retr_pct": 20,
+    "wick": 0.4,
+    "reentry_hold": 3
+  },
+  "strategies": {
+    "A": {
+      "on": true,
+      "peak_overheat": 80,
+      "exhaustion": 60,
+      "hist_decline": 20,
+      "rsi_drop": 10,
+      "wick": 0.4
+    },
+    "B": {
+      "on": true,
+      "peak_overheat": 75,
+      "exhaustion": 75,
+      "hist_decline": 30,
+      "rsi6_below": 70
+    },
+    "C": {
+      "on": true,
+      "peak_overheat": 70,
+      "exhaustion": 75,
+      "swing_right": 2
+    }
+  },
+  "filters": {
+    "histogram_expanding": true,
+    "new_high": true,
+    "band_walking": true,
+    "walk_bars": 3,
+    "walk_window": 4,
+    "renewed_volume_pump": true,
+    "repump_vol": 5,
+    "repump_body_atr": 1.0,
+    "neg_funding_daily": -0.003,
+    "min_quote_vol_4h": 300000,
+    "max_drop_from_peak": 0.3,
+    "btc_rise_24h": 0.05,
+    "min_rr": 2.0,
+    "rr_target": "bb_mid"
+  },
+  "risk": {
+    "equity": 10000,
+    "risk_pct": 0.5,
+    "stop_atr": 0.5,
+    "leverage": 2,
+    "mmr": 0.01,
+    "liq_buffer": 0.05,
+    "tp_r": [
+      1,
+      2,
+      3
+    ],
+    "tp_part": [
+      0.3,
+      0.3,
+      0.2
+    ],
+    "trail_atr": 2.0,
+    "hold_bars": 60,
+    "taker_fee": 0.0005,
+    "maker_fee": 0.0002,
+    "slippage": 0.0005,
+    "funding_default_daily": -0.0003,
+    "qty_step": 0,
+    "min_notional": 5
+  },
+  "gates": {
+    "vr_peak_min": 0,
+    "rsi6_peak_min": 0,
+    "cci_peak_min": 0,
+    "mid_gap_peak_min": 0
+  },
+  "wick_based_extension": false
+}
