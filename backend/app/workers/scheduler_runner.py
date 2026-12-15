@@ -1145,6 +1145,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="2,13"),
         id="pump_flip_confirm", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 552 (2026-12-15 사장님 「비트코인 OBV·MACD 약세 숏도 그림자로 만들어줘」): 비트코인 일봉 OBV·MACD 약세 날 「급등 뒤 약한 바닥」 코인 SHORT 그림자 — 주문 없음.
+    #   4시간봉 마감 뒤 :19 · :49(따라잡기) UTC. 비트코인이 약세가 아니면 코인 봉 조회 0. 끄기 = btcweak_mode = off.
+    def _btc_weak_short():
+        from app.workers.btc_weak_short_worker import run_btc_weak_short_once
+        run_btc_weak_short_once()
+    scheduler.add_job(
+        guarded_job("btc_weak_short", 900, _btc_weak_short),
+        trigger=CronTrigger(hour="0,4,8,12,16,20", minute="19,49", timezone="UTC"),
+        id="btc_weak_short", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🧪 Fix 551 (2026-12-15 사장님 「1번 3번 그림자 결과 매일 알려줘」): 1번·3번 그림자 하루 결과 텔레그램 — 읽기·알림만.
     #   매일 KST 09:20. 끄기 = pumpflip_shadow_report = 0.
     def _pump_flip_daily_report():
