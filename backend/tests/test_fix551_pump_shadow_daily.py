@@ -20,7 +20,7 @@ def row(mode="cfm4hg2", sym="AAAUSDT", status="CLOSED", entry=NOW - 2 * D, close
 
 def test_empty():
     t = R.build_report([], NOW, NOW - 10 * D)
-    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 10 and "닫힌 거래 0건" in t and R.FOOT in t and t.endswith(R.FOOT_V) and "── 극단적 이탈 SHORT" in t and "── 거래량 폭발 윗꼬리 SHORT" in t and "오늘 비트코인" not in t
+    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 10 and "닫힌 거래 0건" in t and R.FOOT in t and t.endswith(R.FOOT_H) and "── 극단적 이탈 SHORT" in t and "── 거래량 폭발 윗꼬리 SHORT" in t and "── 1시간봉 거래량 ×30" in t and "오늘 비트코인" not in t
 
 
 def test_other_modes_ignored():
@@ -73,10 +73,10 @@ def test_truncate():
     rs = [row(sym=f"S{i:04d}USDT", status="OPEN", entry=NOW - 3_600_000) for i in range(800)] + \
          [row(sym=f"C{i:04d}USDT", closed=NOW - 60_000) for i in range(800)]
     t = R.build_report(rs, NOW, NOW - 10 * D)
-    assert len(t) <= R.MAX_LEN and "… 외" in t and t.endswith(R.FOOT + "\n" + R.FOOT_B + "\n" + R.FOOT_X + "\n" + R.FOOT_V)
+    assert len(t) <= R.MAX_LEN and "… 외" in t and t.endswith(R.FOOT + "\n" + R.FOOT_B + "\n" + R.FOOT_X + "\n" + R.FOOT_V + "\n" + R.FOOT_H)
 
 
-_r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "bwk1", "bwk0", "xdsA", "xdsC", "xdsA0", "xdsB", "vsw", "vswc", "x"]), sym=st.text("ABCXYZ", min_size=1, max_size=12),
+_r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "bwk1", "bwk0", "xdsA", "xdsC", "xdsA0", "xdsB", "vsw", "vswc", "vsh", "vsh15", "x"]), sym=st.text("ABCXYZ", min_size=1, max_size=12),
                status=st.sampled_from(["OPEN", "CLOSED"]), entry=st.integers(NOW - 40 * D, NOW + D), closed=st.integers(NOW - 40 * D, NOW + D),
                roi=st.one_of(st.none(), st.floats(-200, 500, allow_nan=False)), px=st.floats(0, 1e6, allow_nan=False))
 
@@ -86,7 +86,7 @@ _r = st.builds(row, mode=st.sampled_from(["cfm4hg2", "cfm4hh2", "bwk1", "bwk0", 
 def test_props(rs, since):
     """불변식: ① 메시지는 항상 한도 안 · 끝은 참고 줄 ② 누적 성공 ≤ 건수, 합 = 각 손익 합 ③ 최악 ≤ 0 이거나 모두 이익일 때 최악 = 최소 이익"""
     t = R.build_report(rs, NOW, since, regime=-1)
-    assert len(t) <= R.MAX_LEN and t.endswith(R.FOOT + "\n" + R.FOOT_B + "\n" + R.FOOT_X + "\n" + R.FOOT_V)
+    assert len(t) <= R.MAX_LEN and t.endswith(R.FOOT + "\n" + R.FOOT_B + "\n" + R.FOOT_X + "\n" + R.FOOT_V + "\n" + R.FOOT_H)
     if "… 외" not in t:                                                          # 안 잘렸으면 비트코인 구역 누적 줄이 독립 계산과 같다
         for m, name in R.MODES_B.items():
             k = R.stats([r for r in rs if r["mode"] == m], 0)
@@ -99,7 +99,7 @@ def test_props(rs, since):
             seg = seg[:seg.index("\n■ ")] if "\n■ " in seg else seg
             want = (f"누적(시작 뒤) {len(p)}건 · 성공 {sum(1 for x in p if x > 0)} · " if p else "누적(시작 뒤) 닫힌 거래 0건")
             assert want in seg and (not p or (f"합 {sum(p):+.2f}% · 최악 {min(p):+.2f}%" in seg and " USDT" not in seg.split("누적")[1]))
-        for m, name in R.MODES_V.items():                                         # 거래량 폭발 윗꼬리 = 종목 줄 없이 건수 · 누적은 USDT
+        for m, name in {**R.MODES_V, **R.MODES_H}.items():                        # 거래량 폭발 윗꼬리 4H·1H = 종목 줄 없이 건수 · 누적은 USDT
             k = R.stats([r for r in rs if r["mode"] == m], 0)
             seg = t[t.index("■ " + name):]
             seg = seg[:seg.index("\n■ ")] if "\n■ " in seg else seg[:seg.index("\n참고")]
@@ -158,7 +158,19 @@ def test_vsw_section_brief():
     v = t[t.index("── 거래량 폭발"):]
     assert "■ 후보: 다음 봉 시가(vsw)\n  어제 진입 1건 · 닫힘 2건(손절 1 · 익절 1) 합 +145 USDT\n  보유 중 1건\n  누적(시작 뒤) 3건 · 성공 1" in v
     assert "합 +45 USDT · 최악 -151" in v and "■ 비교: 확인 뒤 진입(vswc)\n  어제 진입 0건 · 닫힘 0건\n  보유 중 1건\n  누적(시작 뒤) 닫힌 거래 0건" in v
-    assert "AUSDT" not in t and "DUSDT" not in t and t.endswith(R.FOOT_V)
+    assert "AUSDT" not in t and "DUSDT" not in t and R.FOOT_V in t
+
+
+def test_vsh_section_brief():
+    """Fix 561: 1시간봉 ×30 = Fix 560 과 같은 짧은 형식 · 4H 구역 다음 · 갈래가 섞이지 않는다."""
+    rs = [row(mode="vsh", sym="HUSDT", roi=19.6, why="익절"), row(mode="vsh15", sym="HUSDT", status="OPEN", entry=NOW - 3_600_000),
+          row(mode="vsw", sym="VUSDT", roi=-15.1, why="손절")]
+    t = R.build_report(rs, NOW, NOW - 10 * D)
+    assert t.index("── 거래량 폭발 윗꼬리 SHORT") < t.index("── 1시간봉 거래량 ×30") and t.endswith(R.FOOT_H)
+    h = t[t.index("── 1시간봉 거래량 ×30"):]
+    assert "■ 후보: 1H ×30 익절 −10%(vsh)\n  어제 진입 0건 · 닫힘 1건(익절 1) 합 +196 USDT\n  보유 중 0건\n  누적(시작 뒤) 1건 · 성공 1" in h
+    assert "■ 비교: 1H ×30 익절 −15%(vsh15)\n  어제 진입 1건 · 닫힘 0건\n  보유 중 1건\n  누적(시작 뒤) 닫힌 거래 0건" in h
+    assert "-151" not in h and "HUSDT" not in t
 
 
 # ── 워커 ──
@@ -242,7 +254,8 @@ def test_worker_title_and_query_include_xds(monkeypatch):
     assert WK.run_pump_flip_daily_report_once(NOW)["sent"] is True
     assert "극단적 이탈" in sent[0][0] and "닫힘 XDSUSDT · 손절(익절 뒤) · +4.60%" in sent[0][1]
     import inspect
-    assert "R.MODES_X" in inspect.getsource(WK.run_pump_flip_daily_report_once)
+    assert "R.MODES_X" in inspect.getsource(WK.run_pump_flip_daily_report_once) and "R.MODES_H" in inspect.getsource(WK.run_pump_flip_daily_report_once)
+    assert "1H" in WK.TITLE
 
 
 def test_xds_small_values_not_rounded_away():

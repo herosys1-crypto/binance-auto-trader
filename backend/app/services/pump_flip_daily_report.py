@@ -26,6 +26,8 @@ REGIME = {-1: "약세 → 새 진입 가능", 0: "엇갈림 → 새 진입 없�
 MODES_X = {"xdsA": "A 공격형·상단 재진입 후보(xdsA)", "xdsC": "C 추세 확인형 후보(xdsC)", "xdsA0": "비교: A 공격형 전체(xdsA0)", "xdsB": "비교: B 확인형(xdsB)"}
 MODES_V = {"vsw": "후보: 다음 봉 시가(vsw)", "vswc": "비교: 확인 뒤 진입(vswc)"}
 FOOT_V = "참고(거래량 폭발 윗꼬리): 연구 vsw 안 본 기간 3,351건 승 54.0% 건당 +17.5 · 만든 기간 1,758건 +6.8 (같은 시각 무작위 대비 둘 다 +12.7) · vswc 안 본 2,167건 +19.1 · 2배·1,000·손절 고가+5%·익절 −15%·10일"
+MODES_H = {"vsh": "후보: 1H ×30 익절 −10%(vsh)", "vsh15": "비교: 1H ×30 익절 −15%(vsh15)"}
+FOOT_H = "참고(1H 거래량 ×30): 연구 vsh 안 본 기간 2,676건 건당 +16.6(같은 시각 아무 코인 +3.3) · 만든 기간 1,221건 +14.4(−1.4) · vsh15 안 본 2,622건 +19.6 · 40조합 중 고름 · 4H 신호와 65% 겹침"
 FOOT_X = "참고(극단적 이탈): 손익 = 증거금 대비 %(2배·건당 위험 0.5%) · 백테스트 시험 기간 xdsA 15건 +0.48R · xdsC 38건 +0.29R · xdsA0 41건 +0.11R · xdsB 136건 −0.07R"
 KST = timezone(timedelta(hours=9))
 
@@ -115,7 +117,7 @@ def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: floa
 
 
 def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS, margin: float = 1000.0, regime: int | None = None) -> str:
-    """rows = pump_flip_trades 행 dict(시각은 ms int) · 1번·3번·bwk1·bwk0·xds*·vsw* 외 mode 는 무시. 4,096자를 넘으면 줄을 잘라 「… 외 N줄」.
+    """rows = pump_flip_trades 행 dict(시각은 ms int) · 1번·3번·bwk1·bwk0·xds*·vsw*·vsh* 외 mode 는 무시. 4,096자를 넘으면 줄을 잘라 「… 외 N줄」.
     regime = 오늘 비트코인 국면(-1·0·1, 모르면 None → 줄 생략)."""
     rows = rows or []
     head = [f"기간 {_kst(now_ms - DAY_MS)} ~ {_kst(now_ms)} KST"]          # 제목은 알림 제목(워커 TITLE)으로 붙는다
@@ -133,7 +135,10 @@ def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS
     body.append("── 거래량 폭발 윗꼬리 SHORT (Fix 560) ──")
     for m, name in MODES_V.items():
         body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, margin, cum="시작 뒤", brief=True)
-    feet = [FOOT, FOOT_B, FOOT_X, FOOT_V]
+    body.append("── 1시간봉 거래량 ×30 윗꼬리 SHORT (Fix 561) ──")
+    for m, name in MODES_H.items():
+        body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, margin, cum="시작 뒤", brief=True)
+    feet = [FOOT, FOOT_B, FOOT_X, FOOT_V, FOOT_H]
     text = "\n".join(head + body + feet)
     if len(text) <= MAX_LEN:
         return text

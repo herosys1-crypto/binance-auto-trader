@@ -1175,6 +1175,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(hour="0,4,8,12,16,20", minute="29,59", timezone="UTC"),
         id="vsw_short", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 561 (2026-12-16 사장님 「1H ×30도 그림자로 만들어줘」): 1시간봉 거래량 ×30 윗꼬리 SHORT 갈래 vsh 후보 · vsh15 비교 — 주문 없음.
+    #   매시 :12 UTC(따라잡기 없음). 끄기 = vsh_mode = off.
+    def _vsh_short():
+        from app.workers.vsh_short_worker import run_vsh_short_once
+        run_vsh_short_once()
+    scheduler.add_job(
+        guarded_job("vsh_short", 900, _vsh_short),
+        trigger=CronTrigger(minute="12", timezone="UTC"),
+        id="vsh_short", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🧪 Fix 551 (2026-12-15 사장님 「1번 3번 그림자 결과 매일 알려줘」): 1번·3번 그림자 하루 결과 텔레그램 — 읽기·알림만.
     #   매일 KST 09:20. 끄기 = pumpflip_shadow_report = 0.
     def _pump_flip_daily_report():
