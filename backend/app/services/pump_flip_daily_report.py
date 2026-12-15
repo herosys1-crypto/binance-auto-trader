@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 H_MS = 3_600_000
 DAY_MS = 24 * H_MS
-MODES = {"cfm4hg2": "1번", "cfm4hh2": "3번"}
+MODES = {"cfm4hg2": "1번", "cfm4hh2": "3번", "cfm4hg4": "1번 자리 +3% 오른 뒤(Fix 555)", "cfm4hh4": "3번 자리 +3% 오른 뒤(Fix 555)"}
 SINCE_DEFAULT_MS = 1_797_292_773_000          # 2026-12-14 23:59:33 UTC = 1번·3번 그림자 전환(D-206)
 MAX_LEN = 3900                                # 텔레그램 한 메시지 4,096자 − 제목·여유
 OPEN_SHOW = 10

@@ -20,7 +20,7 @@ def row(mode="cfm4hg2", sym="AAAUSDT", status="CLOSED", entry=NOW - 2 * D, close
 
 def test_empty():
     t = R.build_report([], NOW, NOW - 10 * D)
-    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 4 and "닫힌 거래 0건" in t and R.FOOT in t and t.endswith(R.FOOT_B) and "오늘 비트코인" not in t
+    assert "■ 1번" in t and "■ 3번" in t and t.count("어제 변화 없음") == 6 and "닫힌 거래 0건" in t and R.FOOT in t and t.endswith(R.FOOT_B) and "오늘 비트코인" not in t
 
 
 def test_other_modes_ignored():

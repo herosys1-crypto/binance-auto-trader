@@ -298,8 +298,8 @@ def test_missed_rows_and_one_fetch_per_symbol(env):
     env["base"](); env["base"](mode="shadow4x"); env["k"]["XUSDT"] = [bar(i, 100, 101, 99, 100) for i in range(-400, 200)]
     env["now"] = T0 + 121 * H1
     s = CW.run_pump_flip_confirm_once(); r = env["rows"]()
-    assert env["calls"] == 1 and s["missed"] == 20
-    assert all(r[f + a, "XUSDT"].exit_reason == "미진입" and r[f + a, "XUSDT"].roi_pct is None and r[f + a, "XUSDT"].status == "CLOSED" for f in ("cfm4h", "cfm4x") for a in ("03", "10", "i4", "s6", "n1", "g1", "g2", "g3", "h2", "h3"))
+    assert env["calls"] == 1 and s["missed"] == 24
+    assert all(r[f + a, "XUSDT"].exit_reason == "미진입" and r[f + a, "XUSDT"].roi_pct is None and r[f + a, "XUSDT"].status == "CLOSED" for f in ("cfm4h", "cfm4x") for a in ("03", "10", "i4", "s6", "n1", "g1", "g2", "g3", "h2", "h3", "g4", "h4"))
     assert not env["tg"] and CW.run_pump_flip_confirm_once()["missed"] == 0
 
 

@@ -15,6 +15,10 @@
   진행해줘 나머진 만들고 그림자로」): g2 = 1번 진입(g1)·2배 · h2 = 3번 진입(s6)·2배 — 이 둘이 실주문 신호 · g3·h3 = 같은 것 1배(그림자만).
   손실 −58%(증거금 대비)에 첫 증거금의 절반만큼 수량을 한 번 더한다(첫 익절 전에만) · 손절 = 합친 증거금의 60% · 익절 = 아래 25% 사다리.
   roi 는 **첫 증거금** 대비라 확장한 손절은 −90% 근처로 찍힌다. 근거 pump_extend_500_study_2026_12_14.py — 1번 2배 117건 88.9% +14,916 · 3번 2배 100건 87.0% +10,304.
+  ⬆ 오른 뒤 진입 갈래(Fix 555 · 2026-12-15 사장님 「급등 정점 SHORT는 진입한 뒤 잠깐 더 오르고 나서 떨어지는 경우가 많습니다. 이경우에 진입하는걸로
+  만들어줘」): g4 = 1번 진입 자리(g2)·h4 = 3번 진입 자리(h2)가 난 뒤 그 가격보다 r_up(3%) 오른 자리에 지정가 SHORT · r_wait_h(72시간) 안에 안 오르면 미진입 ·
+  2배 · 확장 없음 · 손절 가격 +r_sl(30% = 증거금 −60%) · 익절 = 25% 사다리. 근거 pump_rise_entry_study_2026_12_15.py — 안 본 자료 1번 31건 74.2% +987(바로 진입 +472) ·
+  3번 31건 +971(+339) · 쓴 자료는 바로 진입과 비슷(1번 +9,281 vs +9,339) · 30건이라 우연 범위 안.
 청산 = 실주문 엔진 흉내(1시간봉): TP1 25 부터 5 간격으로 남은 수량 25%씩 · 첫 익절 뒤 고점 −5%p 추적 · 손절 = 행의 sl_price.
   연구 재생(pump_stop_rescue_study_2026_12_13.sim "now")과 같은 값이 나와야 한다(시험으로 고정). SHORT 전용 · 주문 없음.
 """
@@ -31,11 +35,13 @@ TP_PART = 0.25
 TRAIL = 5.0
 MAX_DAYS = 60                                       # 실주문은 기한 없음 — 기록이 영원히 열려 있지 않게만 (Claude가 정함)
 MAX_GAP = 0.5                                       # 1시간봉 시가/직전 종가 차이 50%↑ = 계약 변경 같은 가격 단절 (Fix 532 와 같은 값)
-ARMS = {"00": 0.0, "03": 0.03, "10": 0.10, "i4": 0.03, "s6": 0.03, "n1": 0.03, "g1": None, "g2": None, "g3": None, "h2": 0.03, "h3": 0.03}      # None = 가격 조건 없음(지표만)
+ARMS = {"00": 0.0, "03": 0.03, "10": 0.10, "i4": 0.03, "s6": 0.03, "n1": 0.03, "g1": None, "g2": None, "g3": None, "h2": 0.03, "h3": 0.03, "g4": None, "h4": 0.03}      # None = 가격 조건 없음(지표만)
 IND_ARM = "i4"
-IND_ARMS = {"i4": 2, "s6": 1, "n1": 1, "g1": 1, "g2": 2, "g3": 1, "h2": 2, "h3": 1}     # 지표 합의로 들어가는 갈래 → 레버리지 (i4·s6·n1 은 진입이 같다 · g1 은 가격 조건 없음)
+IND_ARMS = {"i4": 2, "s6": 1, "n1": 1, "g1": 1, "g2": 2, "g3": 1, "h2": 2, "h3": 1, "g4": 2, "h4": 2}     # 지표 합의로 들어가는 갈래 → 레버리지 (i4·s6·n1 은 진입이 같다 · g1 은 가격 조건 없음)
 NO_STOP_ARM = "n1"
 EXT_ARMS = frozenset({"g2", "g3", "h2", "h3"})      # 포지션 확장 한 번 + 25% 사다리 (Fix 548)
+RISE_ARMS = frozenset({"g4", "h4"})                 # 진입 자리 뒤 r_up 오른 자리에 지정가 · 확장 없음 · 25% 사다리 (Fix 555)
+LADDER_ARMS = EXT_ARMS | RISE_ARMS                  # 전량 익절가가 아니라 사다리로 닫는 지표 갈래
 EXT_MAX_ROI = 70.0                                       # 봉 시가가 이미 이 손실을 넘으면 확장 없이 손절 (실주문 pump_flip_live.EXT_MAX_ROI 와 같다)
 IND_WARM = 100 * 4 * H1                             # 지표 예열 = 4시간봉 100개 (RSI·EMA 시작값 영향이 사라지는 길이)
 IND_MIN = 34                                        # 지표가 나오기 시작하는 봉 수 (연구와 같음)
@@ -55,6 +61,9 @@ class Params:
     x_sl: float = 0.60                              # 확장 갈래(Fix 548): 손절·확장 = 증거금 대비 손실 비율(가격폭 아님) · 확장 크기 = 첫 증거금의 몇 배 (사장님 값)
     x_at: float = 0.58
     x_part: float = 0.50
+    r_up: float = 0.03                              # 오른 뒤 진입 갈래(Fix 555): 진입 자리보다 몇 % 오른 곳에 지정가 · 기다리는 시간 · 손절 가격폭 — Claude가 정함(연구 값)
+    r_wait_h: int = 72
+    r_sl: float = 0.30
 
     def ext(self, arm: str) -> tuple[float, float, float] | None:
         """확장 갈래의 (확장 손실 %, 확장 크기, 손절 %) — 그 밖은 None."""
@@ -64,6 +73,8 @@ class Params:
         """지표 합의 갈래의 (익절, 손절) 가격폭. 확장 갈래의 익절 = 첫 익절(TP1) 자리."""
         if arm in EXT_ARMS:
             return TP_LADDER[0] / 100 / IND_ARMS[arm], self.x_sl / IND_ARMS[arm]
+        if arm in RISE_ARMS:
+            return TP_LADDER[0] / 100 / IND_ARMS[arm], self.r_sl
         return {"i4": (self.ind_tp, self.ind_sl), "s6": (self.one_tp, self.one_sl), "n1": (self.one_tp, self.one_cap), "g1": (self.g_tp, self.g_sl)}[arm]
 
     @classmethod
@@ -85,7 +96,9 @@ class Params:
                    one_cap=float(num("one_cap", 0.60, 0.92, cls.one_cap)),
                    g_tp=float(num("g_tp", 0.02, 0.45, cls.g_tp)), g_sl=float(num("g_sl", 0.05, 0.85, cls.g_sl)),
                    x_sl=float(num("x_sl", 0.05, 0.80, cls.x_sl)), x_at=float(num("x_at", 0.05, 0.79, cls.x_at)),
-                   x_part=float(num("x_part", 0.05, 1.0, cls.x_part)))
+                   x_part=float(num("x_part", 0.05, 1.0, cls.x_part)),
+                   r_up=float(num("r_up", 0.005, 0.30, cls.r_up)), r_wait_h=int(num("r_wait_h", 1, 240, cls.r_wait_h)),
+                   r_sl=float(num("r_sl", 0.05, 0.45, cls.r_sl)))
 
 
 def is_break(prev_c: float, o: float) -> bool:
@@ -163,11 +176,35 @@ def find_entry(sig_px: float, sig_ts: int, rows: list[dict], drop: float | None,
     return "expired" if not armed and want >= sig_ts + wait_h * H1 else None
 
 
+def find_rise(base_ts: int, base_px: float, rows: list[dict], up: float, wait_h: int) -> tuple[int, float] | str | None:
+    """진입 자리(base_ts 봉 시가 base_px)가 난 뒤 base_px×(1+up) 지정가 SHORT 가 처음 닿는 봉 → (그 봉 시각, 체결가) | "expired" | "void" | None(아직).
+    체결가 = max(지정가, 그 봉 시가)(위로 건너뛰어 열리면 시가) · 닿은 봉은 진행 중이어도 체결로 본다(지정가는 닿는 순간 체결) ·
+    base_ts 부터 wait_h 개 봉 안에서만 · 빠진 봉이 있으면 그 뒤는 믿지 않는다 · 가격 단절(MAX_GAP)이면 무효."""
+    level = float(f"{base_px * (1 + up):.10g}")         # 지정가를 유효숫자 10자리로 정규화(100×1.03 의 오차 → 103) 뒤 그대로 비교 — 그보다 낮은 고가는 체결 아님(Codex)
+    want, prev_c = base_ts, base_px
+    for x in rows:
+        if x["t"] < base_ts:
+            continue
+        if x["t"] != want:
+            return None
+        if x["t"] >= base_ts + wait_h * H1:
+            return "expired"
+        if x["t"] > base_ts and is_break(prev_c, x["o"]):
+            return "void"
+        if x["h"] >= level:
+            return x["t"], max(level, x["o"])
+        if not x["done"]:
+            return None
+        want, prev_c = want + H1, x["c"]
+    return "expired" if want >= base_ts + wait_h * H1 else None
+
+
 def replay(entry: float, sl: float, entry_ts: int, rows: list[dict], tp_all: float | None = None,
-           lev: int = LEV, sl_why: str = "손절", ext: tuple[float, float, float] | None = None) -> dict:
+           lev: int = LEV, sl_why: str = "손절", ext: tuple[float, float, float] | None = None, fill_bar: bool = False) -> dict:
     """진입부터 마감된 1시간봉을 차례로 — 같은 입력이면 늘 같은 답(상태 저장 없음). roi = 증거금 대비 %(비용·부분 익절 포함).
     tp_all 을 주면 사다리·추적 대신 그 가격에서 전량 익절(지표 합의 갈래). 1배는 격리 증거금이 전부라 −100% 밑으로 내려가지 않는다.
-    ext = (확장 손실 %, 크기, 손절 %): 첫 익절 전에 손실이 그만큼 되면 한 번 더한다 → 평단·손절가가 바뀐다(Fix 548). 그 봉에서는 익절을 보지 않는다(보수적)."""
+    ext = (확장 손실 %, 크기, 손절 %): 첫 익절 전에 손실이 그만큼 되면 한 번 더한다 → 평단·손절가가 바뀐다(Fix 548). 그 봉에서는 익절을 보지 않는다(보수적).
+    fill_bar = 진입 봉 안에서 지정가로 체결된 갈래(Fix 555) — 1시간봉으로는 체결 전·후 순서를 모르므로 그 봉에서는 손절만 보고 익절·고점은 다음 봉부터(보수적)."""
     avg, w, added = entry, 1.0, False                        # 평단 · 증거금(첫 증거금 = 1)
     roi = lambda px: (avg - px) / avg * 100 * lev            # noqa: E731
     px_of = lambda r: avg * (1 - r / (100 * lev))            # noqa: E731
@@ -199,7 +236,7 @@ def replay(entry: float, sl: float, entry_ts: int, rows: list[dict], tp_all: flo
             px = max(o, sl)
             r = real + leg(qty, px)
             return out("CLOSED", px, sl_why, t_end, max(r, -100.0 * w) if lev == 1 or ext else r)
-        if grew:
+        if grew or (fill_bar and x["t"] == entry_ts):
             want, prev_c = want + H1, c
             continue
         if tp_all is not None:
