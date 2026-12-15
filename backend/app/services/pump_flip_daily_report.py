@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta, timezone
 
 H_MS = 3_600_000
@@ -23,6 +24,8 @@ MODES_B = {"bwk1": "비트코인 약세 SHORT 후보(bwk1)", "bwk0": "비교: �
 FOOT_B = "참고(비트코인 약세): 연구 bwk1 807건 승 70.8% 건당 +9.68% · bwk0 1,268건 +7.88% · 1배 손절30%/익절30%/30일"
 REGIME = {-1: "약세 → 새 진입 가능", 0: "엇갈림 → 새 진입 없음", 1: "강세 → 새 진입 없음"}
 MODES_X = {"xdsA": "A 공격형·상단 재진입 후보(xdsA)", "xdsC": "C 추세 확인형 후보(xdsC)", "xdsA0": "비교: A 공격형 전체(xdsA0)", "xdsB": "비교: B 확인형(xdsB)"}
+MODES_V = {"vsw": "후보: 다음 봉 시가(vsw)", "vswc": "비교: 확인 뒤 진입(vswc)"}
+FOOT_V = "참고(거래량 폭발 윗꼬리): 연구 vsw 안 본 기간 3,351건 승 54.0% 건당 +17.5 · 만든 기간 1,758건 +6.8 (같은 시각 무작위 대비 둘 다 +12.7) · vswc 안 본 2,167건 +19.1 · 2배·1,000·손절 고가+5%·익절 −15%·10일"
 FOOT_X = "참고(극단적 이탈): 손익 = 증거금 대비 %(2배·건당 위험 0.5%) · 백테스트 시험 기간 xdsA 15건 +0.48R · xdsC 38건 +0.29R · xdsA0 41건 +0.11R · xdsB 136건 −0.07R"
 KST = timezone(timedelta(hours=9))
 
@@ -62,22 +65,35 @@ def stats(rows: list[dict], since_ms: int, margin: float = 1000.0) -> dict:
             "sum_f": sum(p), "worst_f": min(p) if p else None}                                     # Fix 559: % 표시는 소수 둘째 자리
 
 
-def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: float, cum: str = "그림자 전환 뒤", unit: str = " USDT") -> list[str]:
-    """unit = 손익 뒤에 붙는 단위. 극단적 이탈 갈래는 margin=100·unit='%' 로 불러 roi_pct 를 그대로 % 로 보인다."""
+def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: float, cum: str = "그림자 전환 뒤", unit: str = " USDT",
+           brief: bool = False) -> list[str]:
+    """unit = 손익 뒤에 붙는 단위. 극단적 이탈 갈래는 margin=100·unit='%' 로 불러 roi_pct 를 그대로 % 로 보인다.
+    brief = 종목 줄 없이 건수만(Fix 560 거래량 폭발 윗꼬리 — 하루 약 10건이라 종목을 다 적으면 보고가 잘린다)."""
     lo = now_ms - DAY_MS
     closed = sorted((r for r in rows if r.get("status") == "CLOSED" and _in(r.get("closed_at"), lo, now_ms)), key=lambda r: int(r["closed_at"]))
     new = sorted((r for r in rows if _in(r.get("entry_ts"), lo, now_ms)), key=lambda r: int(r["entry_ts"]))
     opened = sorted((r for r in rows if r.get("status") == "OPEN"), key=lambda r: int(r.get("entry_ts") or 0))
     out = [f"■ {name}"]
+    if brief:
+        vs = [v for v in (_num(r.get("roi_pct")) for r in closed) if v is not None]
+        why: dict = {}
+        for r in closed:
+            why[r.get("exit_reason") or "-"] = why.get(r.get("exit_reason") or "-", 0) + 1
+        kinds = " · ".join(f"{k} {n}" for k, n in sorted(why.items()))
+        out.append(f"  어제 진입 {len(new)}건 · 닫힘 {len(closed)}건" + (f"({kinds}) 합 {_usdt(math.fsum(vs), margin):+,}{unit}" if closed else ""))
+        out.append(f"  보유 중 {len(opened)}건")
+        closed = new = opened = []
     for r in closed:
         v = _num(r.get("roi_pct"))
         amt = f"{v:+.2f}%" if unit == "%" and v is not None else f"{_usdt(v, margin):+,}{unit}" if v is not None else None
         out.append(f"  닫힘 {r.get('symbol')} · {r.get('exit_reason') or '-'} · " + (amt or "손익 미기록"))
     for r in new:
         out.append(f"  진입 {r.get('symbol')} · {_num(r.get('entry_price')) or 0:.6g} ({_kst(int(r['entry_ts']))})")
-    if not closed and not new:
+    if not closed and not new and not brief:
         out.append("  어제 변화 없음")
-    if opened:
+    if brief:
+        pass
+    elif opened:
         names = ", ".join(f"{r.get('symbol')} {max(0, (now_ms - int(r.get('entry_ts') or now_ms)) // H_MS)}시간" for r in opened[:OPEN_SHOW])
         more = f" 외 {len(opened) - OPEN_SHOW}건" if len(opened) > OPEN_SHOW else ""
         out.append(f"  보유 중 {len(opened)}건: {names}{more}")
@@ -99,7 +115,7 @@ def _block(name: str, rows: list[dict], now_ms: int, since_ms: int, margin: floa
 
 
 def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS, margin: float = 1000.0, regime: int | None = None) -> str:
-    """rows = pump_flip_trades 행 dict(시각은 ms int) · 1번·3번·bwk1·bwk0·xds* 외 mode 는 무시. 4,096자를 넘으면 줄을 잘라 「… 외 N줄」.
+    """rows = pump_flip_trades 행 dict(시각은 ms int) · 1번·3번·bwk1·bwk0·xds*·vsw* 외 mode 는 무시. 4,096자를 넘으면 줄을 잘라 「… 외 N줄」.
     regime = 오늘 비트코인 국면(-1·0·1, 모르면 None → 줄 생략)."""
     rows = rows or []
     head = [f"기간 {_kst(now_ms - DAY_MS)} ~ {_kst(now_ms)} KST"]          # 제목은 알림 제목(워커 TITLE)으로 붙는다
@@ -114,7 +130,10 @@ def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS
     body.append("── 극단적 이탈 SHORT (Fix 558) ──")
     for m, name in MODES_X.items():
         body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, 100.0, cum="시작 뒤", unit="%")
-    feet = [FOOT, FOOT_B, FOOT_X]
+    body.append("── 거래량 폭발 윗꼬리 SHORT (Fix 560) ──")
+    for m, name in MODES_V.items():
+        body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, margin, cum="시작 뒤", brief=True)
+    feet = [FOOT, FOOT_B, FOOT_X, FOOT_V]
     text = "\n".join(head + body + feet)
     if len(text) <= MAX_LEN:
         return text

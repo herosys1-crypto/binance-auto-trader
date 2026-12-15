@@ -15,7 +15,7 @@ from app.services import pump_flip_daily_report as R
 from app.workers import pump_flip_worker as W
 
 logger = logging.getLogger(__name__)
-TITLE = "🧪 그림자 하루 결과 — 급등 정점 1번·3번 · 비트코인 약세 SHORT · 극단적 이탈 SHORT (주문 없음)"
+TITLE = "🧪 그림자 하루 결과 — 급등 정점 1번·3번 · 비트코인 약세 · 극단적 이탈 · 거래량 폭발 윗꼬리 SHORT (주문 없음)"
 
 
 def _regime(now_ms: int) -> int | None:
@@ -63,6 +63,7 @@ def run_pump_flip_daily_report_once(now_ms: int | None = None) -> dict:
             q = select(Row).where(or_(
                 Row.mode.in_(tuple(R.MODES_B)),                                   # 비트코인 약세 SHORT = 처음부터 누적(행 수 적음)
                 Row.mode.in_(tuple(R.MODES_X)),                                   # 🧪 Fix 559 극단적 이탈 SHORT = 처음부터 누적
+                Row.mode.in_(tuple(R.MODES_V)),                                   # 🧪 Fix 560 거래량 폭발 윗꼬리 SHORT = 처음부터 누적
                 Row.mode.in_(tuple(R.MODES)) & or_(Row.status == "OPEN", Row.closed_at >= lo, Row.entry_ts >= min(since, now_ms - R.DAY_MS))))
             rows = [_row(x) for x in db.execute(q).scalars().all()]
             text = R.build_report(rows, now_ms, since, regime=_regime(now_ms))
