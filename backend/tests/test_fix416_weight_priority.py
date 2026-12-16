@@ -54,7 +54,9 @@ def test_constants_match_client_and_scheduler_job_names():
     assert P.SCAN_WEIGHT_BUDGET_PER_MIN == C.SCAN_WEIGHT_BUDGET_PER_MIN
     assert P.LOW_PRIORITY_SCAN_BUDGET_PER_MIN < C.SCAN_WEIGHT_BUDGET_PER_MIN
     import pathlib
-    src = (pathlib.Path(C.__file__).resolve().parents[2] / "workers" / "scheduler_runner.py").read_text(encoding="utf-8")
+    wk = pathlib.Path(C.__file__).resolve().parents[2] / "workers"
+    # Fix 562: kline_stream 는 스케줄러 잡이 아니라 별도 워커(market_kline_stream.py)의 호출자 이름
+    src = "".join((wk / f).read_text(encoding="utf-8") for f in ("scheduler_runner.py", "market_kline_stream.py"))
     missing = [n for n in P.LOW_PRIORITY_CALLERS if f'"{n}"' not in src and f"'{n}'" not in src]
     assert not missing, f"스케줄러 잡 이름과 다름(오타면 낮은 등급이 적용 안 됨): {missing}"
 

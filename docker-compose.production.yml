@@ -69,6 +69,16 @@ services:
     depends_on: !override
       - redis
 
+  # 📡 Fix 562 공용 봉 저장소 (웹소켓 · 주문 없음)
+  kline-stream:
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+    depends_on: !override
+      - redis
+
   redis:
     ports: !override
       - "127.0.0.1:6380:6379"

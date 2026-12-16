@@ -95,6 +95,20 @@ services:
     volumes:
       - .:/app
 
+  # 📡 Fix 562 (2026-12-16): 공용 봉 저장소 — 전 종목 1H·4H 마감 봉을 공개 웹소켓으로 받아 Redis kc:ws:* 에 저장 (주문·키 없음)
+  kline-stream:
+    build: .
+    container_name: binance-auto-trader-kline-stream
+    logging: *default-logging
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      - redis
+    command: ["python", "-m", "app.workers.market_kline_stream"]
+    volumes:
+      - .:/app
+
   prometheus:
     image: prom/prometheus:latest
     container_name: binance-auto-trader-prometheus

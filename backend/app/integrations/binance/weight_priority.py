@@ -18,6 +18,7 @@ LOW_PRIORITY_CALLERS = frozenset({         # Claude가 정함 — 주문을 절�
     "xds_short",                            # 🧪 Fix 558: 그림자 전용(주문 없음) — 4시간봉 마감 뒤 코인 훑기
     "vsw_short",                            # 🧪 Fix 560: 그림자 전용(주문 없음) — 4시간봉 마감 뒤 코인 훑기
     "vsh_short",                            # 🧪 Fix 561: 그림자 전용(주문 없음) — 매시 1시간봉 코인 훑기
+    "kline_stream",                         # 📡 Fix 562: 공용 봉 저장소 메우기(주문 없음) — 처음 채우기·재연결 뒤 빈 곳만
 })
 
 
