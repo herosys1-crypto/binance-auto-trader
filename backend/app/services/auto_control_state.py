@@ -199,7 +199,8 @@ def build(db: Any) -> dict:
         from app.workers.pump_flip_i4_live_worker import board_line as _i4_board
         _i4_line = _i4_board(get_redis_client().get("pumpflipi4:last"))
         _g1_line = _i4_board(get_redis_client().get("pumpflip:order_last"))          # 🥇 Fix 547 1번 실주문 준비·실적
-        _watch_line = " · ".join(x for x in (_g1_line, _watch_line) if x) or None
+        _n_line = _i4_board(get_redis_client().get("pumpflip:now_last"))             # ⚡ Fix 565 1번 바로 진입 갈래
+        _watch_line = " · ".join(x for x in (("바로 진입 " + _n_line) if _n_line else None, ("지표 확인 " + _g1_line) if _g1_line else None, _watch_line) if x) or None
     except Exception:  # noqa: BLE001 — 화면이 죽지 않게
         _i4_line = None
     for p in ps:

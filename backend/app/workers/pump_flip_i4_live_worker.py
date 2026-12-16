@@ -19,11 +19,12 @@ from app.core.database import SessionLocal
 from app.workers import pump_flip_worker as W
 
 logger = logging.getLogger(__name__)
-ROW_MODES = {"pumpflip": "cfm4hg2", "pumpflipi4": "cfm4hh2"}      # Fix 548
+ROW_MODES = {"pumpflip": "cfm4hg2", "pumpflipi4": "cfm4hh2", "pumpflipnow": "shadow"}      # Fix 548 · Fix 565 바로 진입 = 1차 그림자 행
+NOW = "pumpflipnow"             # ⚡ Fix 565 1번 바로 진입 갈래 이름(표식·상태 키용 — 가족 키는 pumpflip 그대로)
 FRESH_MS = 30 * 60_000          # Claude가 정함 — 진입 시각(1시간봉 시가)에서 이만큼 지나면 쫓지 않는다
 DONE_TTL = 11 * 86_400           # 확인을 기다리는 가장 긴 설정(240시간 = 10일)보다 길게
-LAST_KEYS = {"pumpflip": "pumpflip:order_last", "pumpflipi4": "pumpflipi4:last"}      # pumpflip:last 는 4H 감시 워커 것
-TITLES = {"pumpflip": "🥇 급등 정점 1번 (실주문)", "pumpflipi4": "🎯 급등 정점 3번 (실주문)"}
+LAST_KEYS = {"pumpflip": "pumpflip:order_last", "pumpflipi4": "pumpflipi4:last", NOW: "pumpflip:now_last"}      # pumpflip:last 는 4H 감시 워커 것
+TITLES = {"pumpflip": "🥇 급등 정점 1번 (실주문 · 지표 확인 뒤)", "pumpflipi4": "🎯 급등 정점 3번 (실주문)", NOW: "⚡ 급등 정점 1번 (실주문 · 바로 진입)"}
 REVIEW_N, REVIEW_WIN = 20, 90.0  # 사장님 12/14 「성율이 90% 이상이면」 (전에는 88)
 
 
@@ -71,19 +72,22 @@ def _order(db, bc, PL, sym: str, ev: dict, fam) -> tuple[bool, str]:
 
 
 def run_pump_flip_i4_live_once() -> dict:
-    """1번 → 3번 차례로 {가족: 결과}. 한 가족의 실패가 다른 가족을 막지 않는다."""
+    """1번 바로 진입 → 1번 지표 확인 → 3번 차례로 {갈래: 결과}. 한 갈래의 실패가 다른 갈래를 막지 않는다.
+    ⚡ Fix 565: 바로 진입이 먼저 — 같은 신호(종목+신호 시각)는 산 표식(pumpflipi4:done)을 먼저 남긴 쪽만 산다."""
     from app.services import pump_flip_live as PL
     out = {}
-    for fam in (PL.FAM_4H, PL.FAM_I4):
+    for name, fam in ((NOW, PL.FAM_4HN), (PL.FAM_4H.key, PL.FAM_4H), (PL.FAM_I4.key, PL.FAM_I4)):
         try:
-            out[fam.key] = run_family(fam)
+            out[name] = run_family(fam, name)
         except Exception as e:                                              # noqa: BLE001
             logger.error("[%s] 실주문 회차 실패", fam.fix, exc_info=True)
-            out[fam.key] = {"error": type(e).__name__}
+            out[name] = {"error": type(e).__name__}
     return out
 
 
-def run_family(fam) -> dict:
+def run_family(fam, name: str | None = None) -> dict:
+    """name = 갈래 이름(없으면 가족 키) — 그림자 행 종류·시도 표식·상태 키·알림 제목을 가른다(같은 가족 키를 쓰는 바로 진입 갈래 때문)."""
+    name = name or fam.key
     from sqlalchemy import select
     from app.core.redis_client import get_redis_client
     from app.models.pump_flip_trade import PumpFlipTrade as Row
@@ -103,17 +107,29 @@ def run_family(fam) -> dict:
             from app.integrations.binance.client import BinanceClient, get_ip_ban_remaining_sec
             now = W._now_ms()
             rows = [] if get_ip_ban_remaining_sec() > 0 else db.execute(select(Row).where(
-                Row.mode == ROW_MODES[fam.key], Row.side == "SHORT", Row.status == "OPEN",
+                Row.mode == ROW_MODES[name], Row.side == "SHORT", Row.status == "OPEN",
                 Row.opened_at >= W._dt(now) - timedelta(milliseconds=FRESH_MS)).order_by(Row.entry_ts, Row.id)).scalars().all()
             todo = [(x.symbol, {"type": "open", "side": "SHORT", "price": float(x.entry_price), "sl": float(x.sl_price), "tp": float(x.tp_price),
                                       "t": int(x.entry_ts), "sig_t": int(x.signal_ts)}) for x in rows if 0 <= now - int(x.entry_ts) <= FRESH_MS]
             bc = BinanceClient(api_key="", api_secret="", is_testnet=False) if todo else None      # 현재가만 — 키 없음
             for sym, ev in todo:
                 bought = f"pumpflipi4:done:{sym}:{ev['sig_t']}"              # 산 표식 — 두 가족 공용(Fix 544 부터 같은 이름이라 배포 전에 산 신호도 막는다)
+                tried, own_try = f"pumpflipi4:try:{name}:{sym}:{ev['sig_t']}", False
                 try:
-                    if not r.set(f"pumpflipi4:try:{fam.key}:{sym}:{ev['sig_t']}", "1", nx=True, ex=DONE_TTL) or not r.set(bought, fam.key, nx=True, ex=DONE_TTL):
+                    if r.get(bought):
+                        continue                                            # Fix 565(Gemini): 이미 다른 갈래가 산(또는 사는 중인) 신호 — 시도 표식을 건드리지 않고 넘어간다
+                    if not r.set(tried, "1", nx=True, ex=DONE_TTL):
+                        continue                                            # 이 갈래는 이 신호를 이미 시도했다
+                    own_try = True
+                    if not r.set(bought, name, nx=True, ex=DONE_TTL):
+                        r.delete(tried)                                     # Fix 565(Codex): 다른 갈래가 쥐고 있어 시도도 못 함 — 그 갈래가 거절해 풀리면 다음 회차에 다시 본다
                         continue
                 except Exception as e:                                      # noqa: BLE001 — 표식을 못 남기면 두 번 살 수 있다
+                    if own_try:                                             # 산 표식 오류 = 주문 시작 안 함 → 이 갈래 시도 표식도 지워 다음 회차에 다시 본다(산 표식이 실제로 남았으면 그때 NX 가 막는다)
+                        try:
+                            r.delete(tried)
+                        except Exception:                                   # noqa: BLE001
+                            pass
                     stat["refused"] += 1
                     lines.append(f"💰 실주문 {sym} SHORT — 안 함: 중복 방지 표식 실패({type(e).__name__})")
                     continue
@@ -131,12 +147,12 @@ def run_family(fam) -> dict:
         if lines:
             try:
                 from app.services.notification_service import NotificationService
-                NotificationService(db).send_system_alert(title=TITLES[fam.key], body="\n".join(lines + [record_text(stat["record"])]))
+                NotificationService(db).send_system_alert(title=TITLES[name], body="\n".join(lines + [record_text(stat["record"])]))
                 db.commit()
             except Exception as e:                                          # noqa: BLE001
                 logger.warning("[%s] 텔레그램 실패: %s", fam.fix, type(e).__name__)
     try:
-        r.setex(LAST_KEYS[fam.key], DONE_TTL, json.dumps({"at": W._now_ms(), **stat}))
+        r.setex(LAST_KEYS[name], DONE_TTL, json.dumps({"at": W._now_ms(), **stat}))
     except Exception:                                                       # noqa: BLE001
         pass
     return stat

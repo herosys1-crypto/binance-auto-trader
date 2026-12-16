@@ -34,6 +34,11 @@
   둘 다 켤 수 있다(사장님 「나는 둘다 켜야 하는데」): 3번 신호는 1번 신호에 거의 다 들어 있어 **같은 신호는 한 번만** 산다 — 1번이 먼저, 1번이 안 산(거절된) 신호만 3번이 산다.
      (같은 계좌·같은 종목 SHORT 은 거래소에서 포지션 하나로 합쳐져 두 인스턴스가 나눠 들 수 없다.)
   자동 멈춤 = 켠 뒤(또는 마지막으로 푼 뒤)부터의 누적 실현 손실이 pumpflipi4_loss_breaker_usdt 를 넘으면 새 진입 중단(7일 창 아님 — family_loss_breaker.CUMULATIVE).
+  ⚡ Fix 565 (2026-12-16 사장님 「신호 즉시 진입 방식으로 되돌리는 개발 진행해줘 … 지금의 로직도 같이 운영해줘 먼저 진입하는 쪽으로」):
+     1번에 「바로 진입」 갈래(FAM_4HN)를 되살린다 = 12/02~12/12 실주문(+677.8)과 같은 방식 — 1차 그림자 SHORT 행(mode=shadow, 4H 마감 진입) 그대로 ·
+     2배 · TP1 ROI 25% 부터 25%씩 사다리 · 손절 = 판정 손절가(ROI = 가격폭 × 2) · 확장 없음 · SHORT 만(그때 실적 전부 SHORT · LONG 은 0건 — Claude가 정함).
+     1번 설정(모드·증거금·손실 한도·동시 상한·하루 최대)을 지금 방식(cfm4hg2)과 같이 쓴다 = 「1번」 한 가족. 같은 신호는 먼저 조건이 맞은 쪽만 산다
+     (바로 진입이 늘 먼저 — 바로 진입이 주문 없이 거절되면 지금 방식이 나중에 살 수 있다). 끄기 = pumpflip_now_enabled 0 (지금 방식만 남음).
 """
 from __future__ import annotations
 
@@ -88,6 +93,7 @@ class LiveFam:
     sl_pct_max: float = 50.0     # 손절 가격폭 상한(미만) — 2배는 50, 1배는 강제청산(≈+95%) 앞까지
     s_extend: str | None = None  # 포지션 확장 크기(첫 증거금의 %) 칸 — 있으면 확장하는 가족(Fix 548)
     needs_rows: bool = False     # 확인 진입 그림자 행을 주문하는 가족(Fix 547) — 그림자가 꺼져 있으면 준비 안 됨
+    s_enable: str | None = None  # Fix 565: 같은 가족 설정을 쓰는 갈래의 켬/끔 칸(없음·1 = 켬 · 0 = 끔)
 
 
 FAM_4H = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, "pump_flipg2", "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "SHORT",
@@ -100,7 +106,11 @@ FAM_4HX = LiveFam("pumpflip4hx", "pumpflip4hx", "auto_pumpflip4hx", "pump_flip4h
 FAM_I4 = LiveFam("pumpflipi4", "pumpflipi4", "auto_pumpflipi4", "pump_flipi4x", "PUMPFLIPI4", "pumpflipi4_mode",
                  "pumpflipi4_margin_usdt", "pumpflipi4_max_concurrent", "pumpflipi4_loss_breaker_usdt", None,
                  "SHORT", "PUMPFLIPI4_START_FAILED", "Fix548", sl_roi_max=80.0, needs_rows=True, s_extend="pumpflipi4_extend_part_pct")
-LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX, FAM_I4)}
+S_NOW = "pumpflip_now_enabled"
+# ⚡ Fix 565 1번 바로 진입 — 가족 키·표식·출처·설정은 FAM_4H 와 같다(같은 「1번」) · 유형만 옛 바로 진입(pump_flip)으로 구별(실적·확장 없음)
+FAM_4HN = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, STYPE, "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "SHORT",
+                  "PUMPFLIP_START_FAILED", "Fix565", s_enable=S_NOW)
+LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX, FAM_I4)}      # 키당 하나 — FAM_4HN 은 FAM_4H 와 같은 키라 넣지 않는다(설정·출처가 같다)
 LIVE_SIGNALS = frozenset(f.signal for f in LIVE_FAMS.values())
 LIVE_ORIGINS = frozenset(f.origin for f in LIVE_FAMS.values())
 
@@ -204,6 +214,8 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     S_EXT_ROI: (f"{EXT_ROI:g}", "확장하는 손실 ROI% (1번·3번 공용 · 첫 익절 전에 한 번만) — 새 진입부터", "사장님 12/14 「-58%정도에」"),
     S_EXT_MAX: (f"{EXT_MAX_ROI:g}", "이 손실 ROI% 를 넘었으면 확장하지 않고 손절 (1번·3번 공용) — 급등으로 손절선을 건너뛰었을 때의 한계", "Claude가 정함"),
     FAM_I4.s_maxc: (str(MAXC_DEFAULT), "이 가족 동시 실주문 종목 수 상한", "Claude가 정함 — 24개월 재생 실제 최대 동시 3"),
+    S_NOW: ("1", "1번 바로 진입 갈래 1 = 켬 · 0 = 끔 (1번 모드·증거금·손실 한도는 지금 방식과 같이 씀 · 같은 신호는 먼저 조건이 맞은 쪽만)",
+            "사장님 12/16 「신호 즉시 진입 방식으로 되돌리는 … 지금의 로직도 같이 운영해줘 먼저 진입하는 쪽으로」"),
     S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 1번·3번·4hx 새 인스턴스에만",
             "기본 25 = 지금 그대로 · 후보 35(사장님 12/09 「차후에 진행여부를 정하자」)"),
     S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 1번·3번·4hx 새 인스턴스에만",
@@ -249,6 +261,8 @@ def live_params(db, fam: LiveFam = FAM_4H) -> dict:
         why.append(f"{fam.s_loss} 없음")
     if fam.needs_rows and (_s(db, S_CONFIRM) or "shadow").lower() in ("off", "0", "false"):
         why.append(f"확인 진입 그림자({S_CONFIRM})가 꺼져 있음 — 주문할 신호가 없다")
+    if fam.s_enable and (_s(db, fam.s_enable) or "1").strip().lower() in ("0", "off", "false", "no"):
+        why.append(f"{fam.s_enable} 0 — 이 갈래만 끔")
     p["ok"], p["why"] = not why, " · ".join(why)
     return p
 

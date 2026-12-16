@@ -119,3 +119,77 @@ def test_k4_once_per_signal(entries, runs, stock):
     assert len(syms) == len(set(syms)) and all(0 <= age <= LW.FRESH_MS for _, age in got)
     for i, m in enumerate(entries):
         assert (f"S{i}" in syms) == (i not in stock and any(0 <= r - m <= 30 for r in runs))
+
+
+SIG = st.tuples(st.sets(st.sampled_from(["shadow", "cfm4hg2", "cfm4hh2"]), min_size=1), st.integers(0, 60), st.integers(0, 60),
+                st.sets(st.sampled_from(["pump_flip", "pump_flipg2", "pump_flipi4x"])))
+
+
+@given(st.lists(SIG, min_size=1, max_size=4), st.lists(st.integers(0, 130), min_size=1, max_size=8), st.sets(st.integers(0, 30), max_size=8))
+def test_k5_now_and_confirm_buy_each_signal_once(sigs, runs, redis_fail):
+    """⚡ Fix 565: 바로 진입(1차 행)·지표 확인(cfm4hg2)·3번(cfm4hh2)이 어떤 순서·시각·거절로 와도
+    ① 한 신호는 많아야 한 번 산다 ② 한 갈래는 한 신호를 많아야 한 번 시도한다 ③ 산 뒤엔 다른 갈래가 시도하지 않는다
+    ④ 바로 진입 행이 있고 바로 진입이 거절되지 않았고 시각이 맞았다면 산 쪽은 바로 진입이다(같은 회차에선 늘 먼저 돈다).
+    redis_fail = 산 표식 쓰기 몇 번째 호출이 Redis 오류인지(무작위) — 오류가 나도 ①②③ 은 그대로, ④ 는 오류 없는 경우만."""
+    from sqlalchemy import BigInteger, create_engine
+    from sqlalchemy.ext.compiler import compiles
+    from sqlalchemy.orm import Session
+    from app.models.pump_flip_trade import PumpFlipTrade as Row
+    from app.workers import pump_flip_i4_live_worker as LW
+    from app.workers import pump_flip_worker as W
+    import app.integrations.binance.client as B
+    import app.services.notification_service as N
+    from tests.test_fix506_507_pump_flip_watch_retry import FakeRedis
+    compiles(BigInteger, "sqlite")(lambda t, c, **kw: "INTEGER")
+    eng = create_engine("sqlite+pysqlite:///:memory:", future=True); Row.__table__.create(eng)
+    t0, red, tried, bought, now = 1_790_000_000_000, FakeRedis(), [], [], [0]
+    with Session(eng) as db:
+        for i, (modes, m_now, m_cf, _) in enumerate(sigs):
+            for mode in modes:
+                t = t0 + (m_now if mode == "shadow" else m_now + m_cf) * 60_000      # 확인 진입은 바로 진입보다 늦거나 같다
+                db.add(Row(mode=mode, symbol=f"S{i}", side="SHORT", signal_ts=t0 - i, entry_ts=t, entry_price=Decimal(100), sl_price=Decimal(120),
+                           tp_price=Decimal("87.5"), status="OPEN", opened_at=W._dt(t)))
+        db.commit()
+    refuse = {f"S{i}": r for i, (_, _, _, r) in enumerate(sigs)}
+
+    def op(db, sym, ev, p, fam=None, **k):
+        tried.append((sym, fam.stype, now[0]))
+        if fam.stype in refuse[sym]:
+            return False, "거절"
+        bought.append((sym, fam.stype))
+        return True, "#1"
+    real_set, calls = red.set, [0]
+
+    def flaky(k, *a, **kw):
+        if k.startswith("pumpflipi4:done:"):
+            calls[0] += 1
+            if calls[0] in redis_fail:
+                raise ConnectionError("redis")
+        return real_set(k, *a, **kw)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(red, "set", flaky)
+        mp.setattr(LW, "SessionLocal", lambda: Session(eng)); mp.setattr(W, "_now_ms", lambda: now[0]); mp.setattr(W, "_last_price", lambda b, s: 100.0)
+        mp.setattr(B, "get_ip_ban_remaining_sec", lambda: 0); mp.setattr(B, "BinanceClient", lambda **k: None)
+        mp.setattr("app.core.redis_client.get_redis_client", lambda: red); mp.setattr(LW, "record", lambda db, fam=None: {"n": 0, "wins": 0, "sum": 0.0})
+        mp.setattr(N, "NotificationService", lambda db: type("S", (), {"send_system_alert": lambda self, **k: None})())
+        mp.setattr(L, "live_params", lambda db, fam=None: {"ok": True, "why": ""})
+        mp.setattr(L, "open_live", op)
+        mp.setattr(L, "confirmed_coin", lambda db, sym: (True, ""))
+        for m in sorted(runs):
+            now[0] = t0 + m * 60_000
+            LW.run_pump_flip_i4_live_once()
+    syms = [s for s, _ in bought]
+    assert len(syms) == len(set(syms))                                                       # ①
+    if not redis_fail:                                     # ⑤ 남은 시도 표식 = 실제로 주문을 시도한 (갈래, 종목) 그대로 — 산 신호를 다른 갈래가 헛돌며 건드리지 않는다
+        br = {"pump_flip": "pumpflipnow", "pump_flipg2": "pumpflip", "pump_flipi4x": "pumpflipi4"}
+        marks = {(k.split(":")[2], k.split(":")[3]) for k in red.d if k.startswith("pumpflipi4:try:")}
+        assert marks == {(br[f], x) for x, f, _ in tried}
+    pairs = [(s, f) for s, f, _ in tried]
+    assert len(pairs) == len(set(pairs))                                                     # ②
+    for s, f in bought:                                                                      # ③
+        t_buy = next(t for x, g, t in tried if (x, g) == (s, f))
+        assert not [1 for x, g, t in tried if x == s and g != f and t > t_buy]
+    for i, (modes, m_now, _, rf) in enumerate(sigs):                                         # ④
+        s = f"S{i}"
+        if not redis_fail and "shadow" in modes and "pump_flip" not in rf and any(0 <= r - m_now <= 30 for r in runs):
+            assert (s, "pump_flip") in bought

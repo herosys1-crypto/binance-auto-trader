@@ -118,7 +118,7 @@ def test_refused_by_first_can_be_bought_by_third_once(env, settings, monkeypatch
 def test_one_family_failure_does_not_block_the_other(env, settings, monkeypatch):  # noqa: F811
     settings.update(READY); env["row"]("B")
     real = LW.run_family
-    monkeypatch.setattr(LW, "run_family", lambda fam: (_ for _ in ()).throw(RuntimeError("x")) if fam is F else real(fam))
+    monkeypatch.setattr(LW, "run_family", lambda fam, name=None: (_ for _ in ()).throw(RuntimeError("x")) if fam is F else real(fam, name))   # Fix 565: 갈래 이름 인자
     z = LW.run_pump_flip_i4_live_once()
     assert z["pumpflip"] == {"error": "RuntimeError"} and z["pumpflipi4"]["opened"] == 1
 

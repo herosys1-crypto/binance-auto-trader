@@ -17,7 +17,7 @@ def test_arms_and_live_rows_match():
     assert {a: (C.IND_ARMS[a], C.ARMS[a], p.exits(a), p.ext(a)) for a in sorted(C.EXT_ARMS)} == {
         "g2": (2, None, (0.125, 0.30), (58.0, 0.5, 60.0)), "g3": (1, None, (0.25, 0.60), (58.0, 0.5, 60.0)),
         "h2": (2, 0.03, (0.125, 0.30), (58.0, 0.5, 60.0)), "h3": (1, 0.03, (0.25, 0.60), (58.0, 0.5, 60.0))}
-    assert LW.ROW_MODES == {"pumpflip": "cfm4hg2", "pumpflipi4": "cfm4hh2"} and all(p.ext(a) is None for a in C.ARMS if a not in C.EXT_ARMS)
+    assert LW.ROW_MODES == {"pumpflip": "cfm4hg2", "pumpflipi4": "cfm4hh2", "pumpflipnow": "shadow"} and all(p.ext(a) is None for a in C.ARMS if a not in C.EXT_ARMS)
     assert C.Params.from_raw('{"x_sl":0.5,"x_at":0.6}').ext("g2") is None                      # 손절보다 먼 확장 = 확장 없음
     for m in list(C.ARMS):
         assert len("cfm4x" + m) <= 8 and (m == "00" or m in CW.ARM_NAMES)
