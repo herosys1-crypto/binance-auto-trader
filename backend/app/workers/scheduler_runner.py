@@ -1185,6 +1185,25 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="12", timezone="UTC"),
         id="vsh_short", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🔎 Fix 564 (2026-12-16 사장님 「3단계 개발 진행해줘」): 종목 감시 누락 감사 — 공용 봉 저장소로 1번을 전 종목 판정해 1번 기록과 대조(주문·요청 없음).
+    #   실시간 = 4시간봉 마감 뒤 :35 UTC · 하루 감사 = 00:10 UTC(어제). 끄기 = scan_audit_mode = off.
+    def _scan_realtime():
+        from app.workers.scan_coverage_worker import run_scan_realtime_once
+        run_scan_realtime_once()
+    scheduler.add_job(
+        guarded_job("scan_realtime", 600, _scan_realtime),
+        trigger=CronTrigger(hour="0,4,8,12,16,20", minute="35", timezone="UTC"),
+        id="scan_realtime", replace_existing=True, max_instances=1, coalesce=True,
+    )
+
+    def _scan_audit():
+        from app.workers.scan_coverage_worker import run_scan_audit_once
+        run_scan_audit_once()
+    scheduler.add_job(
+        guarded_job("scan_audit", 900, _scan_audit),
+        trigger=CronTrigger(hour=0, minute=10, timezone="UTC"),
+        id="scan_audit", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=1800,
+    )
     # 🧪 Fix 551 (2026-12-15 사장님 「1번 3번 그림자 결과 매일 알려줘」): 1번·3번 그림자 하루 결과 텔레그램 — 읽기·알림만.
     #   매일 KST 09:20. 끄기 = pumpflip_shadow_report = 0.
     def _pump_flip_daily_report():

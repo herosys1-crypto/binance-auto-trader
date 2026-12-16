@@ -68,6 +68,13 @@ def run_pump_flip_daily_report_once(now_ms: int | None = None) -> dict:
                 Row.mode.in_(tuple(R.MODES)) & or_(Row.status == "OPEN", Row.closed_at >= lo, Row.entry_ts >= min(since, now_ms - R.DAY_MS))))
             rows = [_row(x) for x in db.execute(q).scalars().all()]
             text = R.build_report(rows, now_ms, since, regime=_regime(now_ms))
+            try:                                                                  # 🔎 Fix 564: 어제 감시 누락 감사 한 줄을 맨 위에
+                from app.workers.scan_coverage_worker import audit_line
+                ln = audit_line(now_ms)
+                if ln:
+                    text = (ln + "\n" + text)[:4096]
+            except Exception:  # noqa: BLE001 — 감사 줄이 보고를 막지 않게
+                pass
             from app.services.notification_service import NotificationService
             NotificationService(db).send_system_alert(title=TITLE, body=text)
             logger.info("[Fix551·553] 그림자 하루 보고 보냄 · 행 %d", len(rows))
