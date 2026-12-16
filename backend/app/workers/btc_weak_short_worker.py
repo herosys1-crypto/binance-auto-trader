@@ -20,6 +20,7 @@ from decimal import Decimal
 from app.core.database import SessionLocal
 from app.services import btc_weak_short as B
 from app.workers import pump_flip_worker as W
+from app.services import scan_bars as SB
 
 logger = logging.getLogger(__name__)
 LOUD = "bwk1"            # 알림은 후보 갈래만
@@ -135,46 +136,52 @@ def _scan(db, bc, fetch, now: int, p: B.Params, stat: dict, lines: list[str]) ->
     drop = non_coin_symbols(db, syms)
     syms = [s for s in syms if s not in drop]
     stat["universe"] = len(syms)
-    for sym in syms:
-        if get_ip_ban_remaining_sec() > 0:
-            stat["skipped"] = "ip_ban_mid"
-            break
-        try:
-            done, live = _bars(fetch(sym, "4h", LIMIT_4H, None), B.H4, now)
-        except W.Banned:
-            raise
-        except Exception as e:                                       # noqa: BLE001 — 거버너 거절(429) 등 = 이 종목만 건너뜀(:49 에 다시 본다)
-            stat["failed"] += 1
-            logger.debug("[Fix552] %s 4시간봉 실패: %s", sym, type(e).__name__)
-            time.sleep(PACE_S)
-            continue
-        time.sleep(PACE_S)
-        if not done or not _contig(done, B.H4):
-            continue
-        sig = done[-1]
-        entry_ts = sig["t"] + B.H4
-        if live is None or live["t"] != entry_ts or now - entry_ts >= B.H4:
-            continue
-        fire = B.coin_fire(done, p)
-        for mode, on in fire.items():
-            if not on:
-                continue
-            stat["sig"][mode] += 1
-            if _taken(db, mode, sym, entry_ts):
-                continue
-            px = live["o"]
-            db.add(Row(mode=mode, symbol=sym, side="SHORT", signal_ts=sig["t"], entry_ts=entry_ts, entry_price=Decimal(str(px)),
-                       sl_price=Decimal(str(round(px * (1 + p.sl), 10))), tp_price=Decimal(str(round(px * (1 - p.tp), 10))),
-                       status="OPEN", opened_at=W._dt(entry_ts)))
+    src = SB.Source.from_db(db, fetch, now, "btcweak")       # Fix 563 — 공용 봉 저장소 먼저, 모자라면 REST
+    src.pick(syms)
+    try:
+        for sym in syms:
+            if get_ip_ban_remaining_sec() > 0:
+                stat["skipped"] = "ip_ban_mid"
+                break
             try:
-                db.commit()
-            except Exception as e:                                   # noqa: BLE001 — 같은 행이 이미 있음(동시 실행) 등
-                db.rollback()
-                logger.warning("[Fix552] %s %s 기록 실패: %s", mode, sym, type(e).__name__)
+                done, live, used = src.window(sym, "4h", LIMIT_4H, fires=lambda d: any(B.coin_fire(d, p).values()))
+            except W.Banned:
+                raise
+            except Exception as e:                                       # noqa: BLE001 — 거버너 거절(429) 등 = 이 종목만 건너뜀(:49 에 다시 본다)
+                stat["failed"] += 1
+                logger.debug("[Fix552] %s 4시간봉 실패: %s", sym, type(e).__name__)
+                time.sleep(PACE_S)
                 continue
-            stat["opened"] += 1
-            if mode == LOUD:
-                lines.append(f"🔴 SHORT {sym} {px:.6g} (손절 {px * (1 + p.sl):.6g} · 익절 {px * (1 - p.tp):.6g} · 최장 {B.DAYS}일)")
+            if used:                                                     # 저장소만 읽었으면 쉬지 않는다
+                time.sleep(PACE_S)
+            if not done or not _contig(done, B.H4):
+                continue
+            sig = done[-1]
+            entry_ts = sig["t"] + B.H4
+            if live is None or live["t"] != entry_ts or now - entry_ts >= B.H4:
+                continue
+            fire = B.coin_fire(done, p)
+            for mode, on in fire.items():
+                if not on:
+                    continue
+                stat["sig"][mode] += 1
+                if _taken(db, mode, sym, entry_ts):
+                    continue
+                px = live["o"]
+                db.add(Row(mode=mode, symbol=sym, side="SHORT", signal_ts=sig["t"], entry_ts=entry_ts, entry_price=Decimal(str(px)),
+                           sl_price=Decimal(str(round(px * (1 + p.sl), 10))), tp_price=Decimal(str(round(px * (1 - p.tp), 10))),
+                           status="OPEN", opened_at=W._dt(entry_ts)))
+                try:
+                    db.commit()
+                except Exception as e:                                   # noqa: BLE001 — 같은 행이 이미 있음(동시 실행) 등
+                    db.rollback()
+                    logger.warning("[Fix552] %s %s 기록 실패: %s", mode, sym, type(e).__name__)
+                    continue
+                stat["opened"] += 1
+                if mode == LOUD:
+                    lines.append(f"🔴 SHORT {sym} {px:.6g} (손절 {px * (1 + p.sl):.6g} · 익절 {px * (1 - p.tp):.6g} · 최장 {B.DAYS}일)")
+    finally:
+        stat["src"] = src.flush()
 
 
 def run_btc_weak_short_once(now_ms: int | None = None) -> dict:

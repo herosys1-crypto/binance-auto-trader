@@ -19,6 +19,7 @@ from app.core.database import SessionLocal
 from app.services import vsw as V
 from app.workers import btc_weak_short_worker as BW
 from app.workers import pump_flip_worker as W
+from app.services import scan_bars as SB
 
 logger = logging.getLogger(__name__)
 PACE_S = 0.25            # 종목 사이 쉼(초) — Claude가 정함 · 4시간봉 300개 = 무게 2
@@ -90,32 +91,38 @@ def _scan(db, bc, fetch, now: int, stat: dict, lines: list[str]) -> None:
     drop = non_coin_symbols(db, syms)
     syms = [s for s in syms if s not in drop]
     stat["universe"] = len(syms)
-    for sym in syms:
-        if get_ip_ban_remaining_sec() > 0:
-            stat["skipped"] = "ip_ban_mid"
-            break
-        try:
-            done, live = BW._bars(fetch(sym, "4h", LIMIT_4H, None), V.H4, now)
-        except W.Banned:
-            raise
-        except Exception as e:                                       # noqa: BLE001 — 거버너 거절(429) 등 = 이 종목만(:59 에 다시 본다)
-            stat["failed"] += 1
-            logger.debug("[Fix560] %s 4시간봉 실패: %s", sym, type(e).__name__)
-            time.sleep(PACE_S)
-            continue
-        time.sleep(PACE_S)
-        done = done[-WINDOW_4H:]
-        if not done or not BW._contig(done, V.H4):
-            continue
-        entry_ts = done[-1]["t"] + V.H4
-        if live is None or live["t"] != entry_ts or now - entry_ts >= V.H4:
-            continue
-        try:
-            _one(db, Row, sym, done, live, entry_ts, stat, lines)
-        except Exception as e:                                       # noqa: BLE001 — 이 종목만
-            db.rollback()
-            stat["failed"] += 1
-            logger.warning("[Fix560] %s 처리 실패: %s", sym, type(e).__name__)
+    src = SB.Source.from_db(db, fetch, now, "vsw")       # Fix 563 — 공용 봉 저장소 먼저, 모자라면 REST
+    src.pick(syms)
+    try:
+        for sym in syms:
+            if get_ip_ban_remaining_sec() > 0:
+                stat["skipped"] = "ip_ban_mid"
+                break
+            try:
+                done, live, used = src.window(sym, "4h", LIMIT_4H, fires=lambda d: bool(V.last_bar_signals(d[-WINDOW_4H:])))
+            except W.Banned:
+                raise
+            except Exception as e:                                       # noqa: BLE001 — 거버너 거절(429) 등 = 이 종목만(:59 에 다시 본다)
+                stat["failed"] += 1
+                logger.debug("[Fix560] %s 4시간봉 실패: %s", sym, type(e).__name__)
+                time.sleep(PACE_S)
+                continue
+            if used:                                                     # 저장소만 읽었으면 쉬지 않는다
+                time.sleep(PACE_S)
+            done = done[-WINDOW_4H:]
+            if not done or not BW._contig(done, V.H4):
+                continue
+            entry_ts = done[-1]["t"] + V.H4
+            if live is None or live["t"] != entry_ts or now - entry_ts >= V.H4:
+                continue
+            try:
+                _one(db, Row, sym, done, live, entry_ts, stat, lines)
+            except Exception as e:                                       # noqa: BLE001 — 이 종목만
+                db.rollback()
+                stat["failed"] += 1
+                logger.warning("[Fix560] %s 처리 실패: %s", sym, type(e).__name__)
+    finally:
+        stat["src"] = src.flush()
 
 
 def _one(db, Row, sym: str, done: list[dict], live: dict, entry_ts: int, stat: dict, lines: list[str]) -> None:
