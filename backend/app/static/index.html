@@ -2675,15 +2675,23 @@
           <span class="text-slate-400">시작가 자동:</span>
           <button onclick="fillStartPrice('current')" class="btn-ghost btn" style="padding:3px 8px; font-size:11px" title="현재가 그대로!">💲 현재가</button>
           <span class="text-slate-700">|</span>
-          <!-- 🌟 2026-06-19 사장님 요청: -% 3개 (= SHORT 진입 후보!) -->
+          <!-- 2026-12-17 사장님 「-0.1 -0.5 -10 -20 -30 -40 -50 과 -0.1 -0.5 +10 +20 +30 +40 +50」 (SHORT 후보) -->
           <button onclick="fillStartPrice('-0.1')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#7f1d1d40" title="현재가 -0.1%">-0.1%</button>
-          <button onclick="fillStartPrice('-5')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#7f1d1d40" title="현재가 -5%">-5%</button>
+          <button onclick="fillStartPrice('-0.5')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#7f1d1d40" title="현재가 -0.5%">-0.5%</button>
           <button onclick="fillStartPrice('-10')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#7f1d1d40" title="현재가 -10%">-10%</button>
+          <button onclick="fillStartPrice('-20')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#7f1d1d40" title="현재가 -20%">-20%</button>
+          <button onclick="fillStartPrice('-30')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#7f1d1d40" title="현재가 -30%">-30%</button>
+          <button onclick="fillStartPrice('-40')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#7f1d1d40" title="현재가 -40%">-40%</button>
+          <button onclick="fillStartPrice('-50')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#7f1d1d40" title="현재가 -50%">-50%</button>
           <span class="text-slate-700">|</span>
-          <!-- 🌟 2026-06-19 사장님 요청: +% 3개 (= LONG 진입 후보!) -->
+          <!-- 같은 지시 · LONG 후보 (+0.1 +0.5 = 앞 두 칸의 + 쪽으로 읽음) -->
           <button onclick="fillStartPrice('+0.1')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#14532d40" title="현재가 +0.1%">+0.1%</button>
-          <button onclick="fillStartPrice('+5')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#14532d40" title="현재가 +5%">+5%</button>
+          <button onclick="fillStartPrice('+0.5')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#14532d40" title="현재가 +0.5%">+0.5%</button>
           <button onclick="fillStartPrice('+10')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#14532d40" title="현재가 +10%">+10%</button>
+          <button onclick="fillStartPrice('+20')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#14532d40" title="현재가 +20%">+20%</button>
+          <button onclick="fillStartPrice('+30')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#14532d40" title="현재가 +30%">+30%</button>
+          <button onclick="fillStartPrice('+40')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#14532d40" title="현재가 +40%">+40%</button>
+          <button onclick="fillStartPrice('+50')" class="btn-ghost btn" style="padding:3px 6px; font-size:11px; background:#14532d40" title="현재가 +50%">+50%</button>
           <span class="text-slate-700">|</span>
           <button onclick="openSymbolRankingModal('losers')" class="btn-ghost btn" style="padding:3px 8px; font-size:11px" title="하락 top — SHORT 진입 후보">📉 하락 top</button>
           <button onclick="openSymbolRankingModal('gainers')" class="btn-ghost btn" style="padding:3px 8px; font-size:11px" title="상승 top — LONG 진입 후보">📈 상승 top</button>
