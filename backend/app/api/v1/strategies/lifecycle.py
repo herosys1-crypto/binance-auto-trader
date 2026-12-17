@@ -739,6 +739,24 @@ def restore_strategy(
     )
 
 
+def _fast_stop(db: Session, execution_service: ExecutionService, strategy, message: str) -> str:
+    """⏱ Fix 566: 종료 버튼 뒤 거래소 잔량 0 을 몇 초 안에 확인하면 바로 STOPPED. 실패·잔량 있음 = 옛 경로(대조 작업 2분)."""
+    try:
+        from app.services import stop_fast
+        from app.services.system_settings_service import SystemSettingsService
+        if not stop_fast.enabled(SystemSettingsService(db).get):
+            return message
+        if stop_fast.finalize_if_flat(db, execution_service.client, strategy):
+            return message + " · 거래소 잔량 0 확인 → 종료 확정"
+    except Exception as e:  # noqa: BLE001 — 빠른 확정 실패는 종료 자체를 막지 않는다
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        message += f" · 빠른 확정 생략({type(e).__name__}) — 2분 안에 대조 작업이 확정"
+    return message
+
+
 @router.post("/{strategy_id}/stop", response_model=StrategyActionResponse)
 def stop_strategy(
     strategy_id: int,
@@ -779,6 +797,7 @@ def stop_strategy(
             strategy.status = "STOPPING"
             db.commit()
             message = "All open orders cancelled"
+            message = _fast_stop(db, execution_service, strategy, message)   # ⏱ Fix 566
         elif payload.mode in {"close_position_market", "emergency_stop"}:
             execution_service.client.cancel_all_orders(symbol=strategy.symbol)
             qty = Decimal(str(strategy.current_position_qty or 0)).copy_abs()
@@ -809,6 +828,7 @@ def stop_strategy(
             strategy.status = "STOPPING"
             db.commit()
             message = "Position closed at market"
+            message = _fast_stop(db, execution_service, strategy, message)   # ⏱ Fix 566
     except HTTPException:
         raise
     except Exception as e:  # pragma: no cover
