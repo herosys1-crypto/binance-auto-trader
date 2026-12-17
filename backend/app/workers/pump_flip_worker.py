@@ -158,6 +158,7 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
         if b15 and (not _contiguous(b15, M15) or (last15 and b15[0]["t"] != last15 + M15)):
             logger.info("[pumpflip] %s 15분봉 빈 곳 — 있는 봉으로 청산 판정", sym)
 
+    got15 = need15
     j = 0
     def run15(until: int | None) -> None:
         nonlocal j, st, last15
@@ -175,6 +176,16 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
         events.extend(ev)
         if any(e["type"] == "open" for e in ev):
             last15 = max(last15, int(st["entry_t"]) - M15)
+            if not got15 and now_ms >= last15 + 2 * M15:
+                # Fix 567: 회차 시작 땐 포지션이 없어 15분봉을 안 받았다 — 진입 뒤 이미 마감된 15분봉을 지금 받아 다음 마감 봉
+                # 판정 전에 시간순으로 청산 판정한다(다음 회차로 미루면 같은 자료를 두 번 돌릴 때 결과가 달라지고(I5 멱등) ·
+                # 끝났어야 할 그림자 행이 OPEN 으로 남아 실주문 갈래가 쫓을 수 있다 · 여러 봉 따라잡기 중 청산 뒤 재진입도 놓친다).
+                # 마감된 15분봉이 없으면(정상 회차) 요청하지 않는다. 시작·15일 상한은 위 need15 경로와 같은 규칙.
+                got15 = True
+                start = max(last15 + M15, now_ms - MAX_15M * M15)
+                limit = min(1500, max(2, (now_ms - start) // M15 + 2))
+                b15 = [b for b in _rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if b["t"] > last15]
+                j = 0
             while j < len(b15) and b15[j]["t"] <= last15:
                 j += 1
         last4 = b4[i]["t"]

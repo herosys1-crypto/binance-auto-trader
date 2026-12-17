@@ -7,6 +7,7 @@ I3b 갭 체결: 시가가 손절선 너머에서 열리면 체결가 = 시가(SH
     손실이 상한을 넘을 수 있음을 숨기지 않는다(기록이 낙관적이지 않음).
 I4 한 종목 한 포지션: SHORT/LONG 상태에서 on_4h_close 는 새 open 을 내지 않는다.
 I5 멱등: 워커가 같은 봉 자료로 한 번 더 돌면 사건이 없고 상태도 그대로다(재처리·재시작 안전).
+I5b 진입 회차도 멱등(Fix 567): 한 회차에 새로 진입해도 진입 뒤 마감된 15분봉을 같은 회차에 다 본다 — 두 번째 회차는 할 일이 없다.
 """
 import pytest
 
@@ -127,3 +128,38 @@ def test_i5_worker_idempotent(steps, extra):
     st1, _ = W.process_symbol("XUSDT", {}, fetch, now, PF.Params())
     st2, ev2 = W.process_symbol("XUSDT", dict(st1), fetch, now, PF.Params())
     assert ev2 == [] and st2 == st1
+
+
+H15 = 900_000
+BAR15 = st.tuples(st.floats(0.85, 1.15), st.floats(0.85, 1.15))
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(BAR15, min_size=0, max_size=15), st.sampled_from(["SHORT", "LONG"]))   # 16개면 다음 4H 마감을 넘는다
+def test_i5b_worker_idempotent_on_open_run(path, side):
+    """I5 는 무작위 봉에서 진입이 드물어(≈1/2,000) 진입 회차를 거의 안 본다 — 판정을 진입 강제로 바꿔 그 갈래만 본다."""
+    from unittest import mock
+    from app.workers import pump_flip_worker as W
+    t0 = 1_760_000_000_000 // H4 * H4
+    rows = [[t0 + i * H4, 1.0, 1.01, 0.99, 1.0, 0, t0 + (i + 1) * H4 - 1, 0] for i in range(60)]
+    close_t = t0 + 60 * H4
+    rows15 = [[close_t + k * H15, 1.0, max(1.0, a, b), min(1.0, a, b), b, 0, close_t + (k + 1) * H15 - 1, 0]
+              for k, (a, b) in enumerate(path)]
+    now = close_t + len(path) * H15 + 60_000
+
+    def forced(state, b, p, tf_ms=H4):
+        if state.get("mode") in ("SHORT", "LONG"):
+            return dict(state), []
+        e = b[-1]["c"]
+        s = {"mode": side, "entry": e, "entry_t": b[-1]["t"] + tf_ms, "sig_t": b[-1]["t"], "last_sig_t": b[-1]["t"],
+             "sl": e * (1.1 if side == "SHORT" else 0.9), "tp": e * (0.9 if side == "SHORT" else 1.1)}
+        return s, [{"type": "open", "side": side, "price": e, "t": s["entry_t"], "sl": s["sl"], "tp": s["tp"]}]
+
+    fetch = lambda s, iv, n, start=None: rows if iv == "4h" else [r for r in rows15 if start is None or r[0] >= start]
+    with mock.patch.object(PF, "on_4h_close", forced):
+        st1, ev1 = W.process_symbol("XUSDT", {}, fetch, now, PF.Params())
+        st2, ev2 = W.process_symbol("XUSDT", dict(st1), fetch, now, PF.Params())
+    assert ev1 and ev1[0]["type"] == "open"
+    assert ev2 == [] and st2 == st1
+    if path:
+        assert st1["last15"] == close_t + (len(path) - 1) * H15      # 마감된 15분봉 끝까지 봤다

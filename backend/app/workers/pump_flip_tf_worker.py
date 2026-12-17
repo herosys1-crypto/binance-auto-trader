@@ -127,6 +127,7 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fa
         limit = min(1500, max(2, (now_ms - start) // M15 + 2))
         b15 = [x for x in W._rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if x["t"] > last15]
 
+    got15 = need15
     j = 0
 
     def run15(until: int | None) -> None:
@@ -144,6 +145,16 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fa
         events.extend(ev)
         if any(e["type"] == "open" for e in ev):         # 진입 전 15분봉으로 청산 판정하지 않게
             last15 = max(last15, int(st["entry_t"]) - M15)
+            if not got15 and now_ms >= last15 + 2 * M15:
+                # Fix 567: 회차 시작 땐 포지션이 없어 15분봉을 안 받았다 — 진입 뒤 이미 마감된 15분봉을 지금 받아 다음 마감 봉
+                # 판정 전에 시간순으로 청산 판정한다(다음 회차로 미루면 같은 자료를 두 번 돌릴 때 결과가 달라지고(I5 멱등) ·
+                # 끝났어야 할 그림자 행이 OPEN 으로 남아 실주문 갈래가 쫓을 수 있다 · 여러 봉 따라잡기 중 청산 뒤 재진입도 놓친다).
+                # 마감된 15분봉이 없으면(정상 회차) 요청하지 않는다. 시작·15일 상한은 위 need15 경로와 같은 규칙.
+                got15 = True
+                start = max(last15 + M15, now_ms - MAX_15M * M15)
+                limit = min(1500, max(2, (now_ms - start) // M15 + 2))
+                b15 = [x for x in W._rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if x["t"] > last15]
+                j = 0
             while j < len(b15) and b15[j]["t"] <= last15:
                 j += 1
         lastb = b[i]["t"]
@@ -241,6 +252,7 @@ def run_family(fam_name: str) -> dict:
             except Exception as e:                       # noqa: BLE001 — 한 종목 실패는 상태를 바꾸지 않는다
                 logger.warning("[pumpflip%s] %s 건너뜀: %s", fam.name, sym, e)
                 continue
+            closed_now = {int(e["entry_t"]) for e in evs if e["type"] == "close"}     # Fix 567: 이번 회차에 이미 끝난 진입
             for ev in evs:
                 if ev["type"] == "signal":
                     r.lpush(_k(fam, "signals"), json.dumps({"sym": sym, **ev}))
@@ -248,9 +260,13 @@ def run_family(fam_name: str) -> dict:
                 line = W._record(db, sym, ev, fam.db_mode)
                 if PL is not None and ev["type"] == "open" and live.get("ok") and 0 <= now - int(ev["t"]) <= 2 * M15:
                     # 💰 Fix 526: 방금 마감한 4H 봉의 진입만(밀린 옛 사건·미래 시각 사건은 쫓지 않는다) — 4H 워커와 같은 조건
-                    ok, why = PL.with_open_lock(r, lambda: PL.open_live(db, sym, ev, live, price_now=W._last_price(bc, sym),
-                                                                        fam=PL.LIVE_FAMS[fam.live]))
-                    lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — {'진입 ' + why if ok else '안 함: ' + why}")
+                    if int(ev["t"]) in closed_now:
+                        # 🛑 Fix 567(Gemini 심판): 같은 회차의 진입 뒤 15분봉에서 이미 손절·익절로 끝난 그림자 진입은 쫓지 않는다
+                        lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — 안 함: 같은 회차에 이미 청산된 진입")
+                    else:
+                        ok, why = PL.with_open_lock(r, lambda: PL.open_live(db, sym, ev, live, price_now=W._last_price(bc, sym),
+                                                                            fam=PL.LIVE_FAMS[fam.live]))
+                        lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — {'진입 ' + why if ok else '안 함: ' + why}")
                 if line:
                     lines.append(f"[{fam.name}] {line}")
                 stat["events"] += 1
