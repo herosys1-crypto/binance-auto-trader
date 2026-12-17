@@ -1,0 +1,19 @@
+# 일목 기준선 복합 (+ 기준선 재이탈 2차 손절)
+- 출처: 사장님 첨부 `code_artifact (1).md` · 구현 Fix 465 (2026-10-18) `backend/app/services/ichimoku_kijun.py` · Fix 467 `ichikijun_exit.py` · 사양 `docs/spec/ICHIMOKU_KIJUN_COMBO_2026-10-18.md`
+- 아이디어: BTC 장세 + 기준선 돌파 + 이평·MACD 교차 + RSI·거래량·OBV 가 모두 같은 쪽일 때 진입, 1:2 익절.
+- 방향·판정 봉: 양방향 · 출처 1d, 실험실은 1h·4h·1d 변형(36변형 × 2방향 = 72줄)
+- 진입 수식 (봉 j):
+  - 출처 숫자: BTC SMA20 장세 · 기준선 26 · MA 5/20 · MACD 12/26/9 · RSI14 기준 50 · 거래량 MA30 · 손익비 1:2
+  - LONG: BTC 종가 > SMA20 · 종가[j−1] ≤ 기준선[j−1] 이고 종가[j] > 기준선[j] · MA5 > MA20 · MACD > 시그널 · (j−3~j 안 MA5↑MA20 교차와 MACD↑시그널 교차) · RSI ≥ 50 · 거래량 > MA30 · OBV[j] > OBV[j−5]. SHORT 거울(RSI < 50). BTC 장세 모름 = 진입 없음.
+  - Claude가 정함: 근접 창 3봉 · OBV 5봉 · 되돌림 진입(pb) 5봉·기준선 ±0.5% · loose 변형(거래량·OBV 빼기)
+- 손절 / 익절 / 기한:
+  - 출처: 1차 손절 = 진입·직전 봉 저점(고점) · 2차 = 종가 기준선 재이탈 → 종가 청산 · 익절 = 손절폭 × 2
+  - 코드: 손절폭 클램프 0.3~15% · 변형 r2 / r15 / r2kj(2R + 기준선 청산) · 최대 60봉 · 같은 봉 손절·익절 = 손절 · 출처 그대로 = `1d_src_now_r2kj`
+- 지금 상태: 가상 실험실(`ichilab_enabled` 기본 1) + 사장님이 만든 예약 인스턴스만 진입(Fix 466) · 기준선 청산 `ichikijun_kijun_exit_mode`=shadow · 자동 진입 없음
+- 기존 증거:
+  - 사전 백테스트 10/18(상위 80종목 일봉, 생존 편향): 출처 그대로 ±0.03R 본전 · 무작위와 구별 불가 · 손절폭 평균 10~12%(15% 상한 걸림 LONG 21%·SHORT 39%) · 4h SHORT +0.089R [−0.078, +0.249] 가장 나음 — 사양 2절
+  - 실험실 11/08: 챔피언 없음 — `판정·측정/일목 실험실 챔피언 확인 2026-11-08`
+  - 12/01: 챔피언 `1h_src_now_r2 SHORT` n 33 · +0.26R · edge +0.34 · 하한 −0.16 · 22일 전부 하락장 — `판정·측정/12월 초 재판정 2026-12-01`
+- 검정 함수: `B = ichimoku_kijun.bars_from(klines)` → `ichimoku_kijun.entry_at(B, k, side, Variant, btc_up_at)` → 청산 `ichimoku_kijun.simulate(B, j, side, risk, rr, kijun_exit)` · 비용 `net_r`. evaluate 형태 아님(BTC 장세 함수 `btc_up_at(j)` 를 따로 넘겨야 함). 참조 구현 `backend/scripts/entry_condition_study/ichikijun_ref.py`
+- 필요한 자료: OHLCV + **BTC 같은 봉 시계열**(OHLCV 로 계산 가능) — 펀딩·OI 불필요
+- 손익비 메모: 설계 1:2 고정(또는 1.5) · 실제 손절폭이 넓어(평균 10~12%) 레버 2 기준 ROI −20~−30% · 물타기 없음.

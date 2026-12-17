@@ -1,0 +1,13 @@
+# 거래량 폭발 윗꼬리 SHORT (4H · 2Z 표시 자리)
+- 출처: 사장님 12/15 2ZUSDT 차트 표시 자리(8/12·8/14·9/26·11/26) · 연구 `backend/scripts/entry_condition_study/vol_spike_wick_short_study_2026_12_15.py` · 구현 Fix 560 `backend/app/services/vsw.py` · 워커 `workers/vsw_short_worker.py`
+- 아이디어: 거래량이 폭발하며 볼밴 상단을 크게 뚫고 긴 윗꼬리를 남긴 4시간봉 = 매도 폭탄 → 다음 봉 SHORT.
+- 방향·판정 봉: SHORT · 4h (청산 재생은 1h)
+- 진입 수식 (신호 봉 i, 숫자 = 2Z 표시 자리 공통점에서 Claude가 뽑음):
+  - 거래량 ≥ 직전 30봉 중앙값 × 15 · 고가 ≥ 볼밴(20, 2σ 모 σ) 상단 × 1.04 · 윗꼬리 = 고가 / max(시가, 종가) − 1 ≥ 4% · RSI6 ≥ 70 · 신호 봉 인덱스 ≥ 40
+  - 갈래 vsw = 다음 4H 봉 시가 SHORT(후보) · vswc = 다음 봉 종가 < 신호 봉 종가 확인 뒤 그다음 봉 시가(비교)
+- 손절 / 익절 / 기한: 손절 = 신호 봉 고가 × 1.05 · 익절 = 진입가 × 0.85(−15%) · 기한 10일 · 진입가 ≥ 손절이면 건너뜀 · 1h 재생 순서 = 기한 → 손절 → 익절
+- 지금 상태: 그림자 (`vsw_mode` 기본 shadow · on 이어도 그림자)
+- 기존 증거: 517종목 · 같은 시각 무작위 SHORT 대비 만든 기간·안 본 기간 모두 건당 +12.7 USDT(증거금 1,000, 2배) — 작은 우위 — `판정·측정/거래량 폭발 윗꼬리 SHORT 2026-12-15`
+- 검정 함수: `vsw.is_signal(bars_dict, i, vsw.rsi6(closes))` + `vsw.replay(mode, entry_ts, entry, stop, hours_1h)` — bars 가 dict(o,h,l,c,v,t) 형태라 어댑터 필요(evaluate 형태 아님)
+- 필요한 자료: OHLCV 4h + 1h 만 (4h 는 1h 로 합성 가능)
+- 손익비 메모: 윗꼬리 ≥ 4% 라 진입(다음 시가)에서 손절까지 최소 ≈ 9% 이상(추정) · 익절 15% → 설계 R:R 최대 ≈ 1.6 이하(추정) · 1배~2배 · 물타기 없음.

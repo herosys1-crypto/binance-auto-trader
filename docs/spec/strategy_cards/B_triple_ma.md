@@ -1,0 +1,20 @@
+# 3중 이평 눌림 (EMA9 · SMA20 · SMA200)
+- 출처: 사장님 첨부 `multi_moving_average_trading_strategy.md` (Emmanuel Malyarovich) · 구현 Fix 432 (2026-10-10) `backend/app/services/triple_ma.py`
+- 아이디어: SMA200 대세에 순응 → SMA20 까지 눌림 → EMA9 위로 반등할 때 진입.
+- 방향·판정 봉: 양방향(가격 > SMA200 롱 전용 · < SMA200 숏 전용) · 출처 1h/4h → 코드 1h(`trima_interval`), 가상매매 15m
+- 진입 수식 (봉 j):
+  - 출처 숫자: EMA9 · SMA20 · SMA200
+  - LONG: ① 종가 > SMA200 · SMA200 우상향 ② EMA9 > SMA20 ③ 종가[j−1] ≤ SMA20[j−1] 또는 EMA9[j−1] ≤ SMA20[j−1] ④ 종가 > EMA9. SHORT 거울.
+  - Claude가 정함: 우상향 = SMA200[j] > SMA200[j−10](`trima_slope_bars`) · 손절폭 > 8%(`trima_max_sl_pct`) 면 진입 안 함
+- 손절 / 익절 / 기한:
+  - 출처: 손절 = 직전 스윙 로우(하이) · 청산 = 종가가 EMA9 를 깨면
+  - 코드: 손절 = 최근 10봉(`trima_swing_bars`) 최저(최고) · EMA9 청산은 판정 함수 밖(실주문 경로 공통 템플릿, 값 미확인)
+- 지금 상태: 그림자 (`trima_mode`=shadow) · 가상 `trima_long_15m`·`trima_short_15m`
+- 기존 증거:
+  - 통합 이평 비교 10/12: 기존 3중 이평 +0.03%(3,174) · 모든 변형 앞 절반 마이너스 · 통합 청산(EMA9 절반·SMA20 나머지)이 나은 후보 — `판정·측정/통합 이평 전략 비교 2026-10-12`
+  - 실패 전략 정밀 진단 11/11: LONG n 4,520 순 −3.61 edge −0.43 · SHORT n 6,726 순 +1.82 edge −0.02
+  - 전체 자료 종합 12/17: 가상 9/11주 + 이지만 40종목 2년 무작위 대비 edge −0.16 — 커밋 261fbc5
+  - 전 전략 검토 10/16: 3중 이평 LONG 폐기 권고
+- 검정 함수: `app.services.triple_ma.evaluate(bars, j, side, p, cache)` — 그대로 import 가능
+- 필요한 자료: OHLC 만 (최소 200+10+2 봉)
+- 손익비 메모: 손절 = 10봉 스윙(≤8%) · 익절 = EMA9 이탈(가변) → 설계 R:R 고정값 없음. 물타기 없음.

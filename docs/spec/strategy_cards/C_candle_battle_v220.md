@@ -1,0 +1,20 @@
+# 캔들 세력 공방 v2.20 (꼬리봉 반전 LONG/SHORT · 몸통 성장 피라미딩)
+- 출처: 사장님 기획서 v2.20 (유튜브 캔들 공방 분석) · 구현 Fix 360 (2026-09-07) `backend/app/services/candle_battle.py` · 측정 `docs/spec/V220_CANDLE_BATTLE_INTEGRATION_2026-09-07.md` · `docs/learning/v220/` (wick_long_grid · wick_short_grid · body_growth_* · wick_exit_engines)
+- 아이디어: 몸통 = 주도권, 꼬리 = 밀려난 흔적. 지지 구역의 긴 아래꼬리 → 양봉 = LONG · 저항 구역의 긴 윗꼬리 → 긴 음봉 = SHORT.
+- 방향·판정 봉: 양방향 · 15m 완성봉
+- 진입 수식 (기본값 = 측정에서 Claude가 정함, 설정 `candle_battle_*`):
+  - 꼬리봉: 꼬리/범위 ≥ 0.5 · 꼬리 ≥ 1.0×몸통 · 범위 ≥ 0.8×ATR14
+  - LONG(hammer 단일 봉): 양봉 꼬리봉 · 구역 = 저가가 24h(96봉) 최저의 3% 안 → 진입 = 그 봉 종가
+  - SHORT(two_bar): 윗꼬리봉 + 구역 %B ≥ 0.85 → 다음 확인봉 음봉 몸통/범위 ≥ 0.3 · 종가 < 꼬리봉 중간 → 진입 = 확인봉 종가
+  - confirm_peak 필터: 발동 봉 포함 5봉 안 꼬리/범위 ≥ 0.4 꼬리봉 + %B 구역
+  - 몸통 성장(피라미딩): 마지막 봉 몸통 ≥ 0.5 범위 · ≥ 0.5×ATR14 · 반대 꼬리 ≤ 0.3
+- 손절 / 익절 / 기한: 모듈에 없음 — 측정은 학습 일지 잣대(평균은 10% TP 가 만든다는 메모) · 「꼬리 노이즈 조기 청산 금지」 종가 트레일링은 틱 기준을 못 이김 → 변경 없음
+- 지금 상태: 그림자 — `candle_battle_mode_short`=shadow · `candle_battle_mode_long`=shadow(배선 없음) · `pyramid_body_growth_mode`=shadow · 가상 `wick_rev_long_v220`·`wick_rev_short_v220`
+- 기존 증거:
+  - 측정 9/7: SHORT two_bar UP n=637 +0.44(기준선 −0.65) CV 4/4 · 180셀 중 2셀 · 중앙값 −3.1 · LONG 해머 DOWN n=814 +0.68 Δ+0.42 이나 「구역+양봉」만으로도 같음
+  - confirm_peak 필터: 꼬리봉 있음 +0.10(n=437) / 없음 −0.59(n=611)
+  - 실패 전략 정밀 진단 11/11: long n 12,874 순 −1.45 edge −0.23 · short n 10,433 순 +1.00 edge +0.34(앞 −1.13 / 뒤 +2.92)
+  - 몸통 성장: 어떤 정의도 문턱 못 넘음(`v220/body_growth_summary.md`)
+- 검정 함수: `candle_battle.reversal_signal(bars[:j+1], side, DEFAULT_CFG)` (bars = [ot, o, h, l, c, v] 완성봉, 마지막 봉 기준) — j 까지 잘라 넘기는 어댑터 필요
+- 필요한 자료: OHLC 15m 만
+- 손익비 메모: 손절·익절이 모듈에 없음 → 공통 구조 청산(손절 = 꼬리 끝 너머)이 자연스러움(꼬리 끝 = 무효화 자리). 피라미딩 부품은 검정 제외 권장.

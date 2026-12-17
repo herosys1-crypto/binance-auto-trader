@@ -1,0 +1,19 @@
+# 볼린저 EMA 추세 (전략 1)
+- 출처: 사장님 첨부 `bollinger_ema_trading_strategy.md`(존 볼린저 요지) · 구현 Fix 429 (2026-10-10) `backend/app/services/bb_ema.py`
+- 아이디어: 대세(EMA200)·분기(EMA90) 정배열 속에서 밴드가 수축했다가 확장하며 밴드 밖으로 마감하면 추세 동행.
+- 방향·판정 봉: 양방향 · 1d (출처 숫자가 일 단위 → `bbema_interval`=1d 강제)
+- 진입 수식 (봉 j 완성봉):
+  - 출처 숫자: EMA200 · EMA90 · 볼린저 30 / 2σ(표본 σ, ddof=1)
+  - LONG: 종가 > EMA200 · EMA90 > EMA200 · σ[j] > σ[j−1](절대 폭 확장) · 종가 ≥ 상단. SHORT 거울.
+  - Claude가 정함: 수축 = 직전 5봉(`bbema_squeeze_within`) 안 최소 상대폭(4σ/중단) ≤ 직전 120봉(`bbema_squeeze_lookback`) 상대폭의 하위 25%(`bbema_squeeze_pct`)
+- 손절 / 익절 / 기한:
+  - 출처: 손절 = 볼린저 중단 · 익절 = 추세·배열이 꺾일 때까지 보유 · 기한 없음
+  - 코드: 손절가 `d["stop"]` = 중단 · 출처 청산(추세 보유)이 실주문 경로에 없어 on 이어도 shadow 강제
+- 지금 상태: 그림자 (`bbema_mode`=shadow, on 도 shadow 로 동작) · 가상 규칙 `bbema_trend_long`·`bbema_trend_short`
+- 기존 증거:
+  - 중간 점검 10/13~14: 필터 안 표본 6~8건(부족) — `판정·측정/중간 점검 미리 실행 2026-10-14`
+  - 통합 판정 10/25: trend long 보류(n<30) · trend short 기각 — `판정·측정/통합 판정 결과 2026-10-25`
+  - 전 전략 검토 10/16: 「볼린저 EMA 추세 LONG」 폐기 권고 — `판정·측정/전 전략 검토 2026-10-16`
+- 검정 함수: `bb_ema.trend_signal(c, h, lo, j, side, p=None, ind=None)` (bars → c/h/lo 배열로 바꿔 호출, `ind = bb_ema.indicators(c)` 캐시). `evaluate(bars, …)` 형태 아님 — 얇은 어댑터 필요.
+- 필요한 자료: OHLC 일봉만 (최소 봉 = max(200, 30+120)+5 = 205일 → 상장 짧은 종목 판정 불가)
+- 손익비 메모: 손절 = 중단(밴드 밖 마감 시점이라 손절폭 ≈ 2σ, 넓음) · 익절은 고정 없음(추세 보유) → 공통 구조 청산(2.5R 50% + 트레일링)으로 재야 비교 가능. 증거금 추가·물타기 없음.

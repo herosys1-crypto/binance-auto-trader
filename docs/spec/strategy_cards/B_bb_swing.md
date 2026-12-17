@@ -1,0 +1,17 @@
+# 볼밴 스윙 (상단 밖 꺾임 SHORT · 하단 지지 LONG · 분할)
+- 출처: 사장님 verbatim 2026-09-14 「볼밴상단위 … 고점신호인때 숏을 분할진입 … -10% 손실이면 청산 … 빠른 tp1 부터 분할 익절 … 상승중 볼밴하단을 지지하면 다시 롱으로」 · 구현 `backend/app/services/bb_swing_rules.py` · 사양 `docs/spec/BB_SWING_STRATEGY_2026-09-14.md`
+- 아이디어: 상승 중 15분봉이 상단 밖에서 꺾이면 분할 SHORT, 하단을 지지하면 분할 LONG — 반대 신호에 전환.
+- 방향·판정 봉: 양방향 · 15m 판정 + 4h 흐름
+- 진입 수식 (완성봉만):
+  - 상승중 = 4H EMA20 > EMA50 (`bb_swing_trend`=ema)
+  - SHORT: 15m 종가 > 상단(20, 2σ 모 σ) 이 연속 ≥ 2봉(`bb_swing_short_persist`) · 지금 종가 < 그 구간 최고 종가 · RSI14 직전 3봉 최고 ≥ 70 이고 지금 하락(`bb_swing_short_indicator`=rsi)
+  - LONG: 15m 저가 ≤ 하단 × (1+0%) · 종가 > 하단 (지표 없음, `bb_swing_long_indicator`=none)
+  - 사장님 숫자: 증거금 10/100/200(9/15) · 평단 ROI −10% 손절 · 「빠른 TP1」 / Claude가 정함: 2봉·RSI 70/35·허용 0%
+- 손절 / 익절 / 기한: 1·2·3차 심도 3/5/7%(2·3차는 1차 체결가 재앵커) · 평단 ROI −10% 전량 손절(레버 2 → 가격 ≈ −5%) · TP1 ROI +5% 뒤 +10/+15/+20 에 25%씩 · TP1 뒤 트레일링 3% · 기한 없음 · 반대 신호 전환(`bb_swing_flip_close`=1)
+- 지금 상태: 그림자 (`bb_swing_mode`=shadow)
+- 기존 증거:
+  - 백테스트 9/14: SHORT 4갈래 전부 적자(예: 261건 승 71% 건당 −7.18) · LONG 기본값 632건 승 83% 건당 +2.56(앞 +7.28 / 뒤 −1.07)
+  - 그림자 1주 10/02: LONG 건당 −0.95(겹침 제거 336) · SHORT +3.47(54, 백테스트와 부호 반대) → LONG 미채택 · SHORT 보류 — `판정·측정/볼밴 스윙 그림자 판정`
+- 검정 함수: `bb_swing_rules.short_signal(closes_15m[:j+1], persist, indicator, rsi_high)` · `long_signal(closes, lows, …)` · `uptrend_4h(closes_4h)` — 마지막 봉 기준 함수라 j 까지 잘라 넘기는 어댑터 필요 · 분할 체결은 실행 경로(split_entry) 재현 필요
+- 필요한 자료: OHLC 15m + 4h
+- 손익비 메모: ❗ 물타기 3단계(10→100→200) · 승률 70~83% 인데 3차까지 물린 손절 한 건이 여러 이익을 지우는 「승률 높고 드문 큰 손실」 구조 · 공통 구조 청산(물타기 없음)으로 다시 재야 함.

@@ -1,0 +1,16 @@
+# 후지모토 1차 — RSI 30 복귀 LONG / 70 꺾임 SHORT
+- 출처: 유튜브·책 후지모토 시게루 「MACD + RSI + 일목 3역 호전」(사장님 첨부 `rufu_trading_strategy.md`) · 구현 Fix 368 (2026-09-12) `backend/app/services/external_strategies.py` · 일봉 전환 Fix 427 · 사양 `docs/spec/EXTERNAL_STRATEGIES_FUJIMOTO_MACH7_2026-09-12.md`
+- 아이디어: 과매도 RSI 가 30 위로 복귀하면 1차 10% 진입(분할 1:2:7 의 첫 칸).
+- 방향·판정 봉: 양방향 · 코드 기본 1d(`ext_interval`, 사장님 10/10 「일봉기준으로」) · 가상매매는 1d·15m (10/09 전 15m)
+- 진입 수식 (봉 j, 출처 숫자): RSI14 · LONG: RSI[j−1] < 30 ≤ RSI[j] · SHORT: RSI[j−1] > 70 ≥ RSI[j] · 판정 최소 봉 j ≥ 52+26
+- 손절 / 익절 / 기한:
+  - 출처: 2% 룰(한 거래 최대 손실 ≤ 총자산 × 2%) · 손절 = 최근 지지/저항
+  - 코드: 1차 손절 = 최근 20봉(`fujimoto_swing_lookback`, Claude가 정함) 스윙 저점/고점 · 손절폭 클램프 0.3~15% · 익절 = 실주문 경로 1단계 템플릿 TP(값 미확인) · 기한 없음
+- 지금 상태: 그림자 (`fujimoto_mode`=shadow) · 가상 `fujimoto_l1_rsi`·`fujimoto_s1_rsi`
+- 기존 증거:
+  - 판정 10/02: 실주문 1차 신호(l1/s1)가 ALL 기준선 미달 · LONG 하락장에서만 통과 → on 금지 — `판정·측정/후지모토·마하세븐 실주문 판정`
+  - 실패 전략 정밀 진단 11/11: l1 n 5,210 순 +0.37 edge +0.32(앞 +0.90 / 뒤 −5.22) · s1 n 6,106 순 −1.40 edge +0.06
+  - 통합 판정 10/25: l1·s1 필터 밖 기각
+- 검정 함수: `ind = external_strategies.compute(c, h, lo)` → `external_strategies.fujimoto_stages(ind, j, side, div_lookback=30)[1]` · 손절 `swing_stop(ind, j, side, 20)` — evaluate 형태 아님(어댑터 필요)
+- 필요한 자료: OHLC 만
+- 손익비 메모: 1차는 배정액 10%만 · 뒤 2·3차(20/70%)가 같은 포지션에 추가되는 조건부 피라미드(가격 물타기 조건은 아님 — 신호 조건) · 1차 단독 검정 시 손절 20봉 스윙.
