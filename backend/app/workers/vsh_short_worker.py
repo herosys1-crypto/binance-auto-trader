@@ -8,6 +8,9 @@
   행은 pump_flip_trades 에 mode = 갈래 이름 · sl_price = 신호 봉 고가 ×1.05 · tp_price = 진입 ×0.90 / ×0.85.
 🚫 실주문·인스턴스·계정 코드를 import 하지 않는다. 공개 시세만(키 없음).
 설정: vsh_mode (기본 shadow · off = 끔 · on 이어도 그림자) · vsh_telegram 1|0 (기본 0 — 매일 보고로만, Claude가 정함)
+🧪 Fix 568 (2026-12-18 사장님 「VSH 재도전 그림자 만들어줘」): 갈래 vshr = 같은 신호 + 손절 뒤 재도전 최대 3번 · 2.5R 익절
+  (판정 = app/services/vsh_retry.py). 한 시도 = 한 행 · 같은 구간의 시도는 signal_ts 가 같다. 끄기 = vshr_mode = off (기본 shadow).
+  off 는 새 시도만 막는다 — 이미 열린 vshr 행은 계속 청산해 영원히 OPEN 으로 남지 않게 한다(Claude가 정함). vsh_mode = off 면 전부 멈춤.
 """
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ from decimal import Decimal
 
 from app.core.database import SessionLocal
 from app.services import vsh as V
+from app.services import vsh_retry as VR
 from app.workers import btc_weak_short_worker as BW
 from app.workers import pump_flip_worker as W
 from app.workers.vsw_short_worker import _hours
@@ -28,14 +32,15 @@ PACE_S = 0.2             # 종목 사이 쉼(초) — Claude가 정함 · 1시�
 WINDOW_1H = 300          # 판정에 쓰는 마감 1시간봉 수 — 볼밴 20·거래량 30·RSI 예열 (Claude가 정함)
 LIMIT_1H = WINDOW_1H + 1 # + 진행 중 봉(진입 시가)
 TITLE = "🧪 1시간봉 거래량 폭발 윗꼬리 SHORT ×30 (그림자 · 주문 없음)"
-NAMES = {"vsh": "1H ×30 익절 −10%", "vsh15": "1H ×30 익절 −15%"}
+NAMES = {"vsh": "1H ×30 익절 −10%", "vsh15": "1H ×30 익절 −15%", VR.MODE: "1H ×30 재도전"}
+RETRY_LOOKBACK_MS = 15 * 86_400_000   # 재도전 상태를 볼 구간 행 (신호 + 240시간보다 넉넉히, Claude가 정함)
 
 
 def _manage(db, fetch, now: int, lines: list[str]) -> int:
     from sqlalchemy import select
     from app.models.pump_flip_trade import PumpFlipTrade as Row
     n = 0
-    for row in db.execute(select(Row).where(Row.mode.in_(V.MODES), Row.status == "OPEN")).scalars().all():
+    for row in db.execute(select(Row).where(Row.mode.in_(V.MODES + (VR.MODE,)), Row.status == "OPEN")).scalars().all():
         try:
             ts = int(row.entry_ts)
             if now < ts + V.H1:
@@ -51,7 +56,10 @@ def _manage(db, fetch, now: int, lines: list[str]) -> int:
                 logger.warning("[Fix561] %s 1시간봉 끊김 — 이번엔 건너뜀", row.symbol)
             continue
         try:
-            z = V.replay(row.mode, ts, float(row.entry_price), float(row.sl_price), hrs)
+            if row.mode == VR.MODE:
+                z = VR.replay(ts, float(row.entry_price), float(row.sl_price), float(row.tp_price), hrs)
+            else:
+                z = V.replay(row.mode, ts, float(row.entry_price), float(row.sl_price), hrs)
             if z is None:
                 continue
             row.status, row.exit_reason = "CLOSED", z["why"]
@@ -68,7 +76,27 @@ def _manage(db, fetch, now: int, lines: list[str]) -> int:
     return n
 
 
-def _scan(db, bc, fetch, now: int, stat: dict, lines: list[str]) -> None:
+def _ms(dt) -> int:
+    """시간대 없는 datetime(sqlite 등)은 UTC 로 본다."""
+    from datetime import timezone
+    return int((dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp() * 1000)
+
+
+def _retry_states(db, now: int) -> dict[str, dict]:
+    """Fix 568: 종목마다 vshr 구간 상태(VR.plan) — 열림 / 재도전 대기 / 자유."""
+    from collections import defaultdict
+    from sqlalchemy import or_, select
+    from app.models.pump_flip_trade import PumpFlipTrade as Row
+    by: dict[str, list[dict]] = defaultdict(list)
+    q = select(Row).where(Row.mode == VR.MODE, or_(Row.status == "OPEN", Row.signal_ts >= now - RETRY_LOOKBACK_MS))
+    for r in db.execute(q).scalars().all():
+        by[r.symbol].append({"signal_ts": int(r.signal_ts), "entry_ts": int(r.entry_ts), "status": r.status,
+                             "roi": None if r.roi_pct is None else float(r.roi_pct),
+                             "exit_t": None if r.closed_at is None else _ms(r.closed_at)})
+    return {sym: VR.plan(rs, now) for sym, rs in by.items()}
+
+
+def _scan(db, bc, fetch, now: int, stat: dict, lines: list[str], rmode: bool = False) -> None:
     from app.models.pump_flip_trade import PumpFlipTrade as Row
     from app.services.pump_flip_live import non_coin_symbols
     from app.integrations.binance.client import get_ip_ban_remaining_sec
@@ -79,13 +107,15 @@ def _scan(db, bc, fetch, now: int, stat: dict, lines: list[str]) -> None:
     stat["universe"] = len(syms)
     src = SB.Source.from_db(db, fetch, now, "vsh")       # Fix 563 — 공용 봉 저장소 먼저, 모자라면 REST
     src.pick(syms)
+    rst = _retry_states(db, now) if rmode else {}
+    stat["r_wait"] = sum(1 for x in rst.values() if x["kind"] == "retry")
     try:
         for sym in syms:
             if get_ip_ban_remaining_sec() > 0:
                 stat["skipped"] = "ip_ban_mid"
                 break
             try:
-                done, live, used = src.window(sym, "1h", LIMIT_1H, fires=lambda d: bool(V.last_bar_signals(d[-WINDOW_1H:])))
+                done, live, used = src.window(sym, "1h", LIMIT_1H, fires=lambda d, s=rst.get(sym): bool(V.last_bar_signals(d[-WINDOW_1H:])) or (s is not None and VR.retry_due(d, s)))
             except W.Banned:
                 raise
             except Exception as e:                                       # noqa: BLE001 — 거버너 거절(429) 등 = 이 종목만
@@ -102,7 +132,7 @@ def _scan(db, bc, fetch, now: int, stat: dict, lines: list[str]) -> None:
             if live is None or live["t"] != entry_ts or now - entry_ts >= V.H1:
                 continue
             try:
-                _one(db, Row, sym, done, live, entry_ts, stat, lines)
+                _one(db, Row, sym, done, live, entry_ts, stat, lines, rst.get(sym, {"kind": "free"}) if rmode else None)
             except Exception as e:                                       # noqa: BLE001 — 이 종목만
                 db.rollback()
                 stat["failed"] += 1
@@ -111,7 +141,7 @@ def _scan(db, bc, fetch, now: int, stat: dict, lines: list[str]) -> None:
         stat["src"] = src.flush()
 
 
-def _one(db, Row, sym: str, done: list[dict], live: dict, entry_ts: int, stat: dict, lines: list[str]) -> None:
+def _one(db, Row, sym: str, done: list[dict], live: dict, entry_ts: int, stat: dict, lines: list[str], rs: dict | None = None) -> None:
     sigs = V.last_bar_signals(done)
     if sigs:
         stat["sig"] += 1
@@ -134,6 +164,41 @@ def _one(db, Row, sym: str, done: list[dict], live: dict, entry_ts: int, stat: d
         stat["opened"] += 1
         if mode in V.LOUD:
             lines.append(f"🔴 {NAMES[mode]} SHORT {sym} {px:.6g} (손절 {s['stop']:.6g})")
+    if rs is not None:                                               # vsh·vsh15 기록이 끝난 뒤 · 실패해도 그 둘에 영향 없음 (Gemini 심판)
+        try:
+            _retry_one(db, Row, sym, done, live, entry_ts, stat, sigs, rs)
+        except Exception as e:                                       # noqa: BLE001 — vshr 만
+            db.rollback()
+            stat["r_fail"] = stat.get("r_fail", 0) + 1
+            logger.warning("[Fix568] %s 재도전 처리 실패: %s", sym, type(e).__name__)
+
+
+def _retry_one(db, Row, sym: str, done: list[dict], live: dict, entry_ts: int, stat: dict, sigs: dict, rs: dict) -> None:
+    """Fix 568 vshr: 자유 + 신호 = 첫 시도 · 재도전 대기 + 재도전 봉 = 다음 시도. 열린 구간이면 아무것도 안 한다."""
+    px = float(live["o"])
+    if rs["kind"] == "free" and "vsh" in sigs:
+        s = sigs["vsh"]
+        lv, sig_ts, key = VR.first_levels(px, s["stop"]), s["signal_ts"], "r_first"
+    elif rs["kind"] == "retry" and VR.retry_due(done, rs):
+        raw = VR.retry_trigger(done)
+        lv, sig_ts, key = (VR.retry_levels(px, raw) if raw is not None else None), rs["signal_ts"], "r_retry"
+    else:
+        return
+    if lv is None:
+        stat["r_skip"] = stat.get("r_skip", 0) + 1
+        return
+    if BW._taken(db, VR.MODE, sym, entry_ts):
+        return
+    sl, tp = lv
+    db.add(Row(mode=VR.MODE, symbol=sym, side="SHORT", signal_ts=sig_ts, entry_ts=entry_ts, entry_price=Decimal(str(px)),
+               sl_price=Decimal(str(round(sl, 10))), tp_price=Decimal(str(round(tp, 10))), status="OPEN", opened_at=W._dt(entry_ts)))
+    try:
+        db.commit()
+    except Exception as e:                                       # noqa: BLE001 — 같은 행이 이미 있음(동시 실행) 등
+        db.rollback()
+        logger.warning("[Fix568] %s 기록 실패: %s", sym, type(e).__name__)
+        return
+    stat[key] = stat.get(key, 0) + 1
 
 
 def run_vsh_short_once(now_ms: int | None = None) -> dict:
@@ -161,7 +226,8 @@ def run_vsh_short_once(now_ms: int | None = None) -> dict:
 
             try:
                 stat["closed"] = _manage(db, fetch, now, lines)
-                _scan(db, bc, fetch, now, stat, lines)
+                rmode = W._setting(db, "vshr_mode", "shadow").lower() not in ("off", "0", "false", "no")
+                _scan(db, bc, fetch, now, stat, lines, rmode)
             except W.Banned:
                 db.rollback()
                 stat["skipped"] = "ip_ban_mid"
