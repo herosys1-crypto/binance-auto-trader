@@ -28,6 +28,8 @@ MODES_V = {"vsw": "후보: 다음 봉 시가(vsw)", "vswc": "비교: 확인 뒤 
 FOOT_V = "참고(거래량 폭발 윗꼬리): 연구 vsw 안 본 기간 3,351건 승 54.0% 건당 +17.5 · 만든 기간 1,758건 +6.8 (같은 시각 무작위 대비 둘 다 +12.7) · vswc 안 본 2,167건 +19.1 · 2배·1,000·손절 고가+5%·익절 −15%·10일"
 MODES_H = {"vsh": "후보: 1H ×30 익절 −10%(vsh)", "vsh15": "비교: 1H ×30 익절 −15%(vsh15)",
            "vshr": "재도전: 1H ×30 손절 뒤 최대 3번 · 2.5R(vshr · 한 줄 = 한 시도)"}
+MODES_T = {"tpk0": "꺾임 즉시(tpk0)", "tpk7": "꺾임 +7% 반등 지정가(tpk7)", "tpkA": "정점 다이버전스(tpkA)", "tpkB": "첫 급락 뒤 +10% 반등(tpkB)"}
+FOOT_T = "참고(급등 꺾임 · Fix 569): 연구 R/거래 2025~26·2023~24 — tpk7 +0.14·+0.36(두 기간 하한>0) · tpk0 +0.05·+0.25 · tpkA +0.18·−0.25 · tpkB +0.04·+0.03 · 계단 잠금·10일"
 FOOT_H = "참고(1H 거래량 ×30): 연구 vsh 안 본 기간 2,676건 건당 +16.6(같은 시각 아무 코인 +3.3) · 만든 기간 1,221건 +14.4(−1.4) · vsh15 안 본 2,622건 +19.6 · 40조합 중 고름 · 4H 신호와 65% 겹침"
 FOOT_X = "참고(극단적 이탈): 손익 = 증거금 대비 %(2배·건당 위험 0.5%) · 백테스트 시험 기간 xdsA 15건 +0.48R · xdsC 38건 +0.29R · xdsA0 41건 +0.11R · xdsB 136건 −0.07R"
 KST = timezone(timedelta(hours=9))
@@ -139,7 +141,10 @@ def build_report(rows: list[dict], now_ms: int, since_ms: int = SINCE_DEFAULT_MS
     body.append("── 1시간봉 거래량 ×30 윗꼬리 SHORT (Fix 561) ──")
     for m, name in MODES_H.items():
         body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, margin, cum="시작 뒤", brief=True)
-    feet = [FOOT, FOOT_B, FOOT_X, FOOT_V, FOOT_H]
+    body.append("── 급등 꺾임 SHORT 4갈래 (Fix 569) ──")
+    for m, name in MODES_T.items():
+        body += _block(name, [r for r in rows if r.get("mode") == m], now_ms, 0, margin, cum="시작 뒤")
+    feet = [FOOT, FOOT_B, FOOT_X, FOOT_V, FOOT_H, FOOT_T]
     text = "\n".join(head + body + feet)
     if len(text) <= MAX_LEN:
         return text

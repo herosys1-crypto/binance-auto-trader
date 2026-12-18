@@ -65,6 +65,7 @@ def run_pump_flip_daily_report_once(now_ms: int | None = None) -> dict:
                 Row.mode.in_(tuple(R.MODES_X)),                                   # 🧪 Fix 559 극단적 이탈 SHORT = 처음부터 누적
                 Row.mode.in_(tuple(R.MODES_V)),                                   # 🧪 Fix 560 거래량 폭발 윗꼬리 SHORT = 처음부터 누적
                 Row.mode.in_(tuple(R.MODES_H)),                                   # 🧪 Fix 561 1시간봉 거래량 ×30 = 처음부터 누적
+                Row.mode.in_(tuple(R.MODES_T)),                                   # 🧪 Fix 569 급등 꺾임 4갈래 = 처음부터 누적(대기 행 tpk7w·tpkBw 는 빼고)
                 Row.mode.in_(tuple(R.MODES)) & or_(Row.status == "OPEN", Row.closed_at >= lo, Row.entry_ts >= min(since, now_ms - R.DAY_MS))))
             rows = [_row(x) for x in db.execute(q).scalars().all()]
             text = R.build_report(rows, now_ms, since, regime=_regime(now_ms))

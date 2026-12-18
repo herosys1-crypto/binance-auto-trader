@@ -1185,6 +1185,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="12", timezone="UTC"),
         id="vsh_short", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 569 (2026-12-19 사장님 「이 꺾임 조건으로 … 우리로직을 수정한 자동매매 로직을 하나 만들어줘」 · 「최소한 선택한 부분에서 진입하는 로직」):
+    #   급등 꺾임 SHORT 그림자 4갈래 tpk0·tpk7·tpkA·tpkB — 주문 없음. 매시 :44 UTC(신호는 4시간봉 마감 시간만). 끄기 = turnpk_mode = off.
+    def _turn_peak():
+        from app.workers.turn_peak_worker import run_turn_peak_once
+        run_turn_peak_once()
+    scheduler.add_job(
+        guarded_job("turn_peak", 900, _turn_peak),
+        trigger=CronTrigger(minute="44", timezone="UTC"),
+        id="turn_peak", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🔎 Fix 564 (2026-12-16 사장님 「3단계 개발 진행해줘」): 종목 감시 누락 감사 — 공용 봉 저장소로 1번을 전 종목 판정해 1번 기록과 대조(주문·요청 없음).
     #   실시간 = 4시간봉 마감 뒤 :35 UTC · 하루 감사 = 00:10 UTC(어제). 끄기 = scan_audit_mode = off.
     def _scan_realtime():
