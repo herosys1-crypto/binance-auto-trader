@@ -124,7 +124,7 @@
 
   /* Toast */
   /* 2026-05-13 (사용자 모바일 UX): 긴 에러 메시지의 줄바꿈 표시 + 모바일 가독성. */
-  .toast { position: fixed; top: 20px; right: 20px; padding: 14px 22px; border-radius: 8px; z-index: 50; box-shadow: 0 10px 25px rgba(0,0,0,0.5); font-weight: 500;
+  .toast { pointer-events: none; /* Fix 570: 알림이 심볼 목록·입력칸을 덮어 눌림을 가로채지 않게 (누르는 기능 없음) */ position: fixed; top: 20px; right: 20px; padding: 14px 22px; border-radius: 8px; z-index: 50; box-shadow: 0 10px 25px rgba(0,0,0,0.5); font-weight: 500;
            white-space: pre-line; max-width: min(92vw, 480px); line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
   .toast-success { background: #10b981; color: #fff; }
   .toast-error   { background: #ef4444; color: #fff; }
@@ -611,6 +611,11 @@
       box-shadow: 0 4px 8px rgba(0,0,0,0.3) !important;
     }
   }
+  /* 🩹 Fix 570: 심볼 자동완성 목록 (브라우저 기본 목록 대신) */
+  .symbol-picker { position: absolute; z-index: 60; max-height: 264px; overflow-y: auto; background: #0f172a; border: 1px solid #3b82f6; border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.5); overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  .symbol-picker button { display: block; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; color: #e2e8f0; font-size: 14px; background: transparent; border: 0; border-bottom: 1px solid #1e293b; cursor: pointer; touch-action: manipulation; }
+  .symbol-picker button:hover, .symbol-picker button:active, .symbol-picker button[aria-selected="true"] { background: #1d4ed8; color: #fff; }
+  .symbol-picker.hidden { display: none; }
   /* 최근 전략 = 3개 가로 = 한 줄 강제 */
   #cm-recent-strategies-list { display: flex !important; flex-wrap: nowrap !important; gap: 4px; }
   #cm-recent-strategies-list button { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -2136,7 +2141,7 @@
             </label>
           </div>
           <!-- 단일 심볼 입력 (default) -->
-          <input id="cm-symbol" list="cm-symbol-list" value="BTCUSDT" placeholder="예: BTCUSDT"
+          <input id="cm-symbol" value="BTCUSDT" placeholder="예: BTCUSDT"
             autocomplete="off" autocapitalize="characters" inputmode="text"
             onchange="_cmSymbolFullBlur(this);"
             onblur="if(typeof loadCmMarketInfo === 'function') loadCmMarketInfo();"
@@ -2191,7 +2196,7 @@
               } catch (_e) { /* silent */ }
             };
           </script>
-          <datalist id="cm-symbol-list"></datalist>
+          <datalist id="cm-symbol-list"></datalist>   <!-- 🩹 Fix 570: 자료만 — 목록은 symbol-picker.js 가 그린다(브라우저 기본 목록은 모바일에서 선택이 안 됨) -->
           <!-- 2026-05-12 v3 (사용자 UX): 다중 심볼 chip 방식 — 1개씩 입력 + 즉시 검증 -->
           <div id="cm-multi-container" class="hidden">
             <!-- chip 영역 -->
@@ -2200,7 +2205,7 @@
             </div>
             <!-- 입력 + 추가 버튼 -->
             <div class="flex gap-1">
-              <input id="cm-multi-add-input" list="cm-symbol-list" placeholder="심볼 입력 후 Enter 또는 「+ 추가」"
+              <input id="cm-multi-add-input" autocomplete="off" placeholder="심볼 입력 후 Enter 또는 「+ 추가」"
                 onkeypress="if(event.key==='Enter'){event.preventDefault();addSymbolChip();}"
                 class="flex-1 px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white text-sm" />
               <button onclick="addSymbolChip()" class="btn-primary btn text-xs" style="padding:4px 10px">+ 추가</button>
@@ -3060,6 +3065,7 @@ function openBBMiddleRanking(direction) {
 <script src="/static/js/strategies-list.js?v=20260904-fix341-ladder-split"></script>
 <script src="/static/js/external-positions.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/multi-symbol.js?v=fix466"></script>
+<script src="/static/js/symbol-picker.js?v=fix570"></script>   <!-- 🩹 Fix 570 심볼 자동완성 목록(모바일에서 눌러 선택) -->
 <script src="/static/js/template-save.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/cm-submit.js?v=fix466"></script>
 <script src="/static/js/strategy-detail.js?v=20260722v119-grid-align"></script>
