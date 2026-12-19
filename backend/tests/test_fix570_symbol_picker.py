@@ -31,3 +31,12 @@ console.log(JSON.stringify([v('useless'), v(' btc '), v(''), v('zzz'), v('usdt',
 """
     out = subprocess.run(["node", "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert json.loads(out) == [["USELESSUSDT", "1000USELESSUSDT"], ["BTCUSDT"], [], [], ["1000USELESSUSDT", "BTCUSDT"], []]
+
+
+def test_fix571_obv_text_matches_live_behavior():
+    """OBV 창 안내문 = 운영 동작(probe). 손절·TP1 기본값이 바뀌면 글도 같이 고치게 묶는다."""
+    from app.core.risk_constants import FORCE_SL_ROI_NEW_DEFAULT, TRAILING_RETRACE_PCT
+    js = (Path(__file__).resolve().parent.parent / "app/static/js/cm-open-modal.js").read_text(encoding="utf-8")
+    assert f"손실 ROI −{int(FORCE_SL_ROI_NEW_DEFAULT)}% = 전량 청산" in js
+    assert f"최고 ROI 에서 {int(TRAILING_RETRACE_PCT)}%p" in js
+    assert "2~N단계 = 트리거" not in js

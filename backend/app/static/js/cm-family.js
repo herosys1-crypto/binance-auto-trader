@@ -96,7 +96,7 @@ function _applyObvModalVisuals() {
   _disableModeTab('cm-mode-template');
   _disableModeTab('cm-mode-prev');
 
-  const _trgTip = 'OBV 모드에서는 이 % 를 쓰지 않습니다 — 운영 진입 로직(15분 정점확인 등)이 판단합니다.';
+  const _trgTip = 'OBV 자동에서는 이 % 를 쓰지 않습니다.';
   const _disableTrg = (el) => {
     if (!el) return;
     el.disabled = true;
@@ -114,9 +114,8 @@ function _applyObvModalVisuals() {
       note.id = 'cm-obv-trg-note';
       note.style.cssText = 'margin:6px 0;padding:6px 8px;border-left:3px solid #34d399;'
         + 'background:rgba(52,211,153,0.08);color:#a7f3d0;font-size:12px;line-height:1.5';
-      note.innerHTML = '🎯 <b>트리거 % 는 비활성입니다.</b> 다음 단계 진입은 '
-        + '<b>지금 운영 중인 진입 로직</b>이 판단합니다 (15분 정점·저점 확인 + OBV 게이트).<br>'
-        + '단계별 <b>금액만</b> 입력하시면 됩니다 — 그 금액 그대로 진입합니다.';
+      note.innerHTML = '🎯 <b>트리거 % 는 쓰지 않습니다.</b> 1단계만 시작가에 들어갑니다.<br>'
+        + '2단계 이후 금액은 <b>「🔄 청산 후 재진입」을 켰을 때만</b>, 손절 뒤 진입 신호가 맞으면 자동으로 쓰입니다.';
       grid.parentNode.insertBefore(note, grid);
     }
   } catch (_e) { /* 안내 실패는 기능에 영향 없음 */ }

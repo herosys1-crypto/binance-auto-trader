@@ -59,7 +59,7 @@ async function openCreateChartObvModal() {
   // 모달 타이틀 변경 = 사장님 명확!
   const titleEl = document.getElementById('cm-title');
   if (titleEl) {
-    titleEl.textContent = '📊 새 전략 (OBV 자동 재진입!) — 직접 입력 필수!';
+    titleEl.textContent = '📊 새 전략 (OBV 자동) — 직접 입력';
     titleEl.style.color = '#a78bfa';  // 보라 = 신 모드 시각!
   }
   // 배너 = OBV 설명 + direct 강제 안내!
@@ -69,25 +69,27 @@ async function openCreateChartObvModal() {
     //   옛 문구 "4H OBV 첫 하락 + 15m/1h 확인 + 10% 가격 이동" =
     //   check_obv_reverse_signal 의 3중 AND. SHORT 전용이라 LONG 은 사실상 발동 안 함.
     //   신: 자동 진입 워커와 **같은 게이트**를 쓴다 (stage_entry_signal).
+    // 📝 Fix 571 (2026-12-20 사장님 「안내문도 고치고」): 운영 설정(probe · 수익 추가 끔 · 관리 재진입 끔)의 실제 동작으로 다시 썼다.
+    //   옛 문구는 「2~N단계가 신호로 자동 진입」(ladder 모드)이라 실제와 달랐다. 설정을 바꾸면 이 글도 고친다.
     bannerEl.innerHTML =
-      '<b style="color:#a78bfa">📊 새 「OBV 자동 재진입」 모드 — 운영 진입 로직 적용!</b><br>' +
-      '<b style="color:#fbbf24">⚠️ 직접 입력 필수!</b> (저장된 template 사용 X = 신 template 자동 생성!)<br>' +
-      '• 1단계 = 사장님 시작가 진입 (기존과 동일!)<br>' +
-      '• <b style="color:#34d399">2~N단계 = 트리거 % 를 안 씁니다.</b> ' +
-      '지금 자동매매가 신규 진입을 판단할 때 쓰는 그 게이트를 그대로 통과해야 진입합니다:<br>' +
-      '&nbsp;&nbsp;① OBV 게이트 (4H 세력 방향) ② 양방향 실패 차단 ' +
-      '③ 급등/급락 regime (숏) ④ <b>15분 정점·저점 확인</b><br>' +
-      '&nbsp;&nbsp;<span style="color:#94a3b8">④ = 「한번 올랐다 내려오길 2~3번 반복 + ' +
-      'RSI/MACD/CCI 중 2개 이상 꺾임」 (사장님 사상)</span><br>' +
-      '• <b style="color:#34d399">단계별 금액 = 입력하신 금액 그대로</b> 들어갑니다 ' +
-      '(발주 시점 가격으로 수량만 재계산).<br>' +
-      '• 진입을 안 하면 <b>왜 안 했는지</b> 사유가 기록됩니다 (전략 카드 / 진단 화면).<br>' +
-      '• 손절/TP = 기존 로직 그대로! (사장님 옵션 우선!) • N+ 단계 = 수동 관리!';
+      '<b style="color:#a78bfa">📊 OBV 자동 — 지금 이렇게 움직입니다</b> ' +
+      '<span style="color:#94a3b8">(2026-12-20 운영 설정 기준)</span><br>' +
+      '• <b>1단계</b> = 입력한 시작가에 지정가 주문. 신호를 기다리지 않습니다.<br>' +
+      '• <b style="color:#fbbf24">손실 ROI −25% = 전량 청산.</b> 손실 중에는 2단계 이후가 자동으로 들어가지 않습니다.<br>' +
+      '• <b>익절</b> = TP1 은 입력값과 상관없이 ROI +15% 로 시작합니다 (바꾸려면 만든 뒤 전략 목록에서). ' +
+      'TP1 뒤 최고 ROI 에서 5%p 내려오면 남은 수량을 모두 청산합니다.<br>' +
+      '• <b>2단계 이후 금액</b>은 「🔄 청산 후 재진입」을 켰을 때만 자동으로 쓰입니다: 손절로 전량 청산된 뒤 ' +
+      '4시간 OBV · 양방향 실패 차단 · 급등/급락 차단(숏) · 15분 정점·저점 확인을 모두 통과하면 ' +
+      '<b>다음 단계 금액 그대로</b> 같은 방향에 들어갑니다.<br>' +
+      '• 이익 중 자동 추가 · 10 USDT 관리 재진입 · 「📅 예약으로 저장」의 자동 시작은 꺼져 있습니다. 직접 넣으려면 「💉 포지션 추가」·「▶ 다음 단계」.<br>' +
+      '<span style="color:#94a3b8">직접 입력만 됩니다 (템플릿·이전 전략 불러오기 사용 안 함).</span>';
     bannerEl.style.borderLeft = '3px solid #a78bfa';
     bannerEl.style.paddingLeft = '8px';
   }
   const bannerParent = document.getElementById('cm-edit-banner');
   if (bannerParent) bannerParent.classList.remove('hidden');
+  const bannerHead = document.getElementById('cm-edit-banner-title');   // Fix 571: 새 전략인데 「수정 모드」로 보이던 것
+  if (bannerHead) bannerHead.textContent = '사용 안내';
 
   // 🌟 v130 (2026-08-08): 신 OBV 자동 세팅!
   //   - 레버리지 = 2x (사장님 재확정 = 모두 2x!)
@@ -269,6 +271,8 @@ async function openCreateModal(editStrategyId) {
   const inplaceBtn = document.getElementById('cm-submit-inplace');
   if (editStrategyId) {
     banner.classList.remove('hidden');
+    const _bh571 = document.getElementById('cm-edit-banner-title');
+    if (_bh571) _bh571.textContent = '수정 모드';
     document.getElementById('cm-edit-banner-detail').textContent =
       `🛡 「↻ 설정만 수정 (시작가 유지)」 — 옛 시작가 + 옛 진입 단계 유지! 신 capital/trigger/TP/SL 만 즉시 갱신. 「💲 현재가」 클릭 무시! (= 진행 중 strategy 수정 용도!)\n` +
       `🌟 「🔄 종료 후 새로 시작 (신 시작가)」 — 옛 strategy 종료 + 미체결 취소 + 1단계부터 신 시작! 「💲 현재가」 클릭 시 = 신 시작가 적용! 1단계 = 옛 평단 보존 (v40 사상!)\n` +

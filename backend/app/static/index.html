@@ -1089,7 +1089,7 @@
       <div class="card rounded-lg flex gap-2 items-center flex-wrap" style="padding:6px 10px">
         <span class="text-xs font-semibold text-slate-300 mr-1 hidden sm:inline">⚡ 빠른 작업</span>
         <button class="btn-success btn text-xs" style="padding:8px 12px;min-height:36px" onclick="openCreateModal()" title="기존 방식 = 사장님 세팅 단계별 진입 (가격 도달 시) · 처음 방식(Fix 367): 강제손절 없음, TP1 은 +25% ROI 에서 25% 익절 (설정 legacy_ladder_tp1_pct / legacy_ladder_force_sl_enabled)">➕ 새 전략 (기존 방식)</button>
-        <button class="btn-primary btn text-xs" style="padding:8px 12px;min-height:36px;background:linear-gradient(135deg,#7c3aed,#3b82f6);color:white;border:none" onclick="openCreateChartObvModal()" title="신 방식 = 차트 OBV 분석 자동 재진입 (spec: docs/CHART_REENTRY_STRATEGY_SPEC.md)">📊 새 전략 (OBV 자동)</button>
+        <button class="btn-primary btn text-xs" style="padding:8px 12px;min-height:36px;background:linear-gradient(135deg,#7c3aed,#3b82f6);color:white;border:none" onclick="openCreateChartObvModal()" title="OBV 자동 = 1단계는 시작가 지정가 · 손실 ROI −25% 전량 청산 · 2단계 이후는 「청산 후 재진입」을 켰을 때만 신호로 진입">📊 새 전략 (OBV 자동)</button>
         <button class="btn-ghost btn text-xs" style="padding:8px 12px;min-height:36px" onclick="openSymbolRankingModal('gainers')" title="24h/주/월 변동률 상승/하락 순위 — 진입 후보 검색">📈 시장 순위</button>
         <button class="btn-ghost btn text-xs" style="padding:8px 12px;min-height:36px" onclick="testTelegram()">📨 Telegram</button>
         <button class="btn-ghost btn text-xs" style="padding:8px 12px;min-height:36px" onclick="window.open('http://localhost:3000','_blank')">📊 Grafana</button>
@@ -2117,7 +2117,7 @@
       <div id="cm-edit-banner" class="hidden alert-bar mb-3" style="background:linear-gradient(90deg,rgba(245,158,11,0.18),rgba(245,158,11,0.05)); border-color:rgba(245,158,11,0.5)">
         <span class="text-2xl">✏️</span>
         <div class="flex-1">
-          <div class="font-semibold text-yellow-300">수정 모드</div>
+          <div id="cm-edit-banner-title" class="font-semibold text-yellow-300">수정 모드</div>
           <div class="text-sm text-slate-300" id="cm-edit-banner-detail">시작 시 기존 전략은 자동 종료되고, 새 설정으로 새 전략이 시작됩니다.</div>
         </div>
       </div>
@@ -3049,7 +3049,7 @@ function openBBMiddleRanking(direction) {
 <script src="/static/js/ranking-modal.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/trade-history-modal.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/system-banner.js?v=20260722v119-grid-align"></script>
-<script src="/static/js/cm-family.js?v=20260913-fix369-family-split"></script>
+<script src="/static/js/cm-family.js?v=fix571"></script>
 <script src="/static/js/cm-collectors.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/cm-loaders.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/cm-market-info.js?v=20260722v119-grid-align"></script>
@@ -3057,7 +3057,7 @@ function openBBMiddleRanking(direction) {
 <script src="/static/js/cm-prev-blueprint.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/cm-state-helpers.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/cm-preview.js?v=20260722v119-grid-align"></script>
-<script src="/static/js/cm-open-modal.js?v=20260903-fix323-no-auto-retry"></script>
+<script src="/static/js/cm-open-modal.js?v=fix571"></script>
 <script src="/static/js/dashboard-refresh.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/templates-panel.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/indicators.js?v=20260722v119-grid-align"></script>
