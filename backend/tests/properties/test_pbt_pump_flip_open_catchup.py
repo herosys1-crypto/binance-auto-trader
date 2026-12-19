@@ -96,3 +96,67 @@ def test_open_run_invariants(data, kind, side, lag):
             evs.extend(ev)
     assert evs == ev1
     assert _strip(s) == _strip(st1)
+
+
+@settings(max_examples=150, deadline=None)
+@given(st.data(), st.sampled_from(sorted(WORKERS)), st.sampled_from(["SHORT", "LONG"]), st.integers(0, 2), st.lists(st.booleans(), max_size=6))
+def test_15m_failures_only_delay_never_change_result(data, kind, side, lag, fails):
+    """P5 (Fix 576): 15분봉 요청이 몇 번 실패하든, 이어 돈 사건 전체와 마지막 상태는 실패 없는 1회와 같다.
+    첫 회차는 실패해도 첫 진입을 반드시 낸다(진입 기록이 밀리지 않는다)."""
+    per = WORKERS[kind][0] // M15
+    path = data.draw(st.lists(BAR, min_size=lag * per, max_size=lag * per + per - 1))
+    run, st0, first_entry, _, _ = _world(kind, lag, path, side)
+    now = first_entry + len(path) * M15 + 60_000
+    real, plan = W._rows_to_bars, iter(fails)
+
+    def flaky(rows, iv, n):
+        if iv == M15 and next(plan, False):
+            raise RuntimeError("15m")
+        return real(rows, iv, n)
+    with mock.patch.object(PF, "on_4h_close", _forced(side)):
+        whole, evw = run(dict(st0), now)
+        s, evs = dict(st0), []
+        with mock.patch.object(W, "_rows_to_bars", flaky):
+            for k in range(len(fails) + 2):
+                try:
+                    s, ev = run(dict(s), now)
+                except RuntimeError:                    # 이미 포지션이 있던 회차의 실패 = 상태 그대로
+                    assert k > 0
+                    continue
+                evs.extend(ev)
+                assert evs[0]["type"] == "open" and evs[0]["t"] == first_entry
+    assert [{a: b for a, b in e.items() if a != "unchecked15"} for e in evs] == evw
+    assert s == whole
+
+
+@settings(max_examples=150, deadline=None)
+@given(st.data(), st.sampled_from(sorted(WORKERS)), st.sampled_from(["SHORT", "LONG"]), st.integers(0, 2))
+def test_15m_failures_with_time_passing(data, kind, side, lag):
+    """P6 (Fix 576): 실제처럼 15분씩 시간이 흐르며 무작위로 실패해도(새 마감 봉이 끼어도) 마지막에 이어진 사건은 실패 없는 늦은 1회와 같다."""
+    per = WORKERS[kind][0] // M15
+    path = data.draw(st.lists(BAR, min_size=lag * per, max_size=lag * per + per - 1))
+    k0 = data.draw(st.integers(0, len(path)))               # 첫 회차가 얼마나 늦었나
+    fails = data.draw(st.lists(st.booleans(), min_size=len(path) - k0, max_size=len(path) - k0)) + [False]   # 마지막 회차는 성공
+    run, st0, first_entry, _, _ = _world(kind, lag, path, side)
+    real, bad = W._rows_to_bars, [False]
+
+    def flaky(rows, iv, n):
+        if iv == M15 and bad[0]:
+            raise RuntimeError("15m")
+        return real(rows, iv, n)
+    with mock.patch.object(PF, "on_4h_close", _forced(side)), mock.patch.object(W, "_rows_to_bars", flaky):
+        whole, evw = run(dict(st0), first_entry + len(path) * M15 + 60_000)
+        s, evs = dict(st0), []
+        # 밀린 시작(lag>0)이면 첫 마감부터 있던 자료를 그대로 쓴다 — now 가 늦을수록 더 많은 마감 봉이 한꺼번에 보인다
+        for n, k in enumerate(range(k0, len(path) + 1)):
+            bad[0] = fails[n]
+            try:
+                s, ev = run(dict(s), first_entry + k * M15 + 60_000)
+            except RuntimeError:
+                assert n > 0
+                continue
+            evs.extend(ev)
+            assert evs[0]["type"] == "open" and evs[0]["t"] == first_entry
+            assert all(e.get("unchecked15") is None or (fails[n] and e["type"] == "open") for e in ev)       # 성공한 회차엔 표시가 없다
+    assert [{a: b for a, b in e.items() if a != "unchecked15"} for e in evs] == evw
+    assert _strip(s) == _strip(whole)

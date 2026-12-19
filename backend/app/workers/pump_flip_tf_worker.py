@@ -153,7 +153,15 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fa
                 got15 = True
                 start = max(last15 + M15, now_ms - MAX_15M * M15)
                 limit = min(1500, max(2, (now_ms - start) // M15 + 2))
-                b15 = [x for x in W._rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if x["t"] > last15]
+                try:
+                    b15 = [x for x in W._rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if x["t"] > last15]
+                except Exception as e:              # noqa: BLE001 — Banned 포함 (차단이면 저장 뒤 호출 쪽이 회차를 멈춘다)
+                    # Fix 576: 요청이 실패해도 진입은 이번 회차에 기록한다. 이 봉까지만 처리하고 멈춘다 — 다음 회차가 진입 시각부터
+                    # 순서대로 이어 본다(더 나아가면 청산 뒤 재진입을 놓친다). 청산을 확인 못 한 진입이라 실주문은 쫓지 않게 표시한다.
+                    logger.warning("[pumpflip%s] %s 진입 뒤 15분봉 실패(%s) — 진입만 기록, 청산 판정은 다음 회차", fam.name, sym, type(e).__name__)
+                    next(x for x in ev if x["type"] == "open")["unchecked15"] = True
+                    lastb = b[i]["t"]
+                    break
                 j = 0
             while j < len(b15) and b15[j]["t"] <= last15:
                 j += 1
@@ -263,6 +271,9 @@ def run_family(fam_name: str) -> dict:
                     if int(ev["t"]) in closed_now:
                         # 🛑 Fix 567(Gemini 심판): 같은 회차의 진입 뒤 15분봉에서 이미 손절·익절로 끝난 그림자 진입은 쫓지 않는다
                         lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — 안 함: 같은 회차에 이미 청산된 진입")
+                    elif ev.get("unchecked15"):
+                        # 🛑 Fix 576: 진입 뒤 15분봉을 못 받아 이미 끝난 진입인지 모른다 — 모르면 주문하지 않는다(다음 회차에도 다시 쫓지 않음)
+                        lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — 안 함: 진입 뒤 15분봉을 못 받아 청산 여부 확인 불가")
                     else:
                         ok, why = PL.with_open_lock(r, lambda: PL.open_live(db, sym, ev, live, price_now=W._last_price(bc, sym),
                                                                             fam=PL.LIVE_FAMS[fam.live]))
@@ -272,6 +283,9 @@ def run_family(fam_name: str) -> dict:
                 stat["events"] += 1
             db.commit()                                  # 기록 먼저 — 재처리는 유니크·OPEN 조건으로 무해
             r.setex(_k(fam, "state", sym), STATE_TTL, json.dumps(st))
+            if any(e.get("unchecked15") for e in evs) and get_ip_ban_remaining_sec() > 0:
+                stat["skipped"] = "ip_ban_mid"           # Fix 576: 진입은 저장했고, 차단 중이니 남은 종목은 다음 회차로
+                break
         if tg and lines:
             try:
                 from app.services.notification_service import NotificationService

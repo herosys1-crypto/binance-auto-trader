@@ -184,7 +184,15 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
                 got15 = True
                 start = max(last15 + M15, now_ms - MAX_15M * M15)
                 limit = min(1500, max(2, (now_ms - start) // M15 + 2))
-                b15 = [b for b in _rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if b["t"] > last15]
+                try:
+                    b15 = [b for b in _rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if b["t"] > last15]
+                except Exception as e:              # noqa: BLE001 — Banned 포함 (차단이면 저장 뒤 호출 쪽이 회차를 멈춘다)
+                    # Fix 576: 요청이 실패해도 진입은 이번 회차에 기록한다. 이 봉까지만 처리하고 멈춘다 — 다음 회차가 진입 시각부터
+                    # 순서대로 이어 본다(더 나아가면 청산 뒤 재진입을 놓친다). 청산을 확인 못 한 진입이라 실주문은 쫓지 않게 표시한다.
+                    logger.warning("[pumpflip] %s 진입 뒤 15분봉 실패(%s) — 진입만 기록, 청산 판정은 다음 회차", sym, type(e).__name__)
+                    next(x for x in ev if x["type"] == "open")["unchecked15"] = True
+                    last4 = b4[i]["t"]
+                    break
                 j = 0
             while j < len(b15) and b15[j]["t"] <= last15:
                 j += 1
@@ -395,6 +403,9 @@ def _run(r, stat: dict, retry: bool) -> bool:
                     r.setex(f"pumpflip:near:{sym}", NEAR_TTL, json.dumps({**info, "at": now}))
                 except Exception:   # noqa: BLE001
                     pass
+            if any(e.get("unchecked15") for e in evs) and get_ip_ban_remaining_sec() > 0:
+                stat["skipped"] = "ip_ban_mid"           # Fix 576: 진입은 저장했고, 차단 중이니 남은 종목은 다음 회차로
+                break
         if tg and lines:
             try:
                 from app.services.notification_service import NotificationService
