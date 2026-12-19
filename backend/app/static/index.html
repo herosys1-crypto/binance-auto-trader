@@ -2277,6 +2277,10 @@
             class="btn flex-1 btn-ghost" style="font-size:12px;padding:6px 10px">📂 이전 전략 불러오기</button>
         </div>
         <!-- 🌟 2026-06-19 사장님 요청: 저장된 전략 (= 사용자 정의 template) 6개 = 1 클릭 신 strategy! -->
+        <!-- 🪜 Fix 572 (2026-12-20 사장님 「첫숏 진입 1000 +30% 1000 2단계 +30 3단계 2000 으로 진입하는 로직」·「새전략 (기존방식)으로 구성해서」) -->
+        <button id="cm-ladder-btn" type="button" onclick="applyShortLadder()" class="btn-ghost btn hidden"
+          style="width:100%;margin-bottom:8px;border-color:#ef4444;color:#fecaca;font-size:13px;padding:8px 10px">🪜 급등 숏 사다리 채우기 — 1,000 → +30% 1,000 → +30% 2,000</button>
+        <div id="cm-ladder-note" class="hidden text-xs" style="margin:-2px 0 8px;padding:6px 8px;border-left:3px solid #ef4444;background:rgba(239,68,68,0.08);color:#e2e8f0;line-height:1.5"></div>
         <div id="cm-recent-strategies" class="mb-2 p-2 bg-slate-900/50 rounded text-xs">
           <div class="text-slate-400 mb-1">📋 저장된 전략 (= 1 클릭 신 strategy 시작!):</div>
           <div id="cm-recent-strategies-list" class="grid grid-cols-3 gap-1">
@@ -2749,6 +2753,9 @@
         </select>
         <div class="text-xs text-slate-400" style="margin-top:2px">기본 = 기존 예약 판정 · 🗾 일목은 <b>1단계 전략만</b> · 신호 때 <b>시장가</b> 진입 · 챔피언이 없거나 방향이 다르면 대기 · 손절=2봉 저점(가격)→ROI · 익절=R×손절폭 · r2kj 기준선 청산은 지금 그림자(기록만)</div>
       </div>
+      <!-- 👥 Fix 572 (2026-12-20 사장님 「복제도 같이 해서 사용할수 있게 해줘」) — 기본 꺼짐 · 이번 시작 한 번만 -->
+      <label id="cm-copy-subs-wrap" class="hidden" style="display:none;align-items:center;gap:8px;font-size:13px;color:#e2e8f0;margin-bottom:8px;min-height:32px;cursor:pointer">
+        <input id="cm-copy-subs" type="checkbox" style="width:18px;height:18px"><span id="cm-copy-subs-text">👥 서브계정에도 같이 넣기</span></label>
       <div class="flex justify-end gap-2">
         <button onclick="closeCreateModal()" class="btn-ghost btn">취소</button>
         <!-- 2026-05-12 (사용자 요청): 「💾 템플릿으로 저장」 — 전략 시작 안 하고 설정만 명명 저장 -->
@@ -3057,17 +3064,18 @@ function openBBMiddleRanking(direction) {
 <script src="/static/js/cm-prev-blueprint.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/cm-state-helpers.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/cm-preview.js?v=20260722v119-grid-align"></script>
-<script src="/static/js/cm-open-modal.js?v=fix571"></script>
+<script src="/static/js/cm-open-modal.js?v=fix572"></script>
 <script src="/static/js/dashboard-refresh.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/templates-panel.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/indicators.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/strategy-activity.js?v=fix525"></script>
 <script src="/static/js/strategies-list.js?v=20260904-fix341-ladder-split"></script>
 <script src="/static/js/external-positions.js?v=20260722v119-grid-align"></script>
-<script src="/static/js/multi-symbol.js?v=fix466"></script>
+<script src="/static/js/multi-symbol.js?v=fix572"></script>
 <script src="/static/js/symbol-picker.js?v=fix570"></script>   <!-- 🩹 Fix 570 심볼 자동완성 목록(모바일에서 눌러 선택) -->
 <script src="/static/js/template-save.js?v=20260722v119-grid-align"></script>
-<script src="/static/js/cm-submit.js?v=fix466"></script>
+<script src="/static/js/cm-ladder.js?v=fix572"></script>   <!-- 🪜👥 Fix 572 숏 사다리 채우기 · 서브계정에도 같이 넣기 -->
+<script src="/static/js/cm-submit.js?v=fix572"></script>
 <script src="/static/js/strategy-detail.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/chart-detail.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/symbol-trading-modal.js?v=20260611v44-symbol-modal"></script>

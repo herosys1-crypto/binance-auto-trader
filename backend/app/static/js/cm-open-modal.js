@@ -174,6 +174,7 @@ async function openCreateModal(editStrategyId) {
   try {
     _resetObvModalVisuals();
   } catch (_e) { /* 초기화 실패해도 모달 자체는 열려야 한다 */ }
+  if (typeof showLadderExtras === 'function') showLadderExtras(_modalFamily369 === 'legacy_manual' && !editStrategyId, _modalFamily369 === 'legacy_manual' && !editStrategyId);   // 🪜👥 Fix 572
   const _modalEl = document.getElementById('create-modal');
   _modalEl.classList.remove('hidden');
   /* 🚨 v92: 「⬆ 심볼로」 fixed 버튼 = 모달 열림 시 = 표시! */
@@ -393,6 +394,7 @@ async function openCreateModal(editStrategyId) {
   //   다음 openCreateModal() 호출(예: ranking-page.js 의 새 「기존 방식」 전략)이 이 값을
   //   이어받지 않도록 항상 false 로 되돌린다.
   if (cmState) cmState._pendingObv = false;
+  if (typeof finishLadderOpen === 'function') finishLadderOpen();   // 🪜 Fix 572: 여는 중에 사다리 버튼을 눌렀으면 자동 채움 뒤 다시 채운다
 }
 
 // 🌟 2026-06-19 사장님 요청: 저장된 전략 (= 사용자 정의 template) 6개 (= 2줄!)

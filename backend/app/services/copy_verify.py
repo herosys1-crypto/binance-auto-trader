@@ -186,7 +186,7 @@ def verify_entries_once(db: Any, *, now: datetime | None = None, make_client=Non
             continue
         done.add(parent.id)
         try:
-            if not CO.eligible_parent(db, parent, "auto"):
+            if not CO.followed_parent(db, parent):                # Fix 572: 사람이 체크해 복제한 기존 방식 전략도
                 continue
             subs = enabled_subs(db)
             if not subs:

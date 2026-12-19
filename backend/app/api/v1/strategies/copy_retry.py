@@ -1,4 +1,4 @@
-"""👥 Fix 541 — 거절된 서브계정 복제 「다시 따라 넣기」 (확인 GET · 실행 POST). 판정·주문은 services/copy_retry.py."""
+"""👥 Fix 541 — 거절된 서브계정 복제 「다시 따라 넣기」 (확인 GET · 실행 POST). 판정·주문은 services/copy_retry.py. Fix 572 — 지금 따라 할 서브계정 목록(GET)."""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -16,6 +16,14 @@ router = APIRouter(prefix="/strategies", tags=["strategies"])
 
 class CopyRetryRequest(BaseModel):
     expected_capital: Decimal = Field(..., gt=0, description="확인창에서 본 증거금(USDT) — 지금 계산과 다르면 주문하지 않음")
+
+
+@router.get("/copy/targets")                     # 조각 둘 — /strategies/{strategy_id} 와 겹치지 않는다
+def copy_targets_now(db: Session = Depends(get_db), _user_id: int = Depends(get_current_user_id)) -> dict:
+    """「서브계정에도 같이 넣기」 칸에 보일 것 — 계정 번호·비율만(키·잔액 없음)."""
+    from app.services import copy_orders as CO
+    on = CO.mode_on(db)
+    return {"enabled": on, "targets": [{"account_id": t.account_id, "ratio": str(t.ratio)} for t in (CO.current_targets(db) if on else [])]}
 
 
 @router.get("/{strategy_id}/copy-retry")

@@ -30,6 +30,7 @@ async function submitCreate(scheduled = false) {
   // 단일 모드는 기존 로직 그대로.
   const isMulti = document.getElementById('cm-multi-symbol-toggle')?.checked;
   const editingId = cmState.editingStrategyId;
+  const _copySubs572 = !scheduled && wantCopySubs();   // 👥 Fix 572: 누른 순간의 체크 상태
   if (isMulti && !editingId) {
     return submitCreateMulti(scheduled);  // 신규 batch 함수 호출 (Fix 367d: 예약 여부 전달 — 전엔 버려져 즉시 발주됐다)
   }
@@ -302,8 +303,8 @@ async function submitCreate(scheduled = false) {
     }
     toast(`✅ 전략 #${created.id} 생성됨! [${_modeLabel}${_retryLabel}] 1단계 주문 발송 중...`, 'success');
     try {
-      await api('/strategies/' + created.id + '/start', { method: 'POST' });
-      toast('🚀 전략 #' + created.id + ' 시작 완료. 1단계 주문 발송됨.', 'success');
+      const _started = await api('/strategies/' + created.id + '/start', startOptions(_copySubs572));   // 👥 Fix 572
+      toast('🚀 전략 #' + created.id + ' 시작 완료. 1단계 주문 발송됨.' + copyResultText(_started), copyResultText(_started).includes('실패') || copyResultText(_started).includes('확인 필요') ? 'warning' : 'success');
     } catch (startErr) {
       // 🌟 2026-06-09 사장님 -4412 친절화: Binance 에러 코드별 명확 안내
       const errMsg = String(startErr.message || startErr);

@@ -60,7 +60,7 @@ def _check_parent(db: Any, c: Any, user_id: int):
     from app.services import auto_trading_halt as _h
     from app.services.primary_account import primary_account_id
     p = db.get(SI, c.copy_parent_id, populate_existing=True)
-    if p is None or p.user_id != user_id or _h.is_manual_strategy(p) or primary_account_id(db) != int(p.exchange_account_id):
+    if p is None or p.user_id != user_id or (_h.is_manual_strategy(p) and not CO.is_legacy_manual(p)) or primary_account_id(db) != int(p.exchange_account_id):
         raise CopyRetryRefused("따라 할 주 계정 전략을 찾을 수 없습니다.")
     if p.is_archived or p.status != "STAGE1_OPEN" or int(p.current_stage or 0) != 1 or not (p.current_position_qty or 0):
         raise CopyRetryRefused(f"주 계정 #{p.id} 이(가) 처음 진입한 그대로 보유 중일 때만 넣을 수 있습니다 (현재 {p.status}).")

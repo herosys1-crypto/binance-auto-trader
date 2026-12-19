@@ -56,7 +56,8 @@ def test_lab_card_reads_applied():
 
 def test_cache_busters_bumped():
     for f in ("helpers", "cm-submit", "multi-symbol", "ichikijun-lab-board"):
-        assert re.search(rf'/static/js/{f}\.js\?v=fix466"', HTML), f
+        m = re.search(rf'/static/js/{f}\.js\?v=fix(\d+)"', HTML)
+        assert m and int(m.group(1)) >= 466, f
 
 
 def test_fix469_entry_signal_sticky_with_buttons():

@@ -296,3 +296,20 @@ def test_judge_never_calls_bad_state_ok(qty, price, cap, lev, status, filled):
         assert kind == (CV.WAIT if filled else CV.BAD)
     elif kind == CV.OK:
         assert status not in ("FAILED", "STOPPED") and abs(qty * price - cap * lev) <= cap * lev * CV.SIZE_TOL and cap > 0
+
+
+def test_fix572_manual_parent_with_children_is_verified(w):
+    """사람이 체크해 복제한 기존 방식 전략도 대조하고, 복제 행이 없는 수동 전략은 조용하다."""
+    w.parent.entry_origin, w.parent.entry_profile = "manual_modal", "legacy_manual"
+    w.db.commit()
+    w.pos["SUB1"] = [_pos(amt="-3000")]
+    r = w.run()
+    assert r["checked"] == 1 and r["bad"] == 1 and len(w.msgs) == 1
+
+
+def test_fix572_manual_parent_without_children_is_silent(w):
+    w.parent.entry_origin, w.parent.entry_profile = "manual_modal", "legacy_manual"
+    for i in (0, 1):
+        _del_child(w, i)
+    w.db.commit()
+    assert w.run()["checked"] == 0 and w.msgs == []

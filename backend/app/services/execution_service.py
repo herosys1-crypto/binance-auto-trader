@@ -215,7 +215,8 @@ class ExecutionService:
                 f"   error: {err_msg}"
             )
 
-    def start_stage1(self, strategy_id: int, *, origin: str = "auto", force_market: bool = False) -> Order:   # 🗾 Fix 470 force_market: 일목 예약 신호 진입   # ⛔ Fix 371: 「전략 시작」 버튼만 origin="manual"
+    def start_stage1(self, strategy_id: int, *, origin: str = "auto", force_market: bool = False, copy_subs: bool = False) -> Order:   # 👥 Fix 572 copy_subs: 사람이 「서브계정에도 같이 넣기」 체크   # 🗾 Fix 470 force_market: 일목 예약 신호 진입   # ⛔ Fix 371: 「전략 시작」 버튼만 origin="manual"
+        self.last_copies = []                # 👥 Fix 572: 앞 호출의 결과가 남지 않게
         strategy = self.strategy_repo.get_strategy(strategy_id)
         if not strategy:
             raise ValueError("Strategy not found")
@@ -348,7 +349,7 @@ class ExecutionService:
         try:
             from app.services.copy_orders import spawn_copies
             # Fix 540: 부모가 실제로 낸 주문 종류를 따른다 — force_market 뿐 아니라 trigger_price 없이 시장가로 나간 경우도 포함
-            spawn_copies(self.db, strategy, origin=origin, force_market=(order.order_type == "MARKET"))
+            self.last_copies = spawn_copies(self.db, strategy, origin=origin, force_market=(order.order_type == "MARKET"), manual_opt_in=copy_subs is True)
         except Exception as _cpe:  # noqa: BLE001
             logger.warning("[3b] 복제 호출 실패 strategy=%s: %s", strategy_id, type(_cpe).__name__)
         return order

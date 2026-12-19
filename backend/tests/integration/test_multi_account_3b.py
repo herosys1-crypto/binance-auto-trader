@@ -176,7 +176,7 @@ def test_row_keys_for_child(db_session, make_user, make_exchange_account, make_s
 
 def test_execution_service_hook_and_gate_skip_wired():
     src = open("app/services/execution_service.py", encoding="utf-8").read()
-    assert 'spawn_copies(self.db, strategy, origin=origin, force_market=(order.order_type == "MARKET"))' in src
+    assert 'spawn_copies(self.db, strategy, origin=origin, force_market=(order.order_type == "MARKET"), manual_opt_in=copy_subs is True)' in src
     assert src.count("raise _CopySkipGate()") == 2 and "and not _is_copy_entry:" in src
 
 

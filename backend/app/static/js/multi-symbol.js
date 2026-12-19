@@ -140,6 +140,7 @@ function _renderMultiSymbolChips() {
 }
 
 async function submitCreateMulti(scheduled = false) {
+  const _copySubs572 = !scheduled && wantCopySubs();   // 👥 Fix 572: 누른 순간의 체크 상태
   // 다중 심볼 모드 — chip 검증된 ✓ valid 심볼만 사용 (사용자 UX v3, 2026-05-12)
   const symbols = _cmMultiSymbols.filter(s => s.status === 'valid').map(s => s.symbol);
   if (!symbols.length) { toast('✓ 유효한 심볼이 1개 이상 필요 (chip 으로 추가 + 검증)', 'error'); return; }
@@ -257,9 +258,9 @@ async function submitCreateMulti(scheduled = false) {
           continue;
         }
         try {
-          await api(`/strategies/${created.id}/start`, { method: 'POST' });
+          const _started = await api(`/strategies/${created.id}/start`, startOptions(_copySubs572));   // 👥 Fix 572
           console.log(`[batch] ${sym} #${created.id} started`);
-          results.push({ symbol: sym, status: 'ok', strategy_id: created.id, message: `#${created.id} 시작 완료 (시작가 ${fmtNum(startPrice)})` });
+          results.push({ symbol: sym, status: 'ok', strategy_id: created.id, message: `#${created.id} 시작 완료 (시작가 ${fmtNum(startPrice)})${copyResultText(_started)}` });
         } catch (startErr) {
           console.error(`[batch] ${sym} #${created.id} start failed`, startErr);
           results.push({ symbol: sym, status: 'partial', strategy_id: created.id, message: `#${created.id} 생성 — 시작 실패: ${startErr.message}` });

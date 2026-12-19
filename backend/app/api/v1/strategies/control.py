@@ -8,7 +8,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user_id, get_db
@@ -18,14 +18,21 @@ from app.core.strategy_status import TERMINAL_STATUSES
 from app.repositories.exchange_account_repository import ExchangeAccountRepository
 from app.repositories.strategy_repository import StrategyRepository
 from app.schemas.strategy import StrategyActionResponse, StrategyDetailResponse
+from app.services.copy_orders import is_legacy_manual, manual_copy_block, result_text
 from app.services.execution_service import ExecutionService, PreflightCheckFailed
 
 router = APIRouter(prefix="/strategies", tags=["strategies"])
 
 
+class StartRequest(BaseModel):
+    """본문 없이 부르면 지금까지와 같다."""
+    copy_subs: StrictBool = False      # 👥 Fix 572: 「서브계정에도 같이 넣기」 — 이번 시작 한 번만
+
+
 @router.post("/{strategy_id}/start", response_model=StrategyActionResponse)
 def start_strategy(
     strategy_id: int,
+    payload: StartRequest | None = None,
     db: Session = Depends(get_db),
     user_id: int = Depends(get_current_user_id),
 ) -> StrategyActionResponse:
@@ -36,6 +43,14 @@ def start_strategy(
     account = ExchangeAccountRepository(db).get(strategy.exchange_account_id)
     if not account:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="⚠️ 거래소 계정이 삭제됐거나 본인 소유가 아닙니다. 「💼 계정」 모달에서 확인하세요.")
+    copy_subs = payload is not None and payload.copy_subs is True
+    if copy_subs:                                                      # 👥 Fix 572: 주 계정 주문 전에 — 주 계정만 들어가고 복제가 조용히 빠지지 않게
+        why = manual_copy_block(db, strategy)
+        if why:
+            if strategy.status == "WAITING" and not (strategy.current_stage or 0) and is_legacy_manual(strategy):
+                strategy.status = "STOPPED"                            # 방금 만든 전략을 예약 대기로 남기지 않는다 · 이미 보유 중인 전략의 상태는 건드리지 않는다
+                db.commit()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"👥 서브계정에 같이 넣을 수 없어 시작하지 않았습니다 — {why}")
 
     try:
         execution_service = ExecutionService(
@@ -44,7 +59,7 @@ def start_strategy(
             api_secret=decrypt_text(account.api_secret_enc),
             is_testnet=account.is_testnet,
         )
-        execution_service.start_stage1(strategy.id, origin="manual")  # ⛔ Fix 371: 사람 「전략 시작」 — 자동매매 중단 중에도 허용
+        execution_service.start_stage1(strategy.id, origin="manual", **({"copy_subs": True} if copy_subs else {}))  # ⛔ Fix 371: 사람 「전략 시작」 — 자동매매 중단 중에도 허용
     except ValueError as e:
         # Bug #12 fix (2026-04-29): start_stage1 실패 시 DB 의 strategy 를 STOPPED
         # 로 마킹해서 orphan WAITING/PENDING 안 남김. 사용자는 retry 시 새 전략 만들면 됨.
@@ -84,7 +99,7 @@ def start_strategy(
     return StrategyActionResponse(
         strategy_id=strategy.id,
         status=strategy.status,
-        message="Stage 1 order submitted",
+        message="Stage 1 order submitted" + (f" · {result_text(getattr(execution_service, 'last_copies', None) or [])}" if copy_subs else ""),
     )
 
 

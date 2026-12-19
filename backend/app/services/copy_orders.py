@@ -7,6 +7,7 @@
 규칙 (이 모듈이 유일한 진실):
   · 전역 스위치 system_settings `copy_orders_mode` = "on" 일 때만. 기본·없음·읽기 실패·모르는 값 = off(복제 없음).
   · 부모 조건: 자동 진입(수동 버튼 아님) · 사람이 만든 전략 아님 · 자식이 아님 · 부모 계정 = 주 계정.
+    예외(Fix 572 · 2026-12-20 사장님 「복제도 같이 해서 사용할수 있게 해줘」): 사람이 「새 전략(기존 방식)」을 시작하면서 「서브계정에도 같이 넣기」를 체크한 그 한 번.
   · 자식 자본 = copy_capital(부모 total_capital, 비율) — None 이면 그 계정 건너뜀. 단계 계획의 계획 자본·계획 수량·추가 증거금도 같은 비율.
   · 계정마다 독립 — 한 계정 실패(행 생성·키·주문)가 부모·다른 계정을 막지 않는다. 실패는 자식 FAILED + RiskEvent COPY_ORDER_FAILED.
   · 같은 부모·같은 계정 자식은 하나뿐(DB 유일 색인 uq_strategy_copy_parent_account) — 이미 있으면 건너뜀.
@@ -155,12 +156,21 @@ def _fail(db: Any, parent: Any, account_id: int, child_id: int | None, err: Base
             pass
 
 
-def eligible_parent(db: Any, parent: Any, origin: str) -> bool:
+def is_legacy_manual(parent: Any) -> bool:
+    """사람이 「➕ 새 전략 (기존 방식)」 창으로 만든 전략인가 (OBV 자동·워커가 만든 것은 아니다)."""
+    from app.core.risk_constants import LEGACY_MANUAL_PROFILE
+    from app.services import auto_trading_halt as _h
+    return _h.is_manual_strategy(parent) and str(getattr(parent, "entry_profile", None) or "") == LEGACY_MANUAL_PROFILE
+
+
+def eligible_parent(db: Any, parent: Any, origin: str, *, manual_opt_in: bool = False) -> bool:
     if parent is None or is_copy(parent) or origin == COPY_ORIGIN:
         return False
     from app.services import auto_trading_halt as _h
     if _h.is_manual_action(origin) or _h.is_manual_strategy(parent):   # 사람이 누른 진입·사람이 만든 전략은 복제 안 함
-        return False
+        # Fix 572: 단, 기존 방식 전략을 사람이 시작하면서 체크한 경우만(True 그 자체 — 1·"true" 는 아님)
+        if not (manual_opt_in is True and _h.is_manual_action(origin) and is_legacy_manual(parent)):
+            return False
     if not mode_on(db):
         return False
     try:
@@ -168,6 +178,41 @@ def eligible_parent(db: Any, parent: Any, origin: str) -> bool:
         return primary_account_id(db) == int(parent.exchange_account_id)
     except Exception:  # noqa: BLE001
         return False
+
+
+def manual_copy_block(db: Any, parent: Any) -> str | None:
+    """Fix 572 — 체크하고 시작할 때 **주 계정 주문 전에** 본다. 복제할 수 없는 이유(사람용 문구) · 되면 None."""
+    if not mode_on(db):
+        return "「따라 하기」 전체 스위치가 꺼져 있습니다."
+    if is_copy(parent) or not is_legacy_manual(parent):
+        return "서브계정에 같이 넣기는 「새 전략 (기존 방식)」에서만 됩니다."
+    if not eligible_parent(db, parent, "manual", manual_opt_in=True):
+        return "주 계정 전략만 서브계정에 같이 넣을 수 있습니다."
+    if not current_targets(db):
+        return "지금 따라 할 서브계정이 없습니다 (계정 켜짐·비율·Kill-Switch 확인)."
+    return None
+
+
+def has_copies(db: Any, parent: Any) -> bool:
+    from sqlalchemy import select
+    from app.models.strategy_instance import StrategyInstance
+    return db.execute(select(StrategyInstance.id).where(StrategyInstance.copy_parent_id == parent.id).limit(1)).scalar() is not None
+
+
+def followed_parent(db: Any, parent: Any) -> bool:
+    """대조(Fix 542) 대상 = 자동 복제 부모, 또는 사람이 체크해서 실제로 복제 행이 생긴 기존 방식 전략."""
+    return eligible_parent(db, parent, "auto") or (eligible_parent(db, parent, "manual", manual_opt_in=True) and has_copies(db, parent))
+
+
+def result_text(results: list[dict]) -> str:
+    """시작 응답에 붙일 계정별 결과 한 줄."""
+    if not results:
+        return "서브계정: 들어간 계정 없음 — 확인 필요"
+    groups = {"ok": [], "already": [], "bad": []}
+    for r in results:
+        groups["ok" if r.get("ok") else "already" if r.get("why") == "already" else "bad"].append(f"#{r['account_id']}")
+    parts = ((groups["ok"], "곳 주문함", ""), (groups["already"], "곳 이미 있음", ""), (groups["bad"], "곳 실패", " — 바이낸스 앱 확인"))
+    return "서브계정: " + " · ".join(f"{len(g)}{t} ({', '.join(g)}){tail}" for g, t, tail in parts if g)
 
 
 def current_targets(db: Any) -> list:
@@ -200,16 +245,17 @@ def _alert_failures(db: Any, parent: Any, fails: list[tuple[int, int | None, str
         NotificationService(db).send_system_alert(
             title=f"👥 서브계정 따라 하기 실패 — 주 계정 #{parent.id} {parent.symbol} {parent.side}",
             body="주 계정은 진입했지만 아래 서브계정은 주문이 실패했습니다.\n" + "\n".join(lines)
-                 + "\n바이낸스 앱에서 그 계정 포지션이 없는지 확인해 주세요. 자동으로 다시 넣지 않습니다 — 넣으려면 전략 목록의 「👥 다시 따라 넣기」를 눌러 주세요.")
+                 + "\n바이낸스 앱에서 그 계정 포지션이 없는지 확인해 주세요. 자동으로 다시 넣지 않습니다."
+                 + (" 전략 번호가 있는 건은 전략 목록의 「👥 다시 따라 넣기」로 넣을 수 있습니다." if any(c for _a, c, _w in fails) else ""))
     except Exception as e:  # noqa: BLE001
         logger.warning("[3b] 복제 실패 알림 실패 parent=%s: %s", getattr(parent, "id", "?"), type(e).__name__)
 
 
-def spawn_copies(db: Any, parent: Any, *, origin: str, make_service=None, force_market: bool = False) -> list[dict]:
+def spawn_copies(db: Any, parent: Any, *, origin: str, make_service=None, force_market: bool = False, manual_opt_in: bool = False) -> list[dict]:
     """부모 1차 주문 뒤 부른다. 반환 = 계정별 결과 [{account_id, child_id, ok, why}]. 예외를 밖으로 던지지 않는다."""
     out: list[dict] = []
     try:
-        if not eligible_parent(db, parent, origin):
+        if not eligible_parent(db, parent, origin, manual_opt_in=manual_opt_in):
             return out
         from sqlalchemy import select
         from app.models.strategy_instance import StrategyInstance
