@@ -337,14 +337,20 @@ def _external_panels() -> list[Panel]:
                       ref="services/pump_flip_live.py (MARGIN_MAX)"),
             # 가족 7일 손실 한도(pumpflip_loss_breaker_usdt)는 관제실이 모든 가족에 자동으로 붙이는 칸을 쓴다 (중복 금지)
             _ctl_from(S, "pumpflip_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
+            _ctl_from(S, "pumpflip_wait_pct", "신호 뒤 실제 가격이 이만큼(%) 더 가야 진입 (SHORT = 더 오르면 · LONG = 더 내리면 · 1번·3번 공용 · 0 = 신호 즉시)", "num", lo=0, hi=50, off_means="0",
+                      ref="services/pump_flip_wait.py"),
+            _ctl_from(S, "pumpflip_wait_hours", "그 가격을 기다리는 시간 (지나면 그 신호는 버림)", "num", lo=1, hi=240, ref="services/pump_flip_wait.py"),
+            _ctl_from(S, "pumpflip_long_enabled", "1번 LONG 실주문 (가격 대기 진입에서만)", "switch", off_means="0", ref="services/pump_flip_live.py (FAM_4HL)"),
+            _ctl_from(S, "pumpflip_wait_sl_short_pct", "대기 진입 SHORT 손절 — 진입가에서 가격 % (지표 확인 갈래는 30% 고정)", "num", lo=3, hi=40, ref="services/pump_flip_wait.py"),
+            _ctl_from(S, "pumpflip_wait_sl_long_pct", "대기 진입 LONG 손절 — 진입가에서 가격 %", "num", lo=3, hi=40, ref="services/pump_flip_wait.py"),
             _ctl_from(S, "pumpflip_extend_part_pct", "포지션 확장 크기 — 진입 증거금의 % (50 = 1,000 이면 500 · 0 = 안 함)", "num", lo=0, hi=100, off_means="0",
                       ref="services/pump_flip_live.py (extend_params)"),
             _ctl_from(S, "pumpflip_extend_roi", "확장하는 손실 ROI% (1번·3번 공용)", "num", lo=5, hi=70, ref="services/pump_flip_live.py (extend_params)"),
             _ctl_from(S, "pumpflip_extend_max_roi", "이 손실 ROI% 를 넘으면 확장 안 하고 손절 (1번·3번 공용)", "num", lo=5, hi=70, ref="services/pump_flip_live.py (extend_params)"),
         ) if c is not None)
-        out.append(Panel(fam="pumpflip", label="급등 정점 SHORT 4시간 1번 · 2배 · 확장 한 번 (Fix 498·548)", group=G_EXTERNAL, gate=gate,
-                         ctls=ctls, job="pump_flip", every="15분 · 주문 매시 :02·:13",
-                         note="신호 뒤 120시간 안에 1시간·4시간봉 RSI·MACD·OBV·CCI 가 처음 모두 약세가 되면 SHORT 2배 · 손실 58% 에서 포지션 확장 한 번 · 손절 = 합친 증거금의 60% · 익절 = ROI 25% 부터 25%씩 · 3번과 함께 켜도 같은 신호는 한 번만 산다"))
+        out.append(Panel(fam="pumpflip", label="급등 정점 4시간 1번 · 2배 · 신호 뒤 ±7% 에서 진입 (Fix 498·548·573)", group=G_EXTERNAL, gate=gate,
+                         ctls=ctls, job="pump_flip", every="15분 · 가격 대기 1분",
+                         note="숏 신호 뒤 실제 가격이 7% 더 오르면 SHORT · 롱 신호 뒤 7% 더 내리면 LONG(72시간 안 · 레버리지와 무관한 코인 가격). 지표 확인 갈래 = 신호 뒤 120시간 안에 1시간·4시간봉 RSI·MACD·OBV·CCI 가 처음 모두 약세가 되면 SHORT 2배 · 손실 58% 에서 포지션 확장 한 번 · 손절 = 합친 증거금의 60% · 익절 = ROI 25% 부터 25%씩 · 3번과 함께 켜도 같은 신호는 한 번만 산다"))
     # 🧪 Fix 526 급등 정점 4H 완화(4hx) — 그림자 감시와 같은 모드 칸 · 실주문은 자기 증거금·손실 한도(관제실 자동 칸)를 넣어야 나간다
     gate = _ctl_from(S, "pumpflip4hx_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_4HX · live_params)")
     if gate is not None:

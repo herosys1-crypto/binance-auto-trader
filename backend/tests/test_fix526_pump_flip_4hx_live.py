@@ -172,7 +172,7 @@ def test_both_workers_order_only_inside_lock():
 
 
 def test_4hx_refuses_untagged_params_and_only_workers_call_open_live(monkeypatch):
-    """교차 감사: 가족 표식 없는 설정(옛 4H 모양)으로 4hx 주문 불가 · open_live 호출처는 두 워커(잠금 안)뿐."""
+    """교차 감사: 가족 표식 없는 설정(옛 4H 모양)으로 4hx 주문 불가 · open_live 호출처는 세 워커(잠금 안)뿐."""
     import pathlib
     monkeypatch.setattr(L, "_mainnet_account_id", lambda db: 3)
     created = []
@@ -181,4 +181,4 @@ def test_4hx_refuses_untagged_params_and_only_workers_call_open_live(monkeypatch
                                  price_now=100, fam=F)[1] and created == []
     callers = sorted(str(p).replace("\\", "/") for p in pathlib.Path("app").rglob("*.py")
                      if "open_live(" in p.read_text(encoding="utf-8").replace("def open_live(", ""))
-    assert callers == ["app/workers/pump_flip_i4_live_worker.py", "app/workers/pump_flip_tf_worker.py"]
+    assert callers == ["app/workers/pump_flip_i4_live_worker.py", "app/workers/pump_flip_tf_worker.py", "app/workers/pump_flip_wait_worker.py"]      # Fix 573 가격 대기 — 같은 잠금

@@ -43,7 +43,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable
@@ -110,6 +110,11 @@ S_NOW = "pumpflip_now_enabled"
 # ⚡ Fix 565 1번 바로 진입 — 가족 키·표식·출처·설정은 FAM_4H 와 같다(같은 「1번」) · 유형만 옛 바로 진입(pump_flip)으로 구별(실적·확장 없음)
 FAM_4HN = LiveFam("pumpflip", SIGNAL, ENTRY_ORIGIN, STYPE, "PUMPFLIP", S_MODE, S_MARGIN, S_MAXC, S_LOSS, None, "SHORT",
                   "PUMPFLIP_START_FAILED", "Fix565", s_enable=S_NOW)
+# ⏳ Fix 573 신호 뒤 7% 더 간 다음 진입 (services/pump_flip_wait.py) — 12/20 사장님 「롱신호가 나오고 -7%가 더 하락하면 포지션에 진입」 → 1번 LONG 갈래도 실주문
+S_WAIT, S_WAIT_H, S_LONG = "pumpflip_wait_pct", "pumpflip_wait_hours", "pumpflip_long_enabled"
+S_WAIT_SL_SHORT, S_WAIT_SL_LONG = "pumpflip_wait_sl_short_pct", "pumpflip_wait_sl_long_pct"
+WAIT_PCT, WAIT_H, WAIT_SL = 7.0, 72.0, {S_WAIT_SL_SHORT: 25.0, S_WAIT_SL_LONG: 15.0}
+FAM_4HL = replace(FAM_4HN, sides_default="LONG", fix="Fix573", s_enable=S_LONG)      # 바로 진입 갈래와 같은 모양(2배 · 사다리 · 확장 없음) · 방향만 LONG · 대기 진입에서만 쓴다
 LIVE_FAMS: dict[str, LiveFam] = {f.key: f for f in (FAM_4H, FAM_4HX, FAM_I4)}      # 키당 하나 — FAM_4HN 은 FAM_4H 와 같은 키라 넣지 않는다(설정·출처가 같다)
 LIVE_SIGNALS = frozenset(f.signal for f in LIVE_FAMS.values())
 LIVE_ORIGINS = frozenset(f.origin for f in LIVE_FAMS.values())
@@ -216,6 +221,12 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     FAM_I4.s_maxc: (str(MAXC_DEFAULT), "이 가족 동시 실주문 종목 수 상한", "Claude가 정함 — 24개월 재생 실제 최대 동시 3"),
     S_NOW: ("1", "1번 바로 진입 갈래 1 = 켬 · 0 = 끔 (1번 모드·증거금·손실 한도는 지금 방식과 같이 씀 · 같은 신호는 먼저 조건이 맞은 쪽만)",
             "사장님 12/16 「신호 즉시 진입 방식으로 되돌리는 … 지금의 로직도 같이 운영해줘 먼저 진입하는 쪽으로」"),
+    S_WAIT: (f"{WAIT_PCT:g}", "신호가 난 뒤 실제 가격이 이만큼(%) 더 가야 진입 — SHORT 은 더 오르면 · LONG 은 더 내리면 (레버리지와 무관한 코인 가격 · 1번·3번 공용) · 0 = 옛 방식(신호 즉시 · SHORT 만)",
+             "사장님 12/20 「숏신호가 나오고 +7%가 더 상승하면 … 롱신호가 나오고 -7%가 더 하락하면 포지션에 진입」"),
+    S_WAIT_H: (f"{WAIT_H:g}", "신호 뒤 이 시간 안에 그 가격에 닿지 않으면 그 신호는 버린다 (시간)", "Claude가 정함"),
+    S_LONG: ("1", "1번 돌파 LONG 실주문 1 = 켬 · 0 = 끔 (가격 대기 진입에서만)", "사장님 12/20 「롱신호가 나오고 -7%가 더 하락하면 포지션에 진입」"),
+    S_WAIT_SL_SHORT: (f"{WAIT_SL[S_WAIT_SL_SHORT]:g}", "대기 진입 SHORT(바로 신호 갈래) 손절 — 실제 진입가에서 가격 % (지표 확인 갈래는 30% 그대로)", "Claude가 정함 — 원래 규칙의 최대폭"),
+    S_WAIT_SL_LONG: (f"{WAIT_SL[S_WAIT_SL_LONG]:g}", "대기 진입 LONG 손절 — 실제 진입가에서 가격 %", "Claude가 정함 — 원래 LONG 규칙 그대로"),
     S_TP1: (f"{TP_START_ROI:g}", "첫 익절 시작 ROI%(TP1 · 이후 +5 사다리) — 1번·3번·4hx 새 인스턴스에만",
             "기본 25 = 지금 그대로 · 후보 35(사장님 12/09 「차후에 진행여부를 정하자」)"),
     S_TRAIL: (f"{TRAIL_RETRACE:g}", "첫 익절 뒤 고점 ROI 대비 이만큼(%p) 되돌리면 잔량 청산 — 1번·3번·4hx 새 인스턴스에만",
@@ -278,6 +289,15 @@ def _rng(db, key, lo, hi, default):
 def exit_params(db) -> tuple[float, float]:
     """(TP1 ROI%, 트레일 되돌림 %p) — 설정 키가 범위 안이면 그 값, 없음·이상하면 지금 그대로(25, 5)."""
     return _rng(db, S_TP1, 5.0, 300.0, TP_START_ROI), _rng(db, S_TRAIL, 1.0, 50.0, TRAIL_RETRACE)
+
+
+def wait_params(db) -> dict:
+    """⏳ Fix 573 {pct, hours}. 없음·이상·조회 실패 = 7% 대기(즉시 진입으로 새지 않게). pct 0 = 옛 즉시 진입."""
+    return {"pct": _rng(db, S_WAIT, 0.0, 50.0, WAIT_PCT), "hours": _rng(db, S_WAIT_H, 1.0, 240.0, WAIT_H)}
+
+
+def wait_sl_pct(db, key: str) -> float:
+    return _rng(db, key, 3.0, 40.0, WAIT_SL[key])
 
 
 def extend_params(db, fam: LiveFam) -> dict:
@@ -429,7 +449,8 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     tags = {"force_sl_enabled_override": True, "force_sl_roi_override": Decimal(str(nums["sl_roi"])),
             "tp1_pct_override": Decimal(str(tp1_roi)), "trailing_retrace_pct": Decimal(str(trail)), "entry_signal": fam.signal,
             "entry_signal_meta": {"fix": fam.fix, "fam": fam.key, "side": nums["side"], "entry_ref": float(ev["price"]), "sl": float(ev["sl"]),
-                                  "tp": float(ev["tp"]), "sig_t": ev.get("sig_t"), "entry_t": ev.get("t"), "opened_at": now.isoformat()}}
+                                  "tp": float(ev["tp"]), "sig_t": ev.get("sig_t"), "entry_t": ev.get("t"), "opened_at": now.isoformat(),
+                                  **({"wait": ev["wait"]} if ev.get("wait") else {})}}      # ⏳ Fix 573 대기 폭·기준가
     if fam.s_extend:
         from app.services.pump_flip_extend import meta_for
         ext = meta_for(p.get("extend"))

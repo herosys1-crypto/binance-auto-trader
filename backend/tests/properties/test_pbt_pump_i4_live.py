@@ -110,6 +110,7 @@ def test_k4_once_per_signal(entries, runs, stock):
         mp.setattr("app.core.redis_client.get_redis_client", lambda: red); mp.setattr(LW, "record", lambda db, fam=None: {"n": 0, "wins": 0, "sum": 0.0})
         mp.setattr(N, "NotificationService", lambda db: type("S", (), {"send_system_alert": lambda self, **k: None})())
         mp.setattr(L, "live_params", lambda db, fam=None: {"ok": True, "why": ""})
+        mp.setattr(L, "wait_params", lambda db: {"pct": 0.0, "hours": 72.0})             # Fix 573: 옛 즉시 진입 모드의 성질
         mp.setattr(L, "open_live", lambda db, sym, ev, p, **k: got.append((sym, now[0] - ev["t"])) or (True, "#1"))
         mp.setattr(L, "confirmed_coin", lambda db, sym: (int(sym[1:]) not in stock, "코인 아님"))          # Fix 550: 코인 아닌 종목은 절대 안 산다
         for m in runs:
@@ -173,6 +174,7 @@ def test_k5_now_and_confirm_buy_each_signal_once(sigs, runs, redis_fail):
         mp.setattr("app.core.redis_client.get_redis_client", lambda: red); mp.setattr(LW, "record", lambda db, fam=None: {"n": 0, "wins": 0, "sum": 0.0})
         mp.setattr(N, "NotificationService", lambda db: type("S", (), {"send_system_alert": lambda self, **k: None})())
         mp.setattr(L, "live_params", lambda db, fam=None: {"ok": True, "why": ""})
+        mp.setattr(L, "wait_params", lambda db: {"pct": 0.0, "hours": 72.0})             # Fix 573: 옛 즉시 진입 모드의 성질
         mp.setattr(L, "open_live", op)
         mp.setattr(L, "confirmed_coin", lambda db, sym: (True, ""))
         for m in sorted(runs):

@@ -23,7 +23,7 @@ H4_READY = {"pumpflip_mode": "on", "pumpflip_margin_usdt": "1000", "pumpflip_los
 @pytest.fixture
 def settings(monkeypatch):
     store = {}
-    monkeypatch.setattr(L, "_s", lambda db, k: store.get(k))
+    monkeypatch.setattr(L, "_s", lambda db, k: store.get(k, "0" if k == L.S_WAIT else None))      # Fix 573: 이 파일·565 시험 = 옛 즉시 진입(대기 0)
     return store
 
 

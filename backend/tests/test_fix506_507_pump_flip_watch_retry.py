@@ -208,5 +208,16 @@ def test_main_run_writes_board_and_near(monkeypatch):
 
 def test_retry_job_schedule_is_utc_4h():
     src = open("app/workers/scheduler_runner.py", encoding="utf-8").read()
-    assert 'guarded_job("pump_flip_retry"' in src
+    assert 'guarded_job("pump_flip_4h_retry"' in src
     assert 'CronTrigger(hour="0,4,8,12,16,20", minute="4,8", timezone="UTC")' in src
+
+
+def test_scheduler_job_ids_are_unique():
+    """Fix 574: 같은 id 로 두 번 등록하면 뒤엣것이 앞엣것을 조용히 지운다(replace_existing) — 4H 마감 재시도가 Fix 549 뒤로 한 번도 돌지 않았다."""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "app/workers/scheduler_runner.py").read_text(encoding="utf-8")
+    code = "\n".join(x for x in src.splitlines() if not x.lstrip().startswith("#"))
+    for pat in (r'\bid="([^"]+)"', r'guarded_job\("([^"]+)"'):
+        ids = re.findall(pat, code)
+        assert len(ids) > 50 and sorted(ids) == sorted(set(ids)), {i for i in ids if ids.count(i) > 1}

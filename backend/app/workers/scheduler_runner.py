@@ -1108,9 +1108,9 @@ def start_scheduler() -> None:
         from app.workers.pump_flip_worker import run_pump_flip_once
         run_pump_flip_once(retry=True)
     scheduler.add_job(
-        guarded_job("pump_flip_retry", 150, _pump_flip_retry),
+        guarded_job("pump_flip_4h_retry", 150, _pump_flip_retry),
         trigger=CronTrigger(hour="0,4,8,12,16,20", minute="4,8", timezone="UTC"),
-        id="pump_flip_retry", replace_existing=True, max_instances=1, coalesce=True,
+        id="pump_flip_4h_retry", replace_existing=True, max_instances=1, coalesce=True,
     )
     # 🧪 Fix 509 (2026-12-03 사장님 「그림자로 1시간봉 일봉 감시 개발해줘」): 급등 정점 1시간봉·일봉 그림자 — 주문 없음.
     #   :06 :21 :36 :51 (4H :01 · 재시도 :04·:08 과 겹치지 않게). 끄기 = pumpflip1h_mode / pumpflip1d_mode = off.
@@ -1145,6 +1145,12 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="2,13"),
         id="pump_flip_confirm", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # ⏳ Fix 573 (2026-12-20 사장님 「숏신호가 나오고 +7%가 더 상승하면 … 롱신호가 나오고 -7%가 더 하락하면 포지션에 진입으로 수정해줘」): 1분마다 대기 신호의 현재가만 본다
+    #   (대기 종목당 무게 1). 끄기 = pumpflip_wait_pct 0 (옛 신호 즉시 진입으로 돌아감).
+    def _pump_flip_wait():
+        from app.workers.pump_flip_wait_worker import run_pump_flip_wait_once
+        run_pump_flip_wait_once()
+    scheduler.add_job(guarded_job("pump_flip_wait", 50, _pump_flip_wait), trigger=IntervalTrigger(seconds=60), id="pump_flip_wait", replace_existing=True, max_instances=1, coalesce=True)
     # 🧪 Fix 552 (2026-12-15 사장님 「비트코인 OBV·MACD 약세 숏도 그림자로 만들어줘」): 비트코인 일봉 OBV·MACD 약세 날 「급등 뒤 약한 바닥」 코인 SHORT 그림자 — 주문 없음.
     #   4시간봉 마감 뒤 :19 · :49(따라잡기) UTC. 비트코인이 약세가 아니면 코인 봉 조회 0. 끄기 = btcweak_mode = off.
     def _btc_weak_short():

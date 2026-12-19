@@ -56,6 +56,8 @@ def board_line(raw) -> str | None:
         return None
     e = d.get("extend") or {}
     how = f" · 2배·−{e['roi']:g}% 에서 {100 * e['part']:g}% 확장" if e.get("part") else ""
+    if d.get("wait"):
+        how += f" · 신호 뒤 실제 가격 {d['wait']:g}% 더 간 다음 진입"
     return ("실주문 준비됨" if d.get("ready") else f"실주문 안 함 — {d.get('why') or '?'}") + how + " · " + record_text(d.get("record") or {})
 
 
@@ -103,7 +105,8 @@ def run_family(fam, name: str | None = None) -> dict:
         except Exception as e:                                              # noqa: BLE001 — 실적 표시는 주문과 무관
             db.rollback()
             logger.warning("[%s] 실적 조회 실패: %s", fam.fix, type(e).__name__)
-        if live["ok"]:
+        stat["wait"] = PL.wait_params(db)["pct"]                            # ⏳ Fix 573: 0 이 아니면 여기서는 주문하지 않는다 — pump_flip_wait_worker 가 가격을 기다렸다 산다
+        if live["ok"] and not stat["wait"]:
             from app.integrations.binance.client import BinanceClient, get_ip_ban_remaining_sec
             now = W._now_ms()
             rows = [] if get_ip_ban_remaining_sec() > 0 else db.execute(select(Row).where(
