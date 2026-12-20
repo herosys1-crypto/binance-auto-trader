@@ -53,7 +53,7 @@ class World:
         if iv != "15m" and self.now < self.stale_until:
             last = min(last, CLOSE - 2 * ms) if self.frozen else last - ms     # 멈춤 = CLOSE 에 마감한 봉부터 안 옴 · 아니면 늘 한 봉 늦음
         out = []
-        end = last + (2 if iv == "15m" else 1) * ms                 # 15분봉은 실제 응답처럼 진행 중 봉까지
+        end = last + 2 * ms                                         # 실제 응답처럼 그때 만들어지던 봉까지(묵은 응답이면 덜 찬 마지막 봉 · Fix 582)
         for t in range(last - (399 if iv == "15m" else 99) * ms, end, ms):
             lo = self.lows.get(t, 0.8 if t == self.exit_t else 0.995) if iv == "15m" else 0.995
             if start is None or t >= start:
@@ -276,7 +276,7 @@ def test_new_signal_on_owed_bar_is_recorded_with_real_judge(monkeypatch):
             return plain(sym, iv, start)
         w.calls.append((sym, iv))
         rows = [[b["t"] + shift, b["o"], b["h"], b["l"], b["c"], 0, 0, 0] for b in bars]
-        return rows[:-1] if w.now < w.stale_until else rows
+        return rows if w.now < w.stale_until else rows + [[CLOSE] + [bars[-1]["c"]] * 4 + [0, 0, 0]]     # 진행 중 봉이 있어야 확정(Fix 582)
     w.klines = klines
     w.cycle(CLOSE + 60_000)
     assert w.state()["mode"] == "IDLE"

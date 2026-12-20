@@ -133,7 +133,10 @@ def test_short_inputs_no_exception():
 
 # ─────────── 워커 한 종목 처리 (네트워크 없이) ───────────
 def _rows(bars):
-    return [[b["t"], b["o"], b["h"], b["l"], b["c"], 0, b["t"] + H4 - 1, 0] for b in bars]
+    """거래소 응답 모양 — 끝에 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)."""
+    last = bars[-1]
+    return [[b["t"], b["o"], b["h"], b["l"], b["c"], 0, b["t"] + H4 - 1, 0]
+            for b in bars + [{"t": last["t"] + H4, **{k: last["c"] for k in "ohlc"}}]]
 
 
 def test_worker_process_symbol_first_seen_and_stale():

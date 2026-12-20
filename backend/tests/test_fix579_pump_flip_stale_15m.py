@@ -71,7 +71,7 @@ def test_4hx_live_not_chased_when_15m_stale(monkeypatch, how):
 
     def klines(self, symbol, interval, limit, start_time=None):
         if interval == "4h":
-            return [[close - k * H4, 1.0, 1.01, 0.99, 1.0, 0, close - (k - 1) * H4 - 1, 0] for k in range(170, 0, -1)]
+            return [[close - k * H4, 1.0, 1.01, 0.99, 1.0, 0, close - (k - 1) * H4 - 1, 0] for k in range(170, -1, -1)]      # 끝 = 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)
         return [[close + k * M15, 1.0, 1.005, 0.995, 1.0, 0, close + (k + 1) * M15 - 1, 0] for k in have]
     monkeypatch.setattr(C.BinanceClient, "get_klines", klines)
     monkeypatch.setattr(W, "_last_price", lambda bc, sym: prices.append(sym) or 1.0)
