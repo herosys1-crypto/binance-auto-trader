@@ -1573,6 +1573,17 @@
       <!-- v224 monitoring card MOVED UP to right after 지금 운영 상태 (v225 2026-08-23 사장님!) -->
 
       <!-- 🧑‍⚖️ Fix 430 (2026-10-10 사장님): 전략 운영팀 성적표 — 규칙 교차 검증·장세별 배치표 (분석 전용) -->
+      <!-- 🔻 Fix 586 (2026-12-21 사장님 「4H 감시 목록 화면표시를 왼쪽 모니터링 맨위에 표시해줘」 · 화면 캡처로 고른 자리 = 급등 정점 카드 위): 4시간봉 약세 다이버전스 감시 목록 (표시만 · 주문 없음) -->
+      <div id="bdiv-watch-card" class="card rounded-lg" style="padding:8px 10px;background:linear-gradient(135deg,rgba(239,68,68,0.14),rgba(168,85,247,0.10));border:1px solid rgba(239,68,68,0.45)">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;flex-wrap:wrap">
+          <div style="font-weight:600;font-size:13px">🔻 4H 전고점 돌파 · 힘 빠짐 감시</div>
+          <div style="display:flex;gap:6px;align-items:center"><span id="bdiv-watch-meta" class="text-xs" style="color:#94a3b8"></span><button type="button" onclick="loadBdivWatch()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white px-2 rounded">🔄</button></div>
+        </div>
+        <div id="bdiv-watch-body" class="text-xs" style="margin-top:4px">불러오는 중…</div>
+      </div>
+
+      <!-- 📨 Fix 517 인스턴스 없는 그림자 가족 진행 + 최근 알림 · Fix 586(12/21 사장님 「이것도 왼쪽으로 2번째로 옮겨줘」): 왼쪽 2번째 · 5건 + 더보기 -->
+      <div id="shadow-activity" class="card rounded-lg" style="display:none;padding:2px 0;border:1px solid rgba(196,181,253,0.35)"></div>
       <!-- 🧪 Fix 500 (2026-12-02): 급등 정점 SHORT · 돌파 LONG 그림자 현황 (주문 없음 · 읽기 전용) -->
       <div id="pump-flip-card" class="card rounded-lg" style="padding:8px 12px;background:linear-gradient(135deg,rgba(239,68,68,0.10),rgba(34,197,94,0.10));border:1px solid rgba(148,163,184,0.4)">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
@@ -1836,8 +1847,7 @@
           <tbody id="strategies-tbody"><tr><td colspan="9" class="text-center text-slate-500 py-3 text-xs">로딩 중...</td></tr></tbody>
         </table>
       </div>
-      <!-- 📨 Fix 517: 인스턴스 없는 그림자 가족 진행 + 최근 알림 한 줄 · Fix 521(12/07 사장님 「진행중인 포지션 아래에 넣어줘」): 표 아래로 옮김 -->
-      <div id="shadow-activity" class="border-t border-slate-800 bg-slate-900/40"></div>
+      <!-- 📨 Fix 517 그림자 가족 진행 → Fix 586(12/21 사장님 「이것도 왼쪽으로 2번째로 옮겨줘」): 왼쪽 열 4H 감시 카드 아래로 옮김 -->
     </div>
   </div>
 
@@ -3068,6 +3078,7 @@ function openBBMiddleRanking(direction) {
 <script src="/static/js/dashboard-refresh.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/templates-panel.js?v=20260722v119-grid-align"></script>
 <script src="/static/js/indicators.js?v=20260722v119-grid-align"></script>
+<script src="/static/js/more-list.js?v=fix586"></script>   <!-- 📋 Fix 586 공용 「더보기」(5개만 보이기) — 아래 카드 스크립트보다 먼저 -->
 <script src="/static/js/strategy-activity.js?v=fix525"></script>
 <script src="/static/js/strategies-list.js?v=20260904-fix341-ladder-split"></script>
 <script src="/static/js/external-positions.js?v=20260722v119-grid-align"></script>
@@ -3094,6 +3105,7 @@ function openBBMiddleRanking(direction) {
 <script src="/static/js/strategy-council.js?v=fix457"></script>
 <script src="/static/js/legacy-toggle.js?v=fix499"></script>
 <script src="/static/js/pump-flip.js?v=fix506"></script>
+<script src="/static/js/bdiv-watch.js?v=fix586"></script>
 <script src="/static/js/strategy-suggestions.js?v=20260826-fix107-content-type"></script>
 <script src="/static/js/live-pump-dump-alerts.js?v=20260814v148a-pump-reversal-short"></script>
 <script src="/static/js/tp-sl-advisor.js?v=20260813v134-learning"></script>

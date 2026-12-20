@@ -221,6 +221,7 @@
   function renderShadow(rows) {
     const box = document.getElementById('shadow-activity');
     if (!box) return;
+    box.style.display = rows.length ? '' : 'none';           // 📋 Fix 586: 왼쪽 열 카드 — 비면 숨김
     if (!rows.length) { if (box.innerHTML) box.innerHTML = ''; lastShadowHtml = ''; return; }
     const open = localStorage.getItem('shadowActivityOpen') !== '0';
     const items = rows.map(r => {
@@ -229,9 +230,10 @@
       const head = `<b>${esc(r.symbol)}</b> ${side} <span style="color:#64748b">${esc(r.fam)}</span> · 진입 ${num(r.entry)} · 손절 ${num(r.sl)} · 익절 ${num(r.tp)} <span style="color:#64748b">${ago(r.opened_at)}</span>${kids}`;
       const sub = [r.mgr ? mgrText(r.mgr) : '', r.note ? '📨 ' + noteHtml(r.note) : ''].filter(Boolean).map(x => `<div style="padding-left:12px">${x}</div>`).join('');
       return `<div style="padding:3px 0;border-bottom:1px solid #1e293b">${head}${sub}</div>`;
-    }).join('');
+    });
+    const itemsHtml = window.moreList ? window.moreList('shadow', items) : items.join('');   // 📋 Fix 586 5건 + 더보기
     const html = `<details ${open ? 'open' : ''} ontoggle="localStorage.setItem('shadowActivityOpen', this.open ? '1' : '0')" style="padding:4px 12px;font-size:var(--font-sm)">` +
-      `<summary style="cursor:pointer;color:#c4b5fd">🧪 그림자 가족 진행 ${rows.length}건 <span style="color:#64748b">(가상 기록 · 주문 없음)</span></summary>${items}</details>`;
+      `<summary style="cursor:pointer;color:#c4b5fd">🧪 그림자 가족 진행 ${rows.length}건 <span style="color:#64748b">(가상 기록 · 주문 없음)</span></summary>${itemsHtml}</details>`;
     if (html !== lastShadowHtml) { box.innerHTML = html; lastShadowHtml = html; }      // 같으면 다시 그리지 않음(펼침·스크롤 유지)
   }
 

@@ -1191,6 +1191,25 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="12", timezone="UTC"),
         id="vsh_short", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🔻 Fix 586 (2026-12-21 사장님 「4시간 차트 … 주가가 전고점을 넘는 심볼코인을 모니터링해서 표시해주고」 · 「왼쪽 모니터링 맨위에 표시」):
+    #   4시간봉 약세 다이버전스 감시 목록 — 표시만, 주문 없음. scan = 4시간봉 마감 뒤 :14 UTC · board = 15분마다 :10·:25·:40·:55. 끄기 = bdiv_mode = off.
+    def _bdiv_scan():
+        from app.workers.bdiv_watch_worker import run_bdiv_watch_once
+        run_bdiv_watch_once("scan")
+    scheduler.add_job(
+        guarded_job("bdiv_scan", 900, _bdiv_scan),
+        trigger=CronTrigger(hour="0,4,8,12,16,20", minute="14", timezone="UTC"),
+        id="bdiv_scan", replace_existing=True, max_instances=1, coalesce=True,
+    )
+
+    def _bdiv_board():
+        from app.workers.bdiv_watch_worker import run_bdiv_watch_once
+        run_bdiv_watch_once("board")
+    scheduler.add_job(
+        guarded_job("bdiv_board", 300, _bdiv_board),
+        trigger=CronTrigger(minute="10,25,40,55", timezone="UTC"),
+        id="bdiv_board", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🧪 Fix 569 (2026-12-19 사장님 「이 꺾임 조건으로 … 우리로직을 수정한 자동매매 로직을 하나 만들어줘」 · 「최소한 선택한 부분에서 진입하는 로직」):
     #   급등 꺾임 SHORT 그림자 4갈래 tpk0·tpk7·tpkA·tpkB — 주문 없음. 매시 :44 UTC(신호는 4시간봉 마감 시간만). 끄기 = turnpk_mode = off.
     def _turn_peak():

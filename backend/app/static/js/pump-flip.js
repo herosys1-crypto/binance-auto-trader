@@ -10,6 +10,7 @@
   const sideTag = s => s === 'SHORT' ? '<b style="color:#ef4444">SHORT</b>' : '<b style="color:#22c55e">LONG</b>';
   const kst = iso => { if (!iso) return '—'; const d = new Date(iso); return d.toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
   const th = 'style="text-align:left;color:#94a3b8;font-weight:normal;padding-right:8px"';
+  const ML = (k, a, o) => window.moreList ? window.moreList(k, a, o) : a.join('');   // 📋 Fix 586 5개 + 더보기
 
   async function loadPumpFlip() {
     const body = document.getElementById('pump-flip-body');
@@ -24,9 +25,9 @@
     const S = d.summary || {}, A = S.ALL || {}, sh = S.SHORT || {}, lg = S.LONG || {};
     const sumLine = `<div style="margin-bottom:6px">마감 ${A.n || 0}건 · 승 ${A.wins || 0} · 합계 <b style="color:${col(A.sum)}">${pnl(A.sum)}</b> <span style="color:#94a3b8">(증거금 100 기준)</span>` +
       ` · SHORT ${sh.n || 0}건 ${pnl(sh.sum)} · LONG ${lg.n || 0}건 ${pnl(lg.sum)}</div>`;
-    const open = (d.open || []).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${num(t.entry)}</td><td style="color:#ef4444">${num(t.sl)}</td><td style="color:#22c55e">${num(t.tp)}</td><td>${kst(t.opened_at)}</td></tr>`).join('');
-    const watch = (d.watching || []).map(w => `<span style="border:1px solid #47556966;border-radius:6px;padding:1px 6px;margin:2px;display:inline-block">${esc(w.symbol)} · 7일 최고 ${num(w.hi7)} ${w.prior ? '<span style="color:#f59e0b">2차 급등(LONG 만)</span>' : '<span style="color:#94a3b8">SHORT 대기</span>'}</span>`).join('');
-    const recent = (d.recent || []).slice(0, 8).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${esc(t.why)}</td><td style="color:${col(t.roi)}">${pnl(t.roi)}</td><td>${kst(t.closed_at)}</td></tr>`).join('');
+    const open = ML('pf-open', (d.open || []).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${num(t.entry)}</td><td style="color:#ef4444">${num(t.sl)}</td><td style="color:#22c55e">${num(t.tp)}</td><td>${kst(t.opened_at)}</td></tr>`), { row: true, cols: 6 });
+    const watch = ML('pf-watch', (d.watching || []).map(w => `<span style="border:1px solid #47556966;border-radius:6px;padding:1px 6px;margin:2px;display:inline-block">${esc(w.symbol)} · 7일 최고 ${num(w.hi7)} ${w.prior ? '<span style="color:#f59e0b">2차 급등(LONG 만)</span>' : '<span style="color:#94a3b8">SHORT 대기</span>'}</span>`));
+    const recent = ML('pf-recent', (d.recent || []).slice(0, 20).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${esc(t.why)}</td><td style="color:${col(t.roi)}">${pnl(t.roi)}</td><td>${kst(t.closed_at)}</td></tr>`), { row: true, cols: 5 });
     // 👀 Fix 506 감시 후보 표 (워커가 이미 계산한 값 · 15분마다 · 판정과 무관한 표시용)
     const B = d.board || null;
     let boardHtml = '';
@@ -50,8 +51,8 @@
         return '<span style="color:#94a3b8">정점 신호 기다림</span>';
       };
       const modeTag = m => m === 'WATCH' ? '<b style="color:#c4b5fd">대기</b>' : (m === 'SHORT' || m === 'LONG' ? '<b>보유</b>' : '감시');
-      const rows = B.rows.slice(0, 15).map(r => `<tr><td>${esc(r.sym)}</td><td>${modeTag(r.mode)}</td><td style="color:${col(r.chg24)}">${r.chg24 == null ? '—' : pnl(r.chg24) + '%'}</td><td>${cond(r.near)}</td><td>${wait(r)}</td><td style="color:#64748b">${r.arm_left_h == null ? '—' : r.arm_left_h + 'h'}</td></tr>`).join('');
-      const more = B.rows.length > 15 ? `<div style="color:#64748b">… 외 ${B.rows.length - 15}종목</div>` : '';
+      const rows = ML('pf-board', B.rows.map(r => `<tr><td>${esc(r.sym)}</td><td>${modeTag(r.mode)}</td><td style="color:${col(r.chg24)}">${r.chg24 == null ? '—' : pnl(r.chg24) + '%'}</td><td>${cond(r.near)}</td><td>${wait(r)}</td><td style="color:#64748b">${r.arm_left_h == null ? '—' : r.arm_left_h + 'h'}</td></tr>`), { row: true, cols: 6 });
+      const more = '';
       const LR = d.last_retry || null;
       const retryTxt = LR && LR.at ? ` · 마감 직후 재시도 ${new Date(LR.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} (${LR.skipped ? '건너뜀 ' + esc(LR.skipped) : '밀린 ' + (LR.active || 0) + '종목'})` : '';
       boardHtml = `<div style="overflow-x:auto;margin-top:6px"><div style="color:#c4b5fd">감시 후보 ${B.rows.length}종목 · 다음 4H 판정 ${next4}${retryTxt}</div>` +
