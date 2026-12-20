@@ -303,8 +303,8 @@ def owed(st: dict, now_ms: int, cur: str, tf_ms: int) -> bool:
 def arm_end(r, key: str) -> int:
     """무장이 끝나는 시각(없으면 0). 남은 시간은 읽는 순간 기준이라 그 순간의 시각에 더한다 — 회차 시작 시각에 더하면
     앞 종목들을 처리한 시간만큼 이르게 나와, 마감 1분 남짓 뒤에 끝나는 무장의 마지막 봉을 빠뜨린다."""
-    left = r.ttl(key)
-    return _now_ms() + left * 1000 if isinstance(left, int) and left > 0 else 0
+    left = r.pttl(key)                      # 밀리초(Fix 583) — 초 단위 ttl 은 반올림이라 마감 앞뒤 0.5초에서 봉 하나가 갈린다
+    return _now_ms() + left if isinstance(left, int) and left > 0 else 0
 
 
 def settle_owed(before: dict, after: dict, watched: bool, arm_end_ms: int, now_ms: int, cur: str, tf_ms: int) -> dict:
@@ -313,9 +313,13 @@ def settle_owed(before: dict, after: dict, watched: bool, arm_end_ms: int, now_m
     st = {k: v for k, v in after.items() if k != "owe"}
     if watched or before.get("mode", "IDLE") != "IDLE":
         due = max(now_ms, arm_end_ms if watched else 0) // tf_ms * tf_ms - tf_ms
+        if arm_end_ms <= 0:     # Fix 583·584: 종목을 고르는 도중 무장이 끝남(목록에서 이미 빠졌어도) — 앞 회차가 적어 둔 마지막 봉을 지우지 않는다
+            due = max(due, _ms(before.get("owe")))
     else:
         due = _ms(before.get("owe"))
-    if st.get("mode", "IDLE") == "IDLE" and _ms(st.get(cur)) < due:
+    # Fix 584: 무장 끝을 읽은 회차면 보유·대기 중에도 적는다 — 청산되는 회차에서 무장 끝을 못 읽어도 앞 회차의 값이 남게
+    # (고르는 데는 IDLE 일 때만 쓴다 · 무장이 없는 1d 보유 종목은 그대로 안 적는다)
+    if (st.get("mode", "IDLE") == "IDLE" or (watched and arm_end_ms > 0)) and _ms(st.get(cur)) < due:
         st["owe"] = due
     return st
 
@@ -424,7 +428,6 @@ def _run(r, stat: dict, retry: bool) -> bool:
         bc = BinanceClient(api_key="", api_secret="", is_testnet=False)   # 공개 시세만 — 키 없음(서명 요청 안 함)
         p = _params(db)
         tg = _setting(db, "pumpflip_telegram", "1").lower() not in ("0", "false", "off")
-        now = _now_ms()
         chg24: dict[str, float] = {}
         if not retry:                           # 재시도는 티커를 받지 않는다(무게 0) — 이미 무장된 종목만
             try:
@@ -440,7 +443,10 @@ def _run(r, stat: dict, retry: bool) -> bool:
             except Exception as e:                  # noqa: BLE001 — 새 무장만 건너뛰고 기존 상태 종목은 계속
                 stat["skipped"] = f"ticker:{type(e).__name__}"
         dec = lambda k: k.decode() if isinstance(k, bytes) else k
+        # Fix 583: 회차의 시각·무장 종목·무장 끝을 한자리에서 읽는다 — 그 사이(티커)나 종목을 도는 중에 무장이 끝나면 그동안 마감한 봉을 놓쳤다
+        now = _now_ms()
         armed = {dec(k).split(":", 2)[2] for k in r.scan_iter("pumpflip:arm:*")}
+        ends = {s: arm_end(r, _k_arm(s)) for s in armed}
         stated = {dec(k).split(":", 2)[2] for k in r.scan_iter("pumpflip:state:*")}
         from app.services.pump_flip_live import non_coin_symbols
         drop = non_coin_symbols(db, armed)      # 🪙 Fix 550: 주식형 등은 새로 감시하지 않는다(이미 신호 대기·가상 보유 중인 것은 끝까지 본다)
@@ -493,7 +499,7 @@ def _run(r, stat: dict, retry: bool) -> bool:
             except Exception as e:              # noqa: BLE001 — 한 종목 실패는 상태를 바꾸지 않는다
                 logger.warning("[pumpflip] %s 건너뜀: %s", sym, e)
                 continue
-            st = settle_owed(st0, st, sym in armed, arm_end(r, _k_arm(sym)) if sym in armed else 0, now, "last4", H4)
+            st = settle_owed(st0, st, sym in armed, ends.get(sym, 0), now, "last4", H4)
             for ev in evs:
                 if ev["type"] == "signal":                  # 신호만 난 것도 남긴다(검증용 · 최근 500개)
                     r.lpush("pumpflip:signals", json.dumps({"sym": sym, **ev}))

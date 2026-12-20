@@ -16,6 +16,9 @@ CLOSE = 1_760_000_000_000 // H4 * H4                       # 청산 = 이 4H 마
 NAMES = ["4h", "4hx", "1h"]
 
 
+def w_tf(name): return H4 if name == "4h" else T.FAMS[name].tf_ms
+
+
 class World:
     """보유 중인 종목 하나(무장 없음). CLOSE 직전 15분봉에서 익절. stale_until 전에는 마감 봉 응답에 마지막 봉이 없다."""
 
@@ -23,7 +26,8 @@ class World:
         import app.integrations.binance.client as C
         self.name, self.now, self.judged, self.calls, self.stale_until = name, CLOSE + 60_000, [], [], stale_until
         self.frozen, self.lows = False, {}
-        self.lag = 0                                       # 회차 시작부터 이 종목 차례까지 걸린 시간(앞 종목들의 요청)
+        self.lag, self.turn = 0, False                     # 회차가 종목을 고른 때부터 이 종목 차례까지 걸린 시간(앞 종목들의 요청)
+        self.gap, self.listed = 0, False                   # 무장 목록을 읽고 무장 끝을 읽기까지 걸린 시간
         self.exit_t = CLOSE - M15                          # 익절선을 찍는 15분봉
         if name == "4h":
             from tests.test_fix506_507_pump_flip_watch_retry import _env
@@ -31,7 +35,19 @@ class World:
         else:
             from tests.test_fix509_pump_flip_tf import _env
             (self.r, _rec), self.tf, self.key, self.cur = _env(monkeypatch, self.now, {}, []), T.FAMS[name].tf_ms, f"pumpflip{name}", "lastb"
-        monkeypatch.setattr(W, "_now_ms", lambda: self.now + (self.lag if self.calls else 0))
+        monkeypatch.setattr(W, "_now_ms", lambda: self.now + (self.lag if self.turn else self.gap if self.listed else 0))
+        get, scan = self.r.get, self.r.scan_iter
+
+        def get_(k):                                       # 상태를 다 읽었으면 종목을 도는 중
+            self.turn = self.turn or k == f"{self.key}:state:XUSDT"
+            return get(k)
+
+        def scan_(pat):
+            keys = list(scan(pat))
+            self.listed = self.listed or ":arm:" in pat
+            return keys
+        monkeypatch.setattr(self.r, "get", get_)
+        monkeypatch.setattr(self.r, "scan_iter", scan_)
         monkeypatch.setattr(C.BinanceClient, "get_24hr_ticker", lambda self, symbol=None: [])
         monkeypatch.setattr(C.BinanceClient, "get_klines", lambda _s, symbol, interval, limit, start_time=None: self.klines(symbol, interval, start_time))
 
@@ -60,18 +76,23 @@ class World:
                 out.append([t, 1.0, 1.005, lo, 1.0, 0, t + ms - 1, 0])
         return out
 
-    def arm(self, end, mp):                                # 무장 남은 시간 = 실제 Redis 처럼 읽는 순간 기준(초)
-        key, ttl = "pumpflip1h:arm:XUSDT" if self.name == "1h" else "pumpflip:arm:XUSDT", self.r.ttl
-        mp.setattr(self.r, "ttl", lambda k: ttl(k) if k != key else max((end - W._now_ms()) // 1000, 0) or -2, raising=False)
+    def arm(self, end, mp):                                # 무장 남은 시간 = 실제 Redis 처럼 읽는 순간 기준(ttl 은 초로 반올림)
+        key = "pumpflip1h:arm:XUSDT" if self.name == "1h" else "pumpflip:arm:XUSDT"
+
+        def left(k):
+            assert k == key
+            return end - W._now_ms() if W._now_ms() < end else -2
+        mp.setattr(self.r, "pttl", left, raising=False)
+        mp.setattr(self.r, "ttl", lambda k: (left(k) + 500) // 1000 if left(k) > 0 else -2, raising=False)
 
         def sync(now):
             self.r.delete(key)
             if now < end:
-                self.r.setex(key, (end - now) // 1000, "1")
+                self.r.setex(key, (end - now) // 1000 + 1, "1")
         return sync
 
     def cycle(self, now, retry=False):
-        self.now, self.calls = now, []
+        self.now, self.calls, self.turn, self.listed = now, [], False, False
         return W.run_pump_flip_once(retry=retry) if self.name == "4h" else T.run_family(self.name)
 
 
@@ -137,8 +158,12 @@ def test_owed_and_settle_rules():
     assert settle(idle, idle, True)["owe"] == bar
     assert settle(idle, {**idle, "last4": bar}, True, left=3 * 3600)  == {**idle, "last4": bar}  # 다음 마감 전에 무장이 끝남 = 밀린 것 없음
     assert settle(idle, {**idle, "last4": bar}, True, left=9 * 3600)["owe"] == bar + 2 * H4      # 무장이 끝나기 전 마지막 마감 봉
-    assert settle(idle, idle, True)["owe"] == bar and W.arm_end(type("R", (), {"ttl": lambda s, k: -2})(), "x") == 0   # Redis: 키 없음
+    assert settle(idle, idle, True)["owe"] == bar and W.arm_end(type("R", (), {"pttl": lambda s, k: -2, "ttl": lambda s, k: -2})(), "x") == 0   # Redis: 키 없음
     assert "owe" not in settle(idle, idle, False)
+    held = {"mode": "SHORT", "last4": bar - H4}                                                  # Fix 584: 보유 중엔 무장 끝을 읽은 회차만 적는다
+    assert settle(held, held, True, left=9 * 3600)["owe"] == bar + 2 * H4
+    assert "owe" not in settle(held, held, True) and "owe" not in settle(held, held, False)          # 1d(무장 없음)·끝을 못 읽은 회차는 안 적는다
+    assert settle({**held, "owe": bar}, {"mode": "IDLE", "last4": bar - H4}, False, at=CLOSE - 1000)["owe"] == bar   # 목록에서 이미 빠짐
     old = {**idle, "owe": bar}
     assert settle(old, old, False, at=now + H4)["owe"] == bar                                    # 다음 봉으로 옮겨 가지 않는다
     assert "owe" not in settle(old, {**old, "last4": bar}, False, at=now + H4)                   # 갚으면 끝
@@ -223,6 +248,120 @@ def test_slow_round_does_not_shorten_the_arm(monkeypatch, name):
     w.lag, sync = 120_000, w.arm(CLOSE + w.tf + 61_000, monkeypatch)
     for at in (CLOSE + 6 * 60_000, CLOSE + w.tf + 6 * 60_000):      # 장애·묵음 없음: 두 마감 봉 다 무장 중에 마감
         sync(at)
+        w.cycle(at)
+    assert w.judged == [CLOSE - w.tf, CLOSE] and "owe" not in w.state()
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("case", ["감시만 하던 종목", "앞 회차가 이미 본 종목", "그 회차에 청산된 종목"])
+@pytest.mark.parametrize("end_off", [30_000, -10_000])
+def test_arm_ending_during_a_late_round(monkeypatch, name, case, end_off):
+    """Fix 583(심판 4차 지적): 늦은 회차가 마감 30초 전에 시작하고, 이 종목 차례(70초 뒤)가 오기 전에 무장이 끝나도 감시 중에 마감한 봉은 판정한다.
+    마감 10초 전에 끝난 무장이면 그 봉은 보지 않는다."""
+    w, close = World(monkeypatch, name, stale_until=0), CLOSE + w_tf(name)
+    if case != "그 회차에 청산된 종목":
+        w.put({"mode": "IDLE", w.cur: CLOSE - 2 * w.tf, "last15": 0})
+    sync = w.arm(close + end_off, monkeypatch)
+    for at, lag in [(CLOSE + 60_000, 0)] * (case == "앞 회차가 이미 본 종목") + [(close - 30_000, 70_000), (close + 16 * 60_000, 0)]:
+        sync(at)
+        w.lag = lag
+        w.cycle(at)
+    assert w.judged == [CLOSE - w.tf] + [CLOSE] * (end_off > 0) and "owe" not in w.state()
+    w.cycle(close + w.tf + 60_000)                                  # 무장이 끝난 뒤의 봉은 보지 않는다
+    assert w.calls == []
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_arm_gone_between_listing_and_reading_its_end(monkeypatch, name):
+    """Fix 583(심판 지적): 마감 1초 전에 무장 목록을 읽고 2초 뒤 무장 끝을 읽었는데 그 사이 마감하고 무장도 끝났다 — 앞 회차가 적어 둔 봉을 지우지 않는다."""
+    close = CLOSE + w_tf(name)
+    w = World(monkeypatch, name, stale_until=close)                # 응답이 묵어 앞 회차가 본 게 없다 — 4hx·1h 도 그 회차에 이 종목을 다시 본다
+    w.frozen = True
+    w.put({"mode": "IDLE", w.cur: CLOSE - 2 * w.tf, "last15": 0})
+    sync = w.arm(close + 500, monkeypatch)
+    for at, gap in [(CLOSE + 60_000, 0), (close - 1_000, 2_000), (close + 60_000, 0)]:
+        sync(at)
+        w.gap = gap
+        w.cycle(at)
+    assert w.judged == [CLOSE - w.tf, CLOSE] and "owe" not in w.state()
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("where", ["목록과 무장 끝 사이", "회차 시각과 목록 사이"])
+@pytest.mark.parametrize("end_off", [500, -500])
+@pytest.mark.parametrize("mode", ["SHORT", "WATCH"])
+def test_exit_round_crossing_the_close_while_arm_ends(monkeypatch, name, where, end_off, mode):
+    """Fix 584: 보유(대기)가 끝나는 회차가 마감 1초 전에 시작하고, 종목 고르기 도중 마감과 무장 끝이 함께 지나갔다 — 감시 중에 마감한 봉은 다음 회차가 본다.
+    마감 0.5초 전에 끝난 무장이면 그 봉은 보지 않는다(감시가 끝난 뒤의 봉)."""
+    close = CLOSE + w_tf(name)
+    w = World(monkeypatch, name, stale_until=0)
+    w.exit_t = close - 2 * M15                                      # 이 회차에야 보이는 마지막 15분봉에서 익절
+    if mode == "WATCH":                                             # 대기가 끝남 = 상태 종목이 IDLE 이 되는 다른 길
+        w.put({**w.state(), "mode": "WATCH", "hi7": 1.0, "bars": 1})
+    sync = w.arm(close + end_off, monkeypatch)
+    for s in (CLOSE + 60_000, CLOSE + 2 * 60_000):                  # 앞 회차(보유 중)
+        sync(s)
+        w.cycle(s)
+    assert w.state()["mode"] == mode and w.judged == []
+    if mode == "WATCH":
+        real = w.process = (W if name == "4h" else T).process_symbol
+
+        def ends_now(sym, st, *a, **k):
+            return real(sym, {**st, "mode": "IDLE"}, *a, **k)
+        monkeypatch.setattr(W if name == "4h" else T, "process_symbol", ends_now)
+    sync(close - 1_000)
+    if where == "목록과 무장 끝 사이":
+        w.gap = 2_000
+    else:
+        scan = w.r.scan_iter
+
+        def late_scan(pat):
+            if ":arm:" in pat and w.now < close:
+                w.now += 2_000
+                sync(w.now)
+            return scan(pat)
+        monkeypatch.setattr(w.r, "scan_iter", late_scan)
+    w.cycle(close - 1_000)
+    assert w.state()["mode"] == "IDLE"
+    w.gap = 0
+    for k in (1, 16, 31):
+        sync(close + k * 60_000)
+        w.cycle(close + k * 60_000)
+    assert w.judged == [CLOSE] * (end_off > 0) and "owe" not in w.state() and w.calls == []
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("off", [-300, -1, 0, 300])
+def test_arm_end_is_not_rounded_to_seconds(monkeypatch, name, off):
+    """Fix 583(심판 지적): 마감 0.3초 앞뒤에 끝나는 무장 — 초로 반올림하면 안 볼 봉을 보거나 볼 봉을 놓친다."""
+    w, close = World(monkeypatch, name, stale_until=0), CLOSE + w_tf(name)
+    w.put({"mode": "IDLE", w.cur: CLOSE - 2 * w.tf, "last15": 0})
+    sync = w.arm(close + off, monkeypatch)
+    for at in (CLOSE + 60_100, close + 60_000):
+        sync(at)
+        w.cycle(at)
+    assert w.judged == [CLOSE - w.tf] + [CLOSE] * (off >= 0)
+
+
+@pytest.mark.parametrize("end_off", [30_000, -10_000])              # 마감 전에 끝난 무장도 같다: 보유하던 종목은 늘 회차 시각까지 마감한 봉을 본다
+@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("name", ["4h", "1h"])                      # 4hx 는 티커를 받지 않는다
+def test_slow_ticker_across_the_close(monkeypatch, name, fail, end_off):
+    """Fix 583(교차 감사 지적): 마감 30초 전에 시작한 회차가 티커에서 70초 걸리는 사이 무장이 끝났다. 그 회차에 청산된 종목도 그 봉을 본다."""
+    import app.integrations.binance.client as C
+    w, close = World(monkeypatch, name, stale_until=0), CLOSE + w_tf(name)
+    sync = w.arm(close + end_off, monkeypatch)
+    sync(close - 30_000)
+
+    def ticker(self, symbol=None):
+        if w.now < close:
+            w.now += 70_000
+            sync(w.now)
+        if fail:
+            raise TimeoutError()
+        return []
+    monkeypatch.setattr(C.BinanceClient, "get_24hr_ticker", ticker)
+    for at in (close - 30_000, close + 16 * 60_000):
         w.cycle(at)
     assert w.judged == [CLOSE - w.tf, CLOSE] and "owe" not in w.state()
 

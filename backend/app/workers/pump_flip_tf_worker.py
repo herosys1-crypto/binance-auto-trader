@@ -231,13 +231,17 @@ def run_family(fam_name: str) -> dict:
                 tickers = bc.get_24hr_ticker()
                 for sym in W._armed_from_tickers(tickers if isinstance(tickers, list) else []):
                     r.setex(_k(fam, "arm", sym), ARM_TTL, "1")
+                now = W._now_ms()                         # Fix 583: 회차의 시각은 티커 뒤, 무장 종목을 고를 때(4H 워커와 같은 이유)
                 watch = {dec(k).split(":", 2)[2] for k in r.scan_iter(f"{fam.prefix}:arm:*")}
             else:
                 watch = _universe_all(r, fam, bc)
         except Exception as e:                           # noqa: BLE001 — 새 감시만 건너뛰고 상태 종목은 계속
             stat["skipped"] = f"universe:{type(e).__name__}"
+            now = W._now_ms()
             arm_pat = "pumpflip:arm:*" if fam.universe == "armed4h" else f"{fam.prefix}:arm:*"
             watch = {dec(k).split(":", 2)[2] for k in r.scan_iter(arm_pat)} if fam.universe in ("armed", "armed4h") else set()
+        arm_key = W._k_arm if fam.universe == "armed4h" else (lambda s: _k(fam, "arm", s))
+        ends = {} if fam.universe == "all" else {s: W.arm_end(r, arm_key(s)) for s in watch}   # Fix 583: 무장 끝도 고를 때 바로 · all 은 무장 없음
         stated = {dec(k).split(":", 2)[2] for k in r.scan_iter(f"{fam.prefix}:state:*")}
 
         def _load(sym):
@@ -254,7 +258,6 @@ def run_family(fam_name: str) -> dict:
         debt = [] if in_quiet(fam, now) else sorted(
             s for s, v in loaded.items() if s not in watch and W.owed(v, now, "lastb", fam.tf_ms))    # Fix 580: 감시는 끝났고 밀린 봉만 남음
         order = busy + debt + idle
-        arm_key = W._k_arm if fam.universe == "armed4h" else (lambda s: _k(fam, "arm", s))
         stat["watch"], stat["active"] = len(watch), len(order)
         if in_quiet(fam, now):
             stat["skipped"] = "quiet_idle"
@@ -279,7 +282,7 @@ def run_family(fam_name: str) -> dict:
             except Exception as e:                       # noqa: BLE001 — 한 종목 실패는 상태를 바꾸지 않는다
                 logger.warning("[pumpflip%s] %s 건너뜀: %s", fam.name, sym, e)
                 continue
-            st = W.settle_owed(loaded[sym], st, sym in watch, W.arm_end(r, arm_key(sym)) if sym in watch else 0, now, "lastb", fam.tf_ms)
+            st = W.settle_owed(loaded[sym], st, sym in watch, ends.get(sym, 0), now, "lastb", fam.tf_ms)
             closed_now = {int(e["entry_t"]) for e in evs if e["type"] == "close"}     # Fix 567: 이번 회차에 이미 끝난 진입
             for ev in evs:
                 if ev["type"] == "signal":
