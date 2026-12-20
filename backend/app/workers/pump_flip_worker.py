@@ -268,6 +268,58 @@ def pending_4h(st: dict, now_ms: int) -> bool:
     return int((st or {}).get("last4", 0) or 0) < now_ms // H4 * H4 - H4
 
 
+# ── Fix 580: 감시가 끝난 종목의 밀린 마감 봉 ──
+# 상태의 owe = 「감시 중에 마감하는 마지막 봉」의 시작 시각. 마감 봉 응답이 묵거나 회차가 빠진 사이 무장(3일)이 끝나면 종목 고르기에서 빠져
+# 그 봉의 새 신호를 놓쳤다(특히 마감 경계에 청산된 종목). 커서가 owe 에 닿을 때까지만 다시 고르고, 그 봉까지만 판정한다.
+def _ms(v) -> int:
+    """상태에 저장된 시각. 깨진 값은 0 — 종목 고르기는 종목별 예외 처리 밖이라 한 종목이 회차 전체를 멈추지 않게."""
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def owed(st: dict, now_ms: int, cur: str, tf_ms: int) -> bool:
+    """판정 전인 밀린 봉이 남은 IDLE 종목인가(cur = 커서 이름). 기한 = 그 봉 마감부터 무장과 같은 3일(끝내 안 오는 종목을 영원히 묻지 않게)."""
+    t = _ms(st.get("owe"))
+    return (st.get("mode", "IDLE") == "IDLE" and _ms(st.get(cur)) < t
+            and 0 <= now_ms - (t + tf_ms) <= ARM_TTL * 1000)
+
+
+def settle_owed(before: dict, after: dict, watched: bool, arm_left_s, now_ms: int, cur: str, tf_ms: int) -> dict:
+    """회차를 마친 상태에 owe 를 적거나 지운다. 감시·보유·대기였던 종목 = 최신 마감 봉과 「무장이 끝나기 전 마지막 마감 봉」 중 뒤쪽,
+    밀린 봉 때문에만 고른 종목 = 원래 그 봉(끝난 무장을 되살리지 않는다). 판정에는 쓰지 않는다."""
+    st = {k: v for k, v in after.items() if k != "owe"}
+    if watched or before.get("mode", "IDLE") != "IDLE":
+        left = arm_left_s if watched and isinstance(arm_left_s, int) and arm_left_s > 0 else 0
+        due = (now_ms + left * 1000) // tf_ms * tf_ms - tf_ms
+    else:
+        due = _ms(before.get("owe"))
+    if st.get("mode", "IDLE") == "IDLE" and _ms(st.get(cur)) < due:
+        st["owe"] = due
+    return st
+
+
+def pay_owed(run, st: dict, now_ms: int, tf_ms: int) -> tuple[dict, list[dict]]:
+    """밀린 봉 종목의 판정. run(st, now) = process_symbol. 먼저 밀린 봉이 마감한 시각의 눈으로 본다 — 감시가 끝난 뒤의 봉은 판정하지 않고,
+    뒤 봉이 아직 안 왔어도 밀린 봉은 판정한다. 거기서 신호·진입이 나면(IDLE 아님) 그 상태에서 지금 시각까지 이어 본다(청산 포함).
+    이어 보기가 실패하거나 최신 15분봉까지 못 본 진입은 unchecked15 — 이미 끝났을 수 있어 실주문이 쫓지 않는다(Fix 576 과 같은 표시)."""
+    out, evs = run(st, _ms(st.get("owe")) + tf_ms)
+    if out.get("mode", "IDLE") == "IDLE":
+        return out, evs
+    try:
+        out, more = run(out, now_ms)
+    except Exception as e:                      # noqa: BLE001 — Banned 포함. 밀린 봉 판정은 남기고 다음 회차가 이어 본다
+        logger.warning("[pumpflip] 밀린 봉 판정 뒤 이어 보기 실패(%s) — 다음 회차에 이어서", type(e).__name__)
+        more = None
+    evs = evs + (more or [])
+    if more is None or _ms(out.get("last15")) < now_ms // M15 * M15 - M15:
+        for e in evs:                           # 이어 보기에서 난 진입도 똑같이(독립 검토 지적)
+            if e["type"] == "open":
+                e["unchecked15"] = True
+    return out, evs
+
+
 def _acquire(r, token: str, wait_s: float, ttl: int) -> bool:
     import time
     end = time.time() + wait_s
@@ -384,6 +436,10 @@ def _run(r, stat: dict, retry: bool) -> bool:
         loaded = {s: _load(s) for s in armed | stated}
         busy = sorted(s for s, v in loaded.items() if v.get("mode", "IDLE") != "IDLE")
         idle = sorted(s for s, v in loaded.items() if v.get("mode", "IDLE") == "IDLE" and s in armed)
+        debt = sorted(s for s, v in loaded.items() if s not in armed and owed(v, now, "last4", H4))    # Fix 580
+        if debt:                                # 무장 도중 비코인으로 빠진 종목을 되살리지 않는다(Fix 550)
+            out = non_coin_symbols(db, set(debt))
+            debt = [s for s in debt if s not in out]
         if retry:                               # 최신 마감 4H 를 아직 처리 못 한 종목만 (정상 회차가 끝냈으면 요청 0)
             busy = [s for s in busy if pending_4h(loaded[s], now)]
             idle = [s for s in idle if pending_4h(loaded[s], now)][:IDLE_CAP]
@@ -392,7 +448,7 @@ def _run(r, stat: dict, retry: bool) -> bool:
             if idle:
                 k = (rot * IDLE_CAP) % len(idle)
                 idle = (idle[k:] + idle[:k])[:IDLE_CAP]
-        order = busy + idle
+        order = busy + debt + idle              # 밀린 봉 종목은 무장 종목의 순환·상한을 건드리지 않는다
         stat["armed"], stat["active"] = len(armed), len(order)
 
         def fetch(sym, interval, limit, start_ms):
@@ -407,13 +463,17 @@ def _run(r, stat: dict, retry: bool) -> bool:
             st0 = loaded[sym]
             info: dict = {}
             try:
-                st, evs = process_symbol(sym, st0, fetch, now, p, info)
+                if sym in debt:
+                    st, evs = pay_owed(lambda s, t: process_symbol(sym, s, fetch, t, p), st0, now, H4)
+                else:
+                    st, evs = process_symbol(sym, st0, fetch, now, p, info)
             except Banned:
                 stat["skipped"] = "ip_ban_mid"
                 break
             except Exception as e:              # noqa: BLE001 — 한 종목 실패는 상태를 바꾸지 않는다
                 logger.warning("[pumpflip] %s 건너뜀: %s", sym, e)
                 continue
+            st = settle_owed(st0, st, sym in armed, r.ttl(_k_arm(sym)) if sym in armed else 0, now, "last4", H4)
             for ev in evs:
                 if ev["type"] == "signal":                  # 신호만 난 것도 남긴다(검증용 · 최근 500개)
                     r.lpush("pumpflip:signals", json.dumps({"sym": sym, **ev}))

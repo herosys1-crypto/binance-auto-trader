@@ -251,7 +251,10 @@ def run_family(fam_name: str) -> dict:
         idle = [] if in_quiet(fam, now) else sorted(
             (s for s, v in loaded.items() if v.get("mode", "IDLE") == "IDLE" and s in watch and pending(v, now, fam.tf_ms)),
             key=lambda s: (int(loaded[s].get("lastb", 0) or 0), s))[:fam.idle_cap]   # 오래 못 본 종목부터
-        order = busy + idle
+        debt = [] if in_quiet(fam, now) else sorted(
+            s for s, v in loaded.items() if s not in watch and W.owed(v, now, "lastb", fam.tf_ms))    # Fix 580: 감시는 끝났고 밀린 봉만 남음
+        order = busy + debt + idle
+        arm_key = W._k_arm if fam.universe == "armed4h" else (lambda s: _k(fam, "arm", s))
         stat["watch"], stat["active"] = len(watch), len(order)
         if in_quiet(fam, now):
             stat["skipped"] = "quiet_idle"
@@ -266,13 +269,17 @@ def run_family(fam_name: str) -> dict:
         lines = []
         for sym in order:
             try:
-                st, evs = process_symbol(sym, loaded[sym], fetch, now, p, fam)
+                if sym in debt:
+                    st, evs = W.pay_owed(lambda s, t: process_symbol(sym, s, fetch, t, p, fam), loaded[sym], now, fam.tf_ms)
+                else:
+                    st, evs = process_symbol(sym, loaded[sym], fetch, now, p, fam)
             except W.Banned:
                 stat["skipped"] = "ip_ban_mid"
                 break
             except Exception as e:                       # noqa: BLE001 — 한 종목 실패는 상태를 바꾸지 않는다
                 logger.warning("[pumpflip%s] %s 건너뜀: %s", fam.name, sym, e)
                 continue
+            st = W.settle_owed(loaded[sym], st, sym in watch, r.ttl(arm_key(sym)) if sym in watch else 0, now, "lastb", fam.tf_ms)
             closed_now = {int(e["entry_t"]) for e in evs if e["type"] == "close"}     # Fix 567: 이번 회차에 이미 끝난 진입
             for ev in evs:
                 if ev["type"] == "signal":
