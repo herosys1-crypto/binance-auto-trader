@@ -146,6 +146,10 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
             else:
                 todo4 = [i for i, b in enumerate(b4) if b["t"] > last4]
         # 묵은·끊긴 응답이면 4H 판정은 다음 회차에(커서 그대로)
+    if todo4 and not in_pos:
+        # Fix 577: 마감 봉 응답이 묵은 동안 15분봉 커서가 밀린 봉보다 앞서 갔을 수 있다 → 첫 밀린 봉 마감으로 되돌린다.
+        # 안 그러면 거기서 진입한 뒤의 15분봉(손절·익절)을 건너뛴다. 정상 회차는 커서가 이미 이 값 이하라 그대로.
+        last15 = min(last15, b4[todo4[0]]["t"] + H4 - M15)
     need15 = in_pos or (len(todo4) > 1 and st.get("mode") == "WATCH")
     b15: list[dict] = []
     if need15:
@@ -161,11 +165,15 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
     got15 = need15
     j = 0
     def run15(until: int | None) -> None:
-        nonlocal j, st, last15
+        nonlocal j, st, last15, last4
         while j < len(b15) and (until is None or b15[j]["t"] + M15 <= until):
             if st.get("mode") in ("SHORT", "LONG"):
                 st, ev = PF.on_15m_bar(st, b15[j], p)
                 events.extend(ev)
+                if ev:
+                    # Fix 577: 청산 전에 마감한 봉은 보유 중이라 판정할 것이 없었다 → 본 것으로 친다. 안 그러면 마감 봉 응답이 묵어
+                    # 밀린 봉을 나중에 「청산된 상태」로 다시 보며 보유 중이던 시각에 새로 진입한다.
+                    last4 = max(last4, (b15[j]["t"] + M15 - 1) // H4 * H4 - H4)
             last15 = b15[j]["t"]
             j += 1
 

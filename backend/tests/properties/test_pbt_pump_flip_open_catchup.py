@@ -160,3 +160,52 @@ def test_15m_failures_with_time_passing(data, kind, side, lag):
             assert all(e.get("unchecked15") is None or (fails[n] and e["type"] == "open") for e in ev)       # 성공한 회차엔 표시가 없다
     assert [{a: b for a, b in e.items() if a != "unchecked15"} for e in evs] == evw
     assert _strip(s) == _strip(whole)
+
+
+def _spans(data, n, longest):
+    """회차 n 개 중 이어진 구간들만 True (마지막 회차는 늘 False) — 봉 마감을 여러 번 넘기는 긴 묵음도 자주 나오게."""
+    out = [False] * n
+    for a, ln in data.draw(st.lists(st.tuples(st.integers(0, n - 1), st.integers(1, longest)), max_size=3)):
+        for x in range(a, min(a + ln, n - 1)):
+            out[x] = True
+    return out
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.data(), st.sampled_from(sorted(WORKERS)), st.sampled_from(["SHORT", "LONG"]), st.integers(0, 3))
+def test_stale_bar_responses_never_change_result(data, kind, side, lag):
+    """P7 (Fix 577): 15분마다 도는 동안 마감 봉(4H·1h) 응답이 길게 묵고(최신 마감 봉 빠짐) · 15분봉 요청이 실패하고 · 회차가 빠져도
+    ① 마지막에 이어진 사건·상태는 자료가 다 온 1회와 같다(보유 중이던 시각의 진입도, 건너뛴 청산도 없다)
+    ② 이미 보유 중이던 포지션의 청산은 미뤄지지 않는다 — 15분봉을 받은 그 회차에 나온다(묵은 회차여도)."""
+    tf = WORKERS[kind][0]
+    per = tf // M15
+    path = data.draw(st.lists(BAR, min_size=lag * per, max_size=lag * per + per - 1))
+    n = len(path) + 1
+    stale, fails, down = _spans(data, n, 2 * per + 2), _spans(data, n, 3), _spans(data, n, per + 2)
+    run, st0, first_entry, _, _ = _world(kind, lag, path, side)
+    real, k = W._rows_to_bars, [n - 1]
+
+    def flaky(rows, iv, now):
+        if iv == M15 and fails[k[0]]:
+            raise RuntimeError("15m")
+        out = real(rows, iv, now)
+        return out[:-1] if iv == tf and stale[k[0]] else out
+    with mock.patch.object(PF, "on_4h_close", _forced(side)), mock.patch.object(W, "_rows_to_bars", flaky):
+        whole, evw = run(dict(st0), first_entry + len(path) * M15 + 60_000)
+        s, evs, seen = dict(st0), [], first_entry           # seen = 보유 중 15분봉을 마지막으로 다 본 시각
+        for k[0] in range(n):
+            if down[k[0]]:
+                continue
+            held = s.get("entry_t") if s.get("mode") in ("SHORT", "LONG") else None
+            try:
+                s, ev = run(dict(s), first_entry + k[0] * M15 + 60_000)
+            except RuntimeError:
+                continue
+            for e in ev:
+                if e["type"] == "close" and e["entry_t"] == held:
+                    assert e["t"] > seen                     # ② 앞 회차가 이미 본 구간의 청산이 뒤늦게 나오지 않는다
+            evs.extend(ev)
+            if s.get("mode") in ("SHORT", "LONG"):
+                seen = s["entry_t"] if any(e.get("unchecked15") for e in ev) else first_entry + k[0] * M15
+    assert [{a: b for a, b in e.items() if a != "unchecked15"} for e in evs] == evw
+    assert _strip(s) == _strip(whole)
