@@ -105,3 +105,42 @@ def test_armed_idle_judges_exactly_bars_closed_before_arm_expiry(name, arm_s, st
         sync(end)
         got = _finish(w, rounds)
     assert got == list(range(CLOSE - w.tf, end // w.tf * w.tf, w.tf))        # Q2
+
+
+@settings(max_examples=80, deadline=None)
+@given(st.sampled_from(NAMES), ARM_S, st.one_of(st.integers(0, 40), st.integers(0, 283)), STALE, DOWN, st.booleans(), LATE, st.integers(0, 999),
+       st.sampled_from([0, 5, 3000]), st.sampled_from([0, 0, 3000]))
+@example("4h", 4 * 3600, 15, 0, set(), False, 839, 500, 3000, 0)               # 마감 1초 전 회차에서 청산 · 목록을 읽고 무장 끝을 읽기 전에 마감·무장 끝(Fix 584)
+@example("4hx", 4 * 3600, 15, 0, set(), False, 839, 500, 0, 3000)              # 회차 시각을 읽고 목록을 읽기 전
+@example("1h", 3600, 3, 0, set(), False, 839, 500, 3000, 0)
+@example("4h", 4 * 3600 - 1, 15, 0, set(), False, 839, 500, 3000, 0)          # 마감 0.5초 전에 끝난 무장 — 그 봉은 안 본다
+def test_exit_in_any_round_judges_bars_closed_while_watched(name, arm_s, exit_k, stale_rounds, down, frozen, late_s, ms, gap, pre):
+    """Q4 보유하다 어느 회차에 청산되든: 본 봉 = 청산 15분봉이 끝난 뒤(같은 시각 포함) 마감했고, 무장이 끝나기 전이거나 청산을 본 회차의 시각 전에 마감한 봉 전부, 시간순, 한 번씩."""
+    with pytest.MonkeyPatch.context() as mp:
+        w = World(mp, name, stale_until=CLOSE + stale_rounds * M15 + 30_000, entry_age=5 * 86_400_000)   # 보유 기한(10일)에 먼저 걸리지 않게
+        w.frozen, w.exit_t = frozen, CLOSE + (exit_k - 1) * M15
+        first = CLOSE + 60_000 + late_s * 1000
+        end = max(CLOSE + arm_s * 1000, first + 1000) + ms
+        sync, scan, late = w.arm(end, mp), w.r.scan_iter, [0]
+
+        def scan_(pat):                                                      # 회차 시각을 읽고 목록을 읽기까지 late 만큼
+            if ":arm:" in pat:
+                w.now += late[0]
+                late[0] = 0
+                sync(w.now)
+            return scan(pat)
+        mp.setattr(w.r, "scan_iter", scan_)
+        rounds, seen = max(stale_rounds, arm_s // 900 + 1, exit_k + 1) + 2, None
+        for k in range(rounds):
+            if k and k in down and k < rounds - 1:
+                continue
+            now = first + k * M15
+            sync(now)
+            w.gap, late[0] = (gap, pre) if k else (0, 0)
+            w.cycle(now)
+            if seen is None and now >= w.exit_t + M15:
+                seen = now                                                   # 청산을 본 회차
+        sync(end)
+        got = _finish(w, rounds)
+    lo, hi = -(-(w.exit_t + M15) // w.tf) * w.tf, max(end, seen) // w.tf * w.tf
+    assert got == list(range(lo - w.tf, hi, w.tf))                           # 마감 시각이 [lo, hi] 인 봉

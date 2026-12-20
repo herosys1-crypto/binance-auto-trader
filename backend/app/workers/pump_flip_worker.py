@@ -313,11 +313,13 @@ def settle_owed(before: dict, after: dict, watched: bool, arm_end_ms: int, now_m
     st = {k: v for k, v in after.items() if k != "owe"}
     if watched or before.get("mode", "IDLE") != "IDLE":
         due = max(now_ms, arm_end_ms if watched else 0) // tf_ms * tf_ms - tf_ms
-        if watched and not arm_end_ms:      # Fix 583: 목록을 읽은 직후 무장이 끝남 — 앞 회차가 적어 둔 마지막 봉을 지우지 않는다
+        if arm_end_ms <= 0:     # Fix 583·584: 종목을 고르는 도중 무장이 끝남(목록에서 이미 빠졌어도) — 앞 회차가 적어 둔 마지막 봉을 지우지 않는다
             due = max(due, _ms(before.get("owe")))
     else:
         due = _ms(before.get("owe"))
-    if st.get("mode", "IDLE") == "IDLE" and _ms(st.get(cur)) < due:
+    # Fix 584: 무장 끝을 읽은 회차면 보유·대기 중에도 적는다 — 청산되는 회차에서 무장 끝을 못 읽어도 앞 회차의 값이 남게
+    # (고르는 데는 IDLE 일 때만 쓴다 · 무장이 없는 1d 보유 종목은 그대로 안 적는다)
+    if (st.get("mode", "IDLE") == "IDLE" or (watched and arm_end_ms > 0)) and _ms(st.get(cur)) < due:
         st["owe"] = due
     return st
 

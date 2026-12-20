@@ -160,6 +160,10 @@ def test_owed_and_settle_rules():
     assert settle(idle, {**idle, "last4": bar}, True, left=9 * 3600)["owe"] == bar + 2 * H4      # 무장이 끝나기 전 마지막 마감 봉
     assert settle(idle, idle, True)["owe"] == bar and W.arm_end(type("R", (), {"pttl": lambda s, k: -2, "ttl": lambda s, k: -2})(), "x") == 0   # Redis: 키 없음
     assert "owe" not in settle(idle, idle, False)
+    held = {"mode": "SHORT", "last4": bar - H4}                                                  # Fix 584: 보유 중엔 무장 끝을 읽은 회차만 적는다
+    assert settle(held, held, True, left=9 * 3600)["owe"] == bar + 2 * H4
+    assert "owe" not in settle(held, held, True) and "owe" not in settle(held, held, False)          # 1d(무장 없음)·끝을 못 읽은 회차는 안 적는다
+    assert settle({**held, "owe": bar}, {"mode": "IDLE", "last4": bar - H4}, False, at=CLOSE - 1000)["owe"] == bar   # 목록에서 이미 빠짐
     old = {**idle, "owe": bar}
     assert settle(old, old, False, at=now + H4)["owe"] == bar                                    # 다음 봉으로 옮겨 가지 않는다
     assert "owe" not in settle(old, {**old, "last4": bar}, False, at=now + H4)                   # 갚으면 끝
@@ -280,6 +284,50 @@ def test_arm_gone_between_listing_and_reading_its_end(monkeypatch, name):
         w.gap = gap
         w.cycle(at)
     assert w.judged == [CLOSE - w.tf, CLOSE] and "owe" not in w.state()
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("where", ["목록과 무장 끝 사이", "회차 시각과 목록 사이"])
+@pytest.mark.parametrize("end_off", [500, -500])
+@pytest.mark.parametrize("mode", ["SHORT", "WATCH"])
+def test_exit_round_crossing_the_close_while_arm_ends(monkeypatch, name, where, end_off, mode):
+    """Fix 584: 보유(대기)가 끝나는 회차가 마감 1초 전에 시작하고, 종목 고르기 도중 마감과 무장 끝이 함께 지나갔다 — 감시 중에 마감한 봉은 다음 회차가 본다.
+    마감 0.5초 전에 끝난 무장이면 그 봉은 보지 않는다(감시가 끝난 뒤의 봉)."""
+    close = CLOSE + w_tf(name)
+    w = World(monkeypatch, name, stale_until=0)
+    w.exit_t = close - 2 * M15                                      # 이 회차에야 보이는 마지막 15분봉에서 익절
+    if mode == "WATCH":                                             # 대기가 끝남 = 상태 종목이 IDLE 이 되는 다른 길
+        w.put({**w.state(), "mode": "WATCH", "hi7": 1.0, "bars": 1})
+    sync = w.arm(close + end_off, monkeypatch)
+    for s in (CLOSE + 60_000, CLOSE + 2 * 60_000):                  # 앞 회차(보유 중)
+        sync(s)
+        w.cycle(s)
+    assert w.state()["mode"] == mode and w.judged == []
+    if mode == "WATCH":
+        real = w.process = (W if name == "4h" else T).process_symbol
+
+        def ends_now(sym, st, *a, **k):
+            return real(sym, {**st, "mode": "IDLE"}, *a, **k)
+        monkeypatch.setattr(W if name == "4h" else T, "process_symbol", ends_now)
+    sync(close - 1_000)
+    if where == "목록과 무장 끝 사이":
+        w.gap = 2_000
+    else:
+        scan = w.r.scan_iter
+
+        def late_scan(pat):
+            if ":arm:" in pat and w.now < close:
+                w.now += 2_000
+                sync(w.now)
+            return scan(pat)
+        monkeypatch.setattr(w.r, "scan_iter", late_scan)
+    w.cycle(close - 1_000)
+    assert w.state()["mode"] == "IDLE"
+    w.gap = 0
+    for k in (1, 16, 31):
+        sync(close + k * 60_000)
+        w.cycle(close + k * 60_000)
+    assert w.judged == [CLOSE] * (end_off > 0) and "owe" not in w.state() and w.calls == []
 
 
 @pytest.mark.parametrize("name", NAMES)
