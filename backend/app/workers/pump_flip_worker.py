@@ -112,6 +112,21 @@ def _last_price(bc, sym: str) -> float | None:
         return None
 
 
+def _fetch_15m(fetch, sym: str, start: int, last15: int, now_ms: int) -> tuple[list[dict], int]:
+    """15분봉 요청(시작·15일 상한 규칙은 한 곳) → (last15 뒤의 확정된 마감 봉, 어디까지 확인됐나).
+    Fix 579: 진행 중 봉까지 왔으면 다 온 것 = now_ms — 사이 빈 곳은 거래소에 봉이 없는 것.
+    안 왔으면 오류 없이 묵은 응답이다. 그 마지막 봉은 만들어지던 중의 값일 수 있어(고가·저가·종가가 덜 찬 봉) 쓰지 않고,
+    그 봉 시작까지만 확인된 것으로 본다(빈 응답이면 last15 봉의 끝). 남은 봉은 다음 회차가 다시 받는다."""
+    start = max(start, now_ms - MAX_15M * M15)
+    limit = min(1500, max(2, (now_ms - start) // M15 + 2))
+    rows = fetch(sym, "15m", int(limit), int(start))
+    bars = [b for b in _rows_to_bars(rows, M15, now_ms) if b["t"] > last15]
+    if any(int(r[0]) == now_ms // M15 * M15 for r in rows or []):
+        return bars, now_ms
+    tail = bars.pop()["t"] if bars else 0
+    return bars, max(tail, last15 + M15)
+
+
 def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: dict | None = None) -> tuple[dict, list[dict]]:
     """한 종목 처리 (네트워크는 fetch(sym, interval, limit, start_ms) 만). 4H 마감과 15분봉을 시간순으로 섞어 넣는다.
     info(선택 · Fix 506 감시 표): 4H 지표를 계산한 회차면 near(다음 신호까지 사전 조건)·c(마지막 종가)를 채운다 — 판정과 무관."""
@@ -152,11 +167,10 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
         last15 = min(last15, b4[todo4[0]]["t"] + H4 - M15)
     need15 = in_pos or (len(todo4) > 1 and st.get("mode") == "WATCH")
     b15: list[dict] = []
+    seen15 = 0                                  # Fix 579: 15분봉이 여기까지 확인됨 (묵은 응답이면 지금보다 앞)
     if need15:
         start = last15 + M15 if last15 else (b4[todo4[0]]["t"] if todo4 else now_ms - 20 * M15)
-        start = max(start, now_ms - MAX_15M * M15)
-        limit = min(1500, max(2, (now_ms - start) // M15 + 2))
-        b15 = [b for b in _rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if b["t"] > last15]
+        b15, seen15 = _fetch_15m(fetch, sym, start, last15, now_ms)
         # start_time 으로 받은 응답의 빈 곳은 거래소에 봉이 없는 것(점검·거래 없음) — 기다려도 안 온다.
         # 커서를 멈추면 청산 판정이 최대 15일 멈추므로(Gemini 심판) 있는 봉으로 진행하고 기록만 남긴다.
         if b15 and (not _contiguous(b15, M15) or (last15 and b15[0]["t"] != last15 + M15)):
@@ -180,6 +194,10 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
     for i in todo4:
         close_t = b4[i]["t"] + H4
         run15(close_t)                          # 이 4H 봉 마감까지의 15분봉 청산 먼저
+        if st.get("mode") in ("SHORT", "LONG") and seen15 < close_t:
+            # Fix 579: 이 마감 전에 청산됐는지 아직 모른다(묵은 15분봉) — 「보유 중」으로 넘기면 청산 뒤 재진입을 잃는다.
+            # 이 봉부터 다음 회차에 이어 본다. 받은 봉의 청산은 위에서 이미 기록했다.
+            break
         st, ev = PF.on_4h_close(st, b4[:i + 1], p)
         events.extend(ev)
         if any(e["type"] == "open" for e in ev):
@@ -188,12 +206,10 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
                 # Fix 567: 회차 시작 땐 포지션이 없어 15분봉을 안 받았다 — 진입 뒤 이미 마감된 15분봉을 지금 받아 다음 마감 봉
                 # 판정 전에 시간순으로 청산 판정한다(다음 회차로 미루면 같은 자료를 두 번 돌릴 때 결과가 달라지고(I5 멱등) ·
                 # 끝났어야 할 그림자 행이 OPEN 으로 남아 실주문 갈래가 쫓을 수 있다 · 여러 봉 따라잡기 중 청산 뒤 재진입도 놓친다).
-                # 마감된 15분봉이 없으면(정상 회차) 요청하지 않는다. 시작·15일 상한은 위 need15 경로와 같은 규칙.
+                # 마감된 15분봉이 없으면(정상 회차) 요청하지 않는다.
                 got15 = True
-                start = max(last15 + M15, now_ms - MAX_15M * M15)
-                limit = min(1500, max(2, (now_ms - start) // M15 + 2))
                 try:
-                    b15 = [b for b in _rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if b["t"] > last15]
+                    b15, seen15 = _fetch_15m(fetch, sym, last15 + M15, last15, now_ms)
                 except Exception as e:              # noqa: BLE001 — Banned 포함 (차단이면 저장 뒤 호출 쪽이 회차를 멈춘다)
                     # Fix 576: 요청이 실패해도 진입은 이번 회차에 기록한다. 이 봉까지만 처리하고 멈춘다 — 다음 회차가 진입 시각부터
                     # 순서대로 이어 본다(더 나아가면 청산 뒤 재진입을 놓친다). 청산을 확인 못 한 진입이라 실주문은 쫓지 않게 표시한다.
@@ -202,6 +218,9 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
                     last4 = b4[i]["t"]
                     break
                 j = 0
+            if got15 and seen15 < now_ms and now_ms >= int(st["entry_t"]) + M15:
+                # Fix 579: 오류는 없지만 최신 15분봉이 안 온 응답 — 이미 끝난 진입인지 모른다(요청 실패와 같은 표시, 실주문 안 함)
+                next(x for x in ev if x["type"] == "open")["unchecked15"] = True
             while j < len(b15) and b15[j]["t"] <= last15:
                 j += 1
         last4 = b4[i]["t"]

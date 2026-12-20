@@ -206,7 +206,8 @@ def test_worker_15m_missing_bars_do_not_freeze():
     """거래소에 없는 15분봉(빈 곳)이 있어도 있는 봉으로 청산 판정을 이어 간다 (커서가 멈추면 최대 15일 방치)."""
     st = {"mode": "SHORT", "entry": 100.0, "entry_t": T0, "sl": 120.0, "tp": 87.5, "last4": T0 - H4, "last15": T0}
     now = T0 + H4 - 60_000                                           # 새 4H 마감 없음
-    gap = [{"t": T0 + 3 * M15, "o": 100, "h": 130, "l": 99, "c": 100}]  # T0+M15·T0+2M15 없음
+    gap = [{"t": T0 + 3 * M15, "o": 100, "h": 130, "l": 99, "c": 100},  # T0+M15·T0+2M15 없음
+           {"t": now // M15 * M15, "o": 100, "h": 100, "l": 100, "c": 100}]  # 진행 중 봉 — 있어야 다 온 응답(Fix 579)
     fetch = lambda s, iv, n, start=None: _rows15(gap) if iv == "15m" else []
     st2, ev = W.process_symbol("XUSDT", st, fetch, now, PF.Params())
     assert ev and ev[0]["why"] == "손절" and st2["last15"] == T0 + 3 * M15 and st2["mode"] == "IDLE"

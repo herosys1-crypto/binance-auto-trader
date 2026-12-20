@@ -54,13 +54,21 @@ def _world(kind, lag, path, side):
         rows15.append([t, 1.0, h, lo, 1.0, 0, t + M15 - 1, 0])
     last_close = t0 + nb * tf
     st0 = {} if lag == 0 else {"mode": "IDLE", ("last4" if fam is None else "lastb"): t0 + (nb - 2 - lag) * tf, "last15": 0}
-    calls = []
+    calls, keep, clock = [], [None], [0]
 
     def fetch(sym, iv, n, start=None):
         calls.append((iv, start))
-        return rows if iv != "15m" else [r for r in rows15 if start is None or r[0] >= start]
+        if iv != "15m":
+            return rows
+        form = clock[0] // M15 * M15                    # 진짜 응답처럼 마감된 봉 + 진행 중 봉
+        out = [list(r) for r in rows15 if r[0] < form] + [[form, 1.0, 1.0, 1.0, 1.0, 0, form + M15 - 1, 0]]
+        out = [r for r in out if (start is None or r[0] >= start) and (keep[0] is None or keep[0](r[0]))]
+        if out and out[-1][0] < form:                   # 묵은 응답의 마지막 봉 = 만들어지던 중의 값(손절·익절선에 아직 안 닿음)
+            out[-1][2:5] = [1.0, 1.0, 1.0]
+        return out
 
-    def run(s, now):
+    def run(s, now, keep15=None):                       # keep15 = 응답에 남길 15분봉 시각 조건(Fix 579 묵은 응답)
+        keep[0], clock[0] = keep15, now
         return (W.process_symbol("XUSDT", s, fetch, now, PF.Params()) if fam is None
                 else T.process_symbol("XUSDT", s, fetch, now, PF.Params(), fam))
     return run, st0, first_entry, last_close, calls
@@ -207,5 +215,47 @@ def test_stale_bar_responses_never_change_result(data, kind, side, lag):
             evs.extend(ev)
             if s.get("mode") in ("SHORT", "LONG"):
                 seen = s["entry_t"] if any(e.get("unchecked15") for e in ev) else first_entry + k[0] * M15
+    assert [{a: b for a, b in e.items() if a != "unchecked15"} for e in evs] == evw
+    assert _strip(s) == _strip(whole)
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.data(), st.sampled_from(sorted(WORKERS)), st.sampled_from(["SHORT", "LONG"]), st.integers(0, 3))
+def test_stale_15m_responses_never_change_result(data, kind, side, lag):
+    """P8 (Fix 579): 15분봉 응답이 오류 없이 묵어도(끝 봉 몇 개 또는 전부 빠짐 · 마지막 봉은 덜 찬 값) · 마감 봉도 묵고 · 회차가 빠져도
+    ① 마지막에 이어진 사건·상태는 자료가 다 온 1회와 같다 ② 최신 15분봉을 못 본 회차의 진입엔 unchecked15 가 붙고, 본 회차엔 없다."""
+    per = WORKERS[kind][0] // M15
+    tf = WORKERS[kind][0]
+    path = data.draw(st.lists(BAR, min_size=lag * per, max_size=lag * per + per - 1))
+    n = len(path) + 1
+    stale15, stale, down = _spans(data, n, per + 2), _spans(data, n, per + 2), _spans(data, n, per + 2)
+    cut = data.draw(st.sampled_from([0, 1, 2, per, 10_000]))
+    gaps = data.draw(st.sets(st.integers(0, max(0, len(path) - 1)), max_size=4))      # 거래소에 아예 없는 봉 — 양쪽에 똑같이 없다
+    run, st0, first_entry, _, _ = _world(kind, lag, path, side)
+    real, k = W._rows_to_bars, [n - 1]
+
+    def flaky(rows, iv, now):
+        out = real(rows, iv, now)
+        return out[:-1] if iv == tf and stale[k[0]] else out
+
+    def run_cut(s, now):
+        """묵은 15분봉 = 진행 중 봉과, 마감돼 있어야 할 봉 중 끝 cut 개가 응답에 없다(cut 0 = 진행 중 봉만 없음 · 마지막 봉은 덜 찬 값)."""
+        edge = now // M15 * M15 - cut * M15
+        return run(s, now, lambda t: there(t) and (t < edge or not stale15[k[0]]))
+
+    def there(t):                                        # 진행 중 봉은 늘 있다
+        return (t - first_entry) // M15 not in gaps or t == first_entry + k[0] * M15
+    with mock.patch.object(PF, "on_4h_close", _forced(side)), mock.patch.object(W, "_rows_to_bars", flaky):
+        whole, evw = run(dict(st0), first_entry + len(path) * M15 + 60_000, there)
+        s, evs = dict(st0), []
+        for k[0] in range(n):
+            if down[k[0]]:
+                continue
+            now = first_entry + k[0] * M15 + 60_000
+            s, ev = run_cut(dict(s), now)
+            for e in ev:
+                if e["type"] == "open":
+                    assert bool(e.get("unchecked15")) == (stale15[k[0]] and now >= e["t"] + M15)         # ②
+            evs.extend(ev)
     assert [{a: b for a, b in e.items() if a != "unchecked15"} for e in evs] == evw
     assert _strip(s) == _strip(whole)

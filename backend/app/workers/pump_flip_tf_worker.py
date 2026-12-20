@@ -125,11 +125,10 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fa
         last15 = min(last15, b[todo[0]]["t"] + tf - M15)
     need15 = in_pos or (len(todo) > 1 and st.get("mode") == "WATCH")
     b15: list[dict] = []
+    seen15 = 0                                  # Fix 579: 15분봉이 여기까지 확인됨 (묵은 응답이면 지금보다 앞)
     if need15:
         start = last15 + M15 if last15 else (b[todo[0]]["t"] if todo else now_ms - 20 * M15)
-        start = max(start, now_ms - MAX_15M * M15)
-        limit = min(1500, max(2, (now_ms - start) // M15 + 2))
-        b15 = [x for x in W._rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if x["t"] > last15]
+        b15, seen15 = W._fetch_15m(fetch, sym, start, last15, now_ms)
 
     got15 = need15
     j = 0
@@ -148,7 +147,12 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fa
             j += 1
 
     for i in todo:
-        run15(b[i]["t"] + tf)                            # 이 봉 마감까지의 15분봉 청산 먼저
+        close_t = b[i]["t"] + tf
+        run15(close_t)                                   # 이 봉 마감까지의 15분봉 청산 먼저
+        if st.get("mode") in ("SHORT", "LONG") and seen15 < close_t:
+            # Fix 579: 이 마감 전에 청산됐는지 아직 모른다(묵은 15분봉) — 「보유 중」으로 넘기면 청산 뒤 재진입을 잃는다.
+            # 이 봉부터 다음 회차에 이어 본다. 받은 봉의 청산은 위에서 이미 기록했다.
+            break
         st, ev = PF.on_4h_close(st, b[:i + 1], p, tf_ms=tf)
         events.extend(ev)
         if any(e["type"] == "open" for e in ev):         # 진입 전 15분봉으로 청산 판정하지 않게
@@ -157,12 +161,10 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fa
                 # Fix 567: 회차 시작 땐 포지션이 없어 15분봉을 안 받았다 — 진입 뒤 이미 마감된 15분봉을 지금 받아 다음 마감 봉
                 # 판정 전에 시간순으로 청산 판정한다(다음 회차로 미루면 같은 자료를 두 번 돌릴 때 결과가 달라지고(I5 멱등) ·
                 # 끝났어야 할 그림자 행이 OPEN 으로 남아 실주문 갈래가 쫓을 수 있다 · 여러 봉 따라잡기 중 청산 뒤 재진입도 놓친다).
-                # 마감된 15분봉이 없으면(정상 회차) 요청하지 않는다. 시작·15일 상한은 위 need15 경로와 같은 규칙.
+                # 마감된 15분봉이 없으면(정상 회차) 요청하지 않는다.
                 got15 = True
-                start = max(last15 + M15, now_ms - MAX_15M * M15)
-                limit = min(1500, max(2, (now_ms - start) // M15 + 2))
                 try:
-                    b15 = [x for x in W._rows_to_bars(fetch(sym, "15m", int(limit), int(start)), M15, now_ms) if x["t"] > last15]
+                    b15, seen15 = W._fetch_15m(fetch, sym, last15 + M15, last15, now_ms)
                 except Exception as e:              # noqa: BLE001 — Banned 포함 (차단이면 저장 뒤 호출 쪽이 회차를 멈춘다)
                     # Fix 576: 요청이 실패해도 진입은 이번 회차에 기록한다. 이 봉까지만 처리하고 멈춘다 — 다음 회차가 진입 시각부터
                     # 순서대로 이어 본다(더 나아가면 청산 뒤 재진입을 놓친다). 청산을 확인 못 한 진입이라 실주문은 쫓지 않게 표시한다.
@@ -171,6 +173,9 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fa
                     lastb = b[i]["t"]
                     break
                 j = 0
+            if got15 and seen15 < now_ms and now_ms >= int(st["entry_t"]) + M15:
+                # Fix 579: 오류는 없지만 최신 15분봉이 안 온 응답 — 이미 끝난 진입인지 모른다(요청 실패와 같은 표시, 실주문 안 함)
+                next(x for x in ev if x["type"] == "open")["unchecked15"] = True
             while j < len(b15) and b15[j]["t"] <= last15:
                 j += 1
         lastb = b[i]["t"]
@@ -281,7 +286,7 @@ def run_family(fam_name: str) -> dict:
                         lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — 안 함: 같은 회차에 이미 청산된 진입")
                     elif ev.get("unchecked15"):
                         # 🛑 Fix 576: 진입 뒤 15분봉을 못 받아 이미 끝난 진입인지 모른다 — 모르면 주문하지 않는다(다음 회차에도 다시 쫓지 않음)
-                        lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — 안 함: 진입 뒤 15분봉을 못 받아 청산 여부 확인 불가")
+                        lines.append(f"💰 [{fam.name}] 실주문 {sym} {ev['side']} — 안 함: 진입 뒤 15분봉을 다 못 받아 청산 여부 확인 불가")
                     else:
                         ok, why = PL.with_open_lock(r, lambda: PL.open_live(db, sym, ev, live, price_now=W._last_price(bc, sym),
                                                                             fam=PL.LIVE_FAMS[fam.live]))

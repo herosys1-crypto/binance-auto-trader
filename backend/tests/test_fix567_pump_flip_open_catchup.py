@@ -35,6 +35,7 @@ def _world(n15, tp_hit_at=None, tf=H4, nbars=60):
         t = close_t + k * M15
         lo = 0.94 if k == tp_hit_at else 0.995       # 익절선 0.95 아래로 내려간 봉
         rows15.append([t, 1.0, 1.005, lo, 1.0, 0, t + M15 - 1, 0])
+    rows15.append([close_t + n15 * M15, 1.0, 1.0, 1.0, 1.0, 0, close_t + (n15 + 1) * M15 - 1, 0])      # 진행 중 봉 — 있어야 다 온 응답(Fix 579)
     calls = []
 
     def fetch(sym, iv, n, start=None):

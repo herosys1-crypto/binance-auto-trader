@@ -146,6 +146,7 @@ def test_i5b_worker_idempotent_on_open_run(path, side):
     rows15 = [[close_t + k * H15, 1.0, max(1.0, a, b), min(1.0, a, b), b, 0, close_t + (k + 1) * H15 - 1, 0]
               for k, (a, b) in enumerate(path)]
     now = close_t + len(path) * H15 + 60_000
+    rows15.append([now - 60_000, 1.0, 1.0, 1.0, 1.0, 0, now - 60_000 + H15 - 1, 0])      # 진행 중 봉 — 있어야 다 온 응답(Fix 579)
 
     def forced(state, b, p, tf_ms=H4):
         if state.get("mode") in ("SHORT", "LONG"):
