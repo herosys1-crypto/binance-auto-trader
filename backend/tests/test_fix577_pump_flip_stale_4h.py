@@ -64,7 +64,7 @@ def _held(kind, lag, hits, stale):
     tf, key = (W.H4, "last4") if fam is None else (fam.tf_ms, "lastb")
     t0 = 1_760_000_000_000 // T.D1 * T.D1                     # 일봉 경계에 맞춘다
     entry_t = t0 + (170 - lag) * tf
-    rows = [[t0 + i * tf, 1.0, 1.01, 0.99, 1.0, 0, 0, 0] for i in range(170)]
+    rows = [[t0 + i * tf, 1.0, 1.01, 0.99, 1.0, 0, 0, 0] for i in range(171)]      # 끝 = 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)
     r15 = [[entry_t + k * M15, 1.0, 1.2 if k in hits else 1.005, 0.995, 1.0, 0, 0, 0] for k in range(lag * tf // M15)]
     s = {"mode": "SHORT", "entry": 1.0, "entry_t": entry_t, "sig_t": entry_t - tf, "last_sig_t": entry_t - tf, "sl": 1.1, "tp": 0.9,
          key: entry_t - tf, "last15": entry_t - M15}
@@ -72,7 +72,7 @@ def _held(kind, lag, hits, stale):
     with mock.patch.object(PF, "on_4h_close", _forced("SHORT")):
         for cut in (stale, False, False):
             def fetch(sym, iv, n, start=None):
-                return (rows[:-1] if cut else rows) if iv != "15m" else [r for r in r15 if start is None or r[0] >= start]
+                return (rows[:-2] if cut else rows) if iv != "15m" else [r for r in r15 if start is None or r[0] >= start]
             s, ev = (W.process_symbol("XUSDT", s, fetch, now, PF.Params()) if fam is None
                      else T.process_symbol("XUSDT", s, fetch, now, PF.Params(), fam))
             evs += ev

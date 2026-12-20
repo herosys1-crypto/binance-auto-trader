@@ -54,11 +54,16 @@ def _world(kind, lag, path, side):
         rows15.append([t, 1.0, h, lo, 1.0, 0, t + M15 - 1, 0])
     last_close = t0 + nb * tf
     st0 = {} if lag == 0 else {"mode": "IDLE", ("last4" if fam is None else "lastb"): t0 + (nb - 2 - lag) * tf, "last15": 0}
-    calls, keep, clock = [], [None], [0]
+    rows.append([last_close, 1.0, 1.0, 1.0, 1.0, 0, last_close + tf - 1, 0])      # 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)
+    calls, keep, clock, partial = [], [None], [0], [False]
 
     def fetch(sym, iv, n, start=None):
         calls.append((iv, start))
         if iv != "15m":
+            if partial[0]:                              # 마감 직전에 만들어진 응답 = 진행 중 봉 없음 · 마지막 봉 종가가 덜 찬 값(Fix 582)
+                old = [list(r) for r in rows if r[0] < clock[0] // tf * tf]
+                old[-1][4] = 1.07
+                return old
             return rows
         form = clock[0] // M15 * M15                    # 진짜 응답처럼 마감된 봉 + 진행 중 봉
         out = [list(r) for r in rows15 if r[0] < form] + [[form, 1.0, 1.0, 1.0, 1.0, 0, form + M15 - 1, 0]]
@@ -71,6 +76,7 @@ def _world(kind, lag, path, side):
         keep[0], clock[0] = keep15, now
         return (W.process_symbol("XUSDT", s, fetch, now, PF.Params()) if fam is None
                 else T.process_symbol("XUSDT", s, fetch, now, PF.Params(), fam))
+    run.partial = partial
     return run, st0, first_entry, last_close, calls
 
 
@@ -182,7 +188,7 @@ def _spans(data, n, longest):
 @settings(max_examples=200, deadline=None)
 @given(st.data(), st.sampled_from(sorted(WORKERS)), st.sampled_from(["SHORT", "LONG"]), st.integers(0, 3))
 def test_stale_bar_responses_never_change_result(data, kind, side, lag):
-    """P7 (Fix 577): 15분마다 도는 동안 마감 봉(4H·1h) 응답이 길게 묵고(최신 마감 봉 빠짐) · 15분봉 요청이 실패하고 · 회차가 빠져도
+    """P7 (Fix 577·582): 15분마다 도는 동안 마감 봉(4H·1h) 응답이 길게 묵고(최신 마감 봉이 빠지거나, 마감 직전의 덜 찬 값) · 15분봉 요청이 실패하고 · 회차가 빠져도
     ① 마지막에 이어진 사건·상태는 자료가 다 온 1회와 같다(보유 중이던 시각의 진입도, 건너뛴 청산도 없다)
     ② 이미 보유 중이던 포지션의 청산은 미뤄지지 않는다 — 15분봉을 받은 그 회차에 나온다(묵은 회차여도)."""
     tf = WORKERS[kind][0]
@@ -192,18 +198,20 @@ def test_stale_bar_responses_never_change_result(data, kind, side, lag):
     stale, fails, down = _spans(data, n, 2 * per + 2), _spans(data, n, 3), _spans(data, n, per + 2)
     run, st0, first_entry, _, _ = _world(kind, lag, path, side)
     real, k = W._rows_to_bars, [n - 1]
+    unfinished = data.draw(st.booleans())                   # 묵은 응답의 모양: 덜 찬 마지막 봉 / 마지막 봉 없음
 
     def flaky(rows, iv, now):
         if iv == M15 and fails[k[0]]:
             raise RuntimeError("15m")
         out = real(rows, iv, now)
-        return out[:-1] if iv == tf and stale[k[0]] else out
+        return out[:-1] if iv == tf and stale[k[0]] and not unfinished else out
     with mock.patch.object(PF, "on_4h_close", _forced(side)), mock.patch.object(W, "_rows_to_bars", flaky):
         whole, evw = run(dict(st0), first_entry + len(path) * M15 + 60_000)
         s, evs, seen = dict(st0), [], first_entry           # seen = 보유 중 15분봉을 마지막으로 다 본 시각
         for k[0] in range(n):
             if down[k[0]]:
                 continue
+            run.partial[0] = unfinished and stale[k[0]]
             held = s.get("entry_t") if s.get("mode") in ("SHORT", "LONG") else None
             try:
                 s, ev = run(dict(s), first_entry + k[0] * M15 + 60_000)

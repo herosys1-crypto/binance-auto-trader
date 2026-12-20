@@ -65,6 +65,20 @@ def _rows_to_bars(rows: list, iv_ms: int, now_ms: int) -> list[dict]:
     return [out[t] for t in sorted(out)]
 
 
+def _judge_bars(rows: list, iv_ms: int, now_ms: int, name: str) -> list[dict]:
+    """마감 봉 판정(4H·1h·일봉)에 쓸 봉. 최신 마감 봉이 확정된 채로 온 응답이 아니면 [] — 이번 회차는 판정하지 않고 커서도 그대로.
+    Fix 582: 봉은 그 뒤의 봉이 응답에 있어야 확정이다. 마감 직전에 만들어진 응답(공용 캐시에 4H 3분 보관)은 마지막 봉이
+    덜 찬 값인데 시각만 보면 「방금 마감된 봉」과 같아서, 잘못된 종가로 신호·진입을 판정하고 다시 보지 않았다."""
+    cur = now_ms // iv_ms * iv_ms
+    bars = _rows_to_bars(rows, iv_ms, now_ms)
+    if not bars or bars[-1]["t"] != cur - iv_ms:
+        return []
+    if not any(int(r[0]) >= cur for r in rows):
+        logger.info("[pumpflip] %s 마감 직전에 만들어진 응답 — 덜 찬 봉이라 이번 회차 판정 보류", name)
+        return []
+    return bars
+
+
 def _contiguous(bars: list[dict], iv_ms: int) -> bool:
     return all(bars[k]["t"] - bars[k - 1]["t"] == iv_ms for k in range(1, len(bars)))
 
@@ -146,8 +160,8 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, info: d
     b4: list[dict] = []
     todo4: list[int] = []
     if new4:
-        bars4 = _rows_to_bars(fetch(sym, "4h", BARS_4H, None), H4, now_ms)
-        if bars4 and bars4[-1]["t"] == cur4 - H4:     # 최신 마감 봉이 와야 판정 (과거 빈 봉은 거래소에 없는 것 — 기다려도 안 온다)
+        bars4 = _judge_bars(fetch(sym, "4h", BARS_4H, None), H4, now_ms, f"{sym} 4h")
+        if bars4:                                     # 최신 마감 봉이 확정돼 와야 판정 (과거 빈 봉은 거래소에 없는 것 — 기다려도 안 온다)
             if not _contiguous(bars4, H4):
                 logger.info("[pumpflip] %s 4H 봉 사이 빈 곳 — 있는 봉으로 판정", sym)
             b4 = PF.indicators(bars4)

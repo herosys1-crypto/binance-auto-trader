@@ -118,6 +118,7 @@ def test_i5_worker_idempotent(steps, extra):
     for i, b in enumerate(bars):
         b["t"] = t0 + i * H4
     rows = [[b["t"], b["o"], b["h"], b["l"], b["c"], 0, b["t"] + H4 - 1, 0] for b in bars]
+    rows.append([bars[-1]["t"] + H4] + [bars[-1]["c"]] * 4 + [0, 0, 0])      # 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)
     rows15 = []
     for k in range(extra):
         t = bars[-1]["t"] + H4 + k * 900_000
@@ -128,6 +129,7 @@ def test_i5_worker_idempotent(steps, extra):
     st1, _ = W.process_symbol("XUSDT", {}, fetch, now, PF.Params())
     st2, ev2 = W.process_symbol("XUSDT", dict(st1), fetch, now, PF.Params())
     assert ev2 == [] and st2 == st1
+    assert st1["last4"] == bars[-1]["t"] or extra >= 16             # 판정을 실제로 했다(안 하면 이 시험은 저절로 통과한다)
 
 
 H15 = 900_000
@@ -141,7 +143,7 @@ def test_i5b_worker_idempotent_on_open_run(path, side):
     from unittest import mock
     from app.workers import pump_flip_worker as W
     t0 = 1_760_000_000_000 // H4 * H4
-    rows = [[t0 + i * H4, 1.0, 1.01, 0.99, 1.0, 0, t0 + (i + 1) * H4 - 1, 0] for i in range(60)]
+    rows = [[t0 + i * H4, 1.0, 1.01, 0.99, 1.0, 0, t0 + (i + 1) * H4 - 1, 0] for i in range(61)]      # 61번째 = 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)
     close_t = t0 + 60 * H4
     rows15 = [[close_t + k * H15, 1.0, max(1.0, a, b), min(1.0, a, b), b, 0, close_t + (k + 1) * H15 - 1, 0]
               for k, (a, b) in enumerate(path)]

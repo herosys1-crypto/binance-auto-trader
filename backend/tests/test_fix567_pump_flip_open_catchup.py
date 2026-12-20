@@ -28,7 +28,7 @@ def _forced_open(state, b, p, tf_ms=H4):
 
 
 def _world(n15, tp_hit_at=None, tf=H4, nbars=60):
-    rows = [[T0 + i * tf, 1.0, 1.01, 0.99, 1.0, 0, T0 + (i + 1) * tf - 1, 0] for i in range(nbars)]
+    rows = [[T0 + i * tf, 1.0, 1.01, 0.99, 1.0, 0, T0 + (i + 1) * tf - 1, 0] for i in range(nbars + 1)]      # 끝 = 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)
     close_t = T0 + nbars * tf                       # 마지막 마감 봉의 마감 = 진입 시각
     rows15 = []
     for k in range(n15):
@@ -113,7 +113,7 @@ def test_multi_bar_catchup_exit_then_reentry_in_order():
     """감사 지적(Claude): IDLE 에서 4H 여러 봉을 따라잡다 앞 봉에서 진입하면, 그 뒤 15분봉 청산을 다음 4H 마감 판정 전에
     봐야 한다 — 익절로 끝난 뒤 다음 4H 마감에서 다시 진입하는 것을 놓치지 않는다."""
     n = 60
-    rows = [[T0 + i * H4, 1.0, 1.01, 0.99, 1.0, 0, T0 + (i + 1) * H4 - 1, 0] for i in range(n)]
+    rows = [[T0 + i * H4, 1.0, 1.01, 0.99, 1.0, 0, T0 + (i + 1) * H4 - 1, 0] for i in range(n + 1)]      # 끝 = 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)
     e1 = T0 + (n - 2) * H4                              # 봉 n-3 마감 = 첫 진입 시각
     rows15 = []
     for k in range(32):                                 # e1 ~ 마지막 4H 마감까지 15분봉 32개

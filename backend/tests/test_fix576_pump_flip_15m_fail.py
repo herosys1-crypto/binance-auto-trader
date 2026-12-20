@@ -104,7 +104,7 @@ def test_4hx_live_end_to_end(monkeypatch, how):
 
     def klines(self, symbol, interval, limit, start_time=None):
         if interval == "4h":
-            return [[close - k * H4, 1.0, 1.01, 0.99, 1.0, 0, close - (k - 1) * H4 - 1, 0] for k in range(170, 0, -1)]
+            return [[close - k * H4, 1.0, 1.01, 0.99, 1.0, 0, close - (k - 1) * H4 - 1, 0] for k in range(170, -1, -1)]      # 끝 = 진행 중 봉 — 있어야 마지막 마감 봉이 확정(Fix 582)
         if fail[0]:
             ban[0] = 60 if how == "ban" else 0          # 거래소 418 = Banned 가 아닌 클라이언트 예외 + 차단 표시
             raise RuntimeError("418" if how == "ban" else "timeout")

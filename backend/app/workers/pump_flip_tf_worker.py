@@ -113,8 +113,8 @@ def process_symbol(sym: str, st: dict, fetch, now_ms: int, p: PF.Params, fam: Fa
     b: list[dict] = []
     todo: list[int] = []
     if lastb < cur - tf:
-        bars = W._rows_to_bars(fetch(sym, fam.interval, BARS, None), tf, now_ms)
-        if bars and bars[-1]["t"] == cur - tf:          # 최신 마감 봉이 와야 판정 (묵은 응답이면 다음 회차)
+        bars = W._judge_bars(fetch(sym, fam.interval, BARS, None), tf, now_ms, f"{sym} {fam.name}")
+        if bars:                                        # 최신 마감 봉이 확정돼 와야 판정 (묵은 응답이면 다음 회차 · Fix 582)
             if not W._contiguous(bars, tf):
                 logger.info("[pumpflip%s] %s 봉 사이 빈 곳 — 있는 봉으로 판정", fam.name, sym)
             b = PF.indicators(bars)
