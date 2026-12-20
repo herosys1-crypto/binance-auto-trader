@@ -102,6 +102,10 @@ class FakeRedis:
     def delete(self, k):
         self.d.pop(k, None)
 
+    def pttl(self, k):
+        left = self.ttl(k)
+        return left * 1000 if left > 0 else left
+
     def ttl(self, k):
         return self.ttls.get(k) or -2
 
