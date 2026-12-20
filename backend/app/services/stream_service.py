@@ -334,7 +334,9 @@ class StreamService:
                     except Exception as _lqe:      # 기록 실패가 청산을 막으면 안 된다
                         logger.debug("[Fix295] 청산가 기록 실패 (계속): %s", _lqe)
 
-                    if strategy.status == "COMPLETED":
+                    if strategy.status in ("COMPLETED", "STOPPED"):
+                        # Fix 578: 종료 버튼(Fix 566)이 체결 알림보다 먼저 STOPPED 로 확정할 수 있다 —
+                        #   그때 REENTRY_READY 로 덮어쓰면 사람이 종료한 전략이 재진입 대기가 된다 (#4698 CLOUSDT).
                         pass
                     elif strategy.status == "STOPPING":
                         strategy.status = "STOPPED"
