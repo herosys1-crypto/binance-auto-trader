@@ -76,23 +76,21 @@ def test_after_exit_same_as_on_time_data(name, exit_k, stale_rounds, down, froze
 
 
 @settings(max_examples=60, deadline=None)
-@given(st.sampled_from(NAMES), st.integers(1, 60 * 24), STALE, DOWN, st.booleans())
-def test_armed_idle_judges_exactly_bars_closed_before_arm_expiry(name, arm_min, stale_rounds, down, frozen):
+@given(st.sampled_from(NAMES), st.one_of(st.integers(1, 60 * 24), st.integers(1, 17).map(lambda h: 60 * 4 * h), st.integers(1, 60 * 72)), STALE, DOWN, st.booleans(), st.integers(0, 600))
+def test_armed_idle_judges_exactly_bars_closed_before_arm_expiry(name, arm_min, stale_rounds, down, frozen, lag_s):
     with pytest.MonkeyPatch.context() as mp:
         w = World(mp, name, stale_until=CLOSE + stale_rounds * M15 + 30_000)
-        w.frozen = frozen
-        key = "pumpflip1h:arm:XUSDT" if name == "1h" else "pumpflip:arm:XUSDT"
+        w.frozen, w.lag = frozen, lag_s * 1000                               # 회차가 늦게 도착하는 시간(무장 남은 시간은 그때 읽는다)
         end = CLOSE + 60_000 + arm_min * 60_000                              # 무장이 끝나는 시각
         w.put({"mode": "IDLE", w.cur: CLOSE - 2 * w.tf, "last15": 0})
+        sync = w.arm(end, mp)
         rounds = max(stale_rounds, arm_min // 15 + 1) + 2
         for k in range(rounds):
             if k and k in down and k < rounds - 1:                           # 첫 회차는 돈다(무장 끝을 적는다) · 마지막도
                 continue
             now = CLOSE + k * M15 + 60_000
-            w.r.delete(key)
-            if now < end:
-                w.r.setex(key, (end - now) // 1000, "1")
+            sync(now)
             w.cycle(now)
-        w.r.delete(key)
+        sync(end)
         got = _finish(w, rounds)
     assert got == list(range(CLOSE - w.tf, end // w.tf * w.tf, w.tf))        # Q2

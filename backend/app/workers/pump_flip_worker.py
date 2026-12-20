@@ -286,13 +286,19 @@ def owed(st: dict, now_ms: int, cur: str, tf_ms: int) -> bool:
             and 0 <= now_ms - (t + tf_ms) <= ARM_TTL * 1000)
 
 
-def settle_owed(before: dict, after: dict, watched: bool, arm_left_s, now_ms: int, cur: str, tf_ms: int) -> dict:
+def arm_end(r, key: str) -> int:
+    """무장이 끝나는 시각(없으면 0). 남은 시간은 읽는 순간 기준이라 그 순간의 시각에 더한다 — 회차 시작 시각에 더하면
+    앞 종목들을 처리한 시간만큼 이르게 나와, 마감 1분 남짓 뒤에 끝나는 무장의 마지막 봉을 빠뜨린다."""
+    left = r.ttl(key)
+    return _now_ms() + left * 1000 if isinstance(left, int) and left > 0 else 0
+
+
+def settle_owed(before: dict, after: dict, watched: bool, arm_end_ms: int, now_ms: int, cur: str, tf_ms: int) -> dict:
     """회차를 마친 상태에 owe 를 적거나 지운다. 감시·보유·대기였던 종목 = 최신 마감 봉과 「무장이 끝나기 전 마지막 마감 봉」 중 뒤쪽,
     밀린 봉 때문에만 고른 종목 = 원래 그 봉(끝난 무장을 되살리지 않는다). 판정에는 쓰지 않는다."""
     st = {k: v for k, v in after.items() if k != "owe"}
     if watched or before.get("mode", "IDLE") != "IDLE":
-        left = arm_left_s if watched and isinstance(arm_left_s, int) and arm_left_s > 0 else 0
-        due = (now_ms + left * 1000) // tf_ms * tf_ms - tf_ms
+        due = max(now_ms, arm_end_ms if watched else 0) // tf_ms * tf_ms - tf_ms
     else:
         due = _ms(before.get("owe"))
     if st.get("mode", "IDLE") == "IDLE" and _ms(st.get(cur)) < due:
@@ -473,7 +479,7 @@ def _run(r, stat: dict, retry: bool) -> bool:
             except Exception as e:              # noqa: BLE001 — 한 종목 실패는 상태를 바꾸지 않는다
                 logger.warning("[pumpflip] %s 건너뜀: %s", sym, e)
                 continue
-            st = settle_owed(st0, st, sym in armed, r.ttl(_k_arm(sym)) if sym in armed else 0, now, "last4", H4)
+            st = settle_owed(st0, st, sym in armed, arm_end(r, _k_arm(sym)) if sym in armed else 0, now, "last4", H4)
             for ev in evs:
                 if ev["type"] == "signal":                  # 신호만 난 것도 남긴다(검증용 · 최근 500개)
                     r.lpush("pumpflip:signals", json.dumps({"sym": sym, **ev}))

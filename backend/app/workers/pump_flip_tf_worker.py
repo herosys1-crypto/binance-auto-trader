@@ -279,7 +279,7 @@ def run_family(fam_name: str) -> dict:
             except Exception as e:                       # noqa: BLE001 — 한 종목 실패는 상태를 바꾸지 않는다
                 logger.warning("[pumpflip%s] %s 건너뜀: %s", fam.name, sym, e)
                 continue
-            st = W.settle_owed(loaded[sym], st, sym in watch, r.ttl(arm_key(sym)) if sym in watch else 0, now, "lastb", fam.tf_ms)
+            st = W.settle_owed(loaded[sym], st, sym in watch, W.arm_end(r, arm_key(sym)) if sym in watch else 0, now, "lastb", fam.tf_ms)
             closed_now = {int(e["entry_t"]) for e in evs if e["type"] == "close"}     # Fix 567: 이번 회차에 이미 끝난 진입
             for ev in evs:
                 if ev["type"] == "signal":

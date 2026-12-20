@@ -23,6 +23,7 @@ class World:
         import app.integrations.binance.client as C
         self.name, self.now, self.judged, self.calls, self.stale_until = name, CLOSE + 60_000, [], [], stale_until
         self.frozen, self.lows = False, {}
+        self.lag = 0                                       # 회차 시작부터 이 종목 차례까지 걸린 시간(앞 종목들의 요청)
         self.exit_t = CLOSE - M15                          # 익절선을 찍는 15분봉
         if name == "4h":
             from tests.test_fix506_507_pump_flip_watch_retry import _env
@@ -30,7 +31,7 @@ class World:
         else:
             from tests.test_fix509_pump_flip_tf import _env
             (self.r, _rec), self.tf, self.key, self.cur = _env(monkeypatch, self.now, {}, []), T.FAMS[name].tf_ms, f"pumpflip{name}", "lastb"
-        monkeypatch.setattr(W, "_now_ms", lambda: self.now)
+        monkeypatch.setattr(W, "_now_ms", lambda: self.now + (self.lag if self.calls else 0))
         monkeypatch.setattr(C.BinanceClient, "get_24hr_ticker", lambda self, symbol=None: [])
         monkeypatch.setattr(C.BinanceClient, "get_klines", lambda _s, symbol, interval, limit, start_time=None: self.klines(symbol, interval, start_time))
 
@@ -58,6 +59,16 @@ class World:
             if start is None or t >= start:
                 out.append([t, 1.0, 1.005, lo, 1.0, 0, t + ms - 1, 0])
         return out
+
+    def arm(self, end, mp):                                # 무장 남은 시간 = 실제 Redis 처럼 읽는 순간 기준(초)
+        key, ttl = "pumpflip1h:arm:XUSDT" if self.name == "1h" else "pumpflip:arm:XUSDT", self.r.ttl
+        mp.setattr(self.r, "ttl", lambda k: ttl(k) if k != key else max((end - W._now_ms()) // 1000, 0) or -2, raising=False)
+
+        def sync(now):
+            self.r.delete(key)
+            if now < end:
+                self.r.setex(key, (end - now) // 1000, "1")
+        return sync
 
     def cycle(self, now, retry=False):
         self.now, self.calls = now, []
@@ -120,13 +131,13 @@ def test_owed_and_settle_rules():
     now, bar = CLOSE + 60_000, CLOSE - H4
 
     def settle(before, after, watched, at=now, left=0):
-        return W.settle_owed(before, after, watched, left, at, "last4", H4)
+        return W.settle_owed(before, after, watched, at + left * 1000 if left > 0 else 0, at, "last4", H4)
     idle = {"mode": "IDLE", "last4": bar - H4}
     assert settle({"mode": "SHORT"}, idle, False)["owe"] == bar                                  # 보유하다 청산
     assert settle(idle, idle, True)["owe"] == bar
     assert settle(idle, {**idle, "last4": bar}, True, left=3 * 3600)  == {**idle, "last4": bar}  # 다음 마감 전에 무장이 끝남 = 밀린 것 없음
     assert settle(idle, {**idle, "last4": bar}, True, left=9 * 3600)["owe"] == bar + 2 * H4      # 무장이 끝나기 전 마지막 마감 봉
-    assert settle(idle, idle, True, left=-2)["owe"] == bar                                       # Redis: 키 없음
+    assert settle(idle, idle, True)["owe"] == bar and W.arm_end(type("R", (), {"ttl": lambda s, k: -2})(), "x") == 0   # Redis: 키 없음
     assert "owe" not in settle(idle, idle, False)
     old = {**idle, "owe": bar}
     assert settle(old, old, False, at=now + H4)["owe"] == bar                                    # 다음 봉으로 옮겨 가지 않는다
@@ -202,6 +213,18 @@ def test_4hx_live_orders(monkeypatch, case, rounds_late, want, cur0, bad15, orde
         w.klines = w.__class__.klines.__get__(w)
         w.cycle(CLOSE + (rounds_late + 1) * M15 + 60_000)
         assert opened == orders                                                         # 다음 회차에 뒤늦게 쫓지 않는다
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_slow_round_does_not_shorten_the_arm(monkeypatch, name):
+    """무장은 마감 1분 남짓 뒤에 끝나는 일이 잦다. 회차가 느려 이 종목 차례가 2분 늦어도 무장 끝을 이르게 보지 않는다(심판 3차 지적)."""
+    w = World(monkeypatch, name, stale_until=0)
+    w.put({"mode": "IDLE", w.cur: CLOSE - 2 * w.tf, "last15": 0})
+    w.lag, sync = 120_000, w.arm(CLOSE + w.tf + 61_000, monkeypatch)
+    for at in (CLOSE + 6 * 60_000, CLOSE + w.tf + 6 * 60_000):      # 장애·묵음 없음: 두 마감 봉 다 무장 중에 마감
+        sync(at)
+        w.cycle(at)
+    assert w.judged == [CLOSE - w.tf, CLOSE] and "owe" not in w.state()
 
 
 @pytest.mark.parametrize("ok15", [True, False])
