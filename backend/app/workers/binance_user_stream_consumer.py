@@ -79,7 +79,8 @@ class BinanceUserStreamConsumer:
                 # 형식 (/private/ws?listenKey=<key>) 을 신규 표준으로 제시 → 사전 마이그레이션.
                 # events 필터는 미사용 (모든 이벤트 수신 — listenKeyExpired 등 critical 누락 방지).
                 ws_url = f"{self.ws_base_url}/private/ws?listenKey={self.listen_key}"
-                logger.info("Starting Binance user stream consumer: %s", ws_url)
+                # Fix 581: ws_url 에는 listenKey(체결 내역을 볼 수 있는 임시 키)가 들어 있다 — 로그에 주소 전체를 찍지 않는다.
+                logger.info("Starting Binance user stream consumer: %s/private/ws account=%s", self.ws_base_url, self.account_id)
                 self.ws = websocket.WebSocketApp(ws_url, on_open=self._on_open, on_message=self._on_message, on_error=self._on_error, on_close=self._on_close)
                 self.ws.run_forever(ping_interval=20, ping_timeout=10)
                 attempt = 0
