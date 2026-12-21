@@ -9,6 +9,7 @@
   const hm = ms => ms ? new Date(ms).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
   const th = 'style="text-align:left;color:#94a3b8;font-weight:normal;padding-right:6px"';
   const ML = (k, a, o) => window.moreList ? window.moreList(k, a, o) : a.join('');   // 📋 Fix 586 5개 + 더보기
+  const fut = (sym, text) => window.bnFut ? window.bnFut(sym, text) : esc(text);       // 🔗 Fix 590 바이낸스 선물 차트
 
   async function loadBdivWatch() {
     const body = document.getElementById('bdiv-watch-body');
@@ -24,7 +25,7 @@
       const tip = `신호 봉 ${hm(r.sig_t)} · 전고점 ${num(r.peak)} → 고가 ${num(r.high)} · RSI ${r.rsi_peak}→${r.rsi} · CCI ${r.cci_peak}→${r.cci} · 거래량 ${r.vol_ratio == null ? '—' : Math.round(r.vol_ratio * 100) + '%'} · 15분 상단 ${num(r.upper)}`;
       const gap = r.gap_pct == null ? '—' : (r.touched || r.gap_pct <= 0 ? '<b style="color:#ef4444">도달</b>' : '+' + r.gap_pct.toFixed(1) + '%');
       const left = r.until ? Math.max(0, Math.round((r.until - now) / 3600000)) + 'h' : '—';
-      return `<tr title="${esc(tip)}"><td><b>${esc(r.symbol.replace(/USDT$/, ''))}</b></td><td>${num(r.price)}</td><td style="color:#fca5a5">${num(r.trigger)}</td><td>${gap}</td><td style="color:#64748b">${left}</td></tr>`;
+      return `<tr title="${esc(tip)}"><td><b>${fut(r.symbol, r.symbol.replace(/USDT$/, ''))}</b></td><td>${num(r.price)}</td><td style="color:#fca5a5">${num(r.trigger)}</td><td>${gap}</td><td style="color:#64748b">${left}</td></tr>`;
     });
     const trHtml = ML('bdiv', tr, { row: true, cols: 5 });
     body.innerHTML = `<table style="width:100%"><tr><th ${th}>종목</th><th ${th}>현재가</th><th ${th}>진입 자리</th><th ${th}>남은 거리</th><th ${th}>유효</th></tr>` +
@@ -36,8 +37,8 @@
   // 🔻 Fix 587 가상 2단계 SHORT (증거금 1000 → +30% 에 2000 · 레버 2 · 익절 평단 −25% · 손절 1차 +45% · 7일) — 주문 없음
   const usd = x => (x == null || isNaN(Number(x))) ? '—' : `<span style="color:${x >= 0 ? '#4ade80' : '#f87171'}">${x >= 0 ? '+' : ''}${Number(x).toFixed(0)}</span>`;
   function shadowHtml(sh) {
-    const op = (sh.open || []).map(o => `<tr title="${esc(`진입 ${hm(o.t)} · 평단 ${num(o.avg)} · 증거금 ${o.margin}`)}"><td><b>${esc(String(o.symbol || '').replace(/USDT$/, ''))}</b></td><td>${num(o.e)}</td><td>${o.stage2 ? '2단계' : '1단계'}</td><td>${num(o.mark)}</td><td>${usd(o.upnl)}</td></tr>`);
-    const cl = (sh.closed || []).map(c => `<tr title="${esc(`진입 ${hm(c.t)} ${num(c.e)} → ${hm(c.exit_t)} ${num(c.exit)} · 증거금 ${c.margin}`)}"><td><b>${esc(String(c.symbol || '').replace(/USDT$/, ''))}</b></td><td>${esc(c.why)}</td><td>${c.stage2 ? '2단계' : '1단계'}</td><td style="color:#64748b">${hm(c.exit_t)}</td><td>${usd(c.pnl)}</td></tr>`);
+    const op = (sh.open || []).map(o => `<tr title="${esc(`진입 ${hm(o.t)} · 평단 ${num(o.avg)} · 증거금 ${o.margin}`)}"><td><b>${fut(o.symbol, String(o.symbol || '').replace(/USDT$/, ''))}</b></td><td>${num(o.e)}</td><td>${o.stage2 ? '2단계' : '1단계'}</td><td>${num(o.mark)}</td><td>${usd(o.upnl)}</td></tr>`);
+    const cl = (sh.closed || []).map(c => `<tr title="${esc(`진입 ${hm(c.t)} ${num(c.e)} → ${hm(c.exit_t)} ${num(c.exit)} · 증거금 ${c.margin}`)}"><td><b>${fut(c.symbol, String(c.symbol || '').replace(/USDT$/, ''))}</b></td><td>${esc(c.why)}</td><td>${c.stage2 ? '2단계' : '1단계'}</td><td style="color:#64748b">${hm(c.exit_t)}</td><td>${usd(c.pnl)}</td></tr>`);
     const S = sh.sum;
     const head = `<div style="margin-top:8px;font-weight:600">🧪 가상 SHORT <span style="color:#94a3b8;font-weight:normal">(그림자 · 주문 없음)${S ? ` · 마감 ${S.n}건 ${S.win}승 ${usd(S.pnl)}` : ''}</span></div>`;
     const opH = ML('bdivsh-open', op, { row: true, cols: 5 }), clH = ML('bdivsh-closed', cl, { row: true, cols: 5 });

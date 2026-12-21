@@ -16,6 +16,17 @@
     if (el) el.textContent = label(key, el.dataset.extra);
   };
 
+  // 🔗 Fix 590 (2026-12-22 사장님 「모니터링중인 심볼을 선택하면 https://www.binance.com/en/futures/ … 선택한 심볼코인 차트로 연결해줘」)
+  //   bnFut(심볼, 보일 글자) → 바이낸스 선물 차트 새 탭 링크. 줄 클릭(펼침 등)과 겹치지 않게 전파를 막는다.
+  const escH = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  window.bnFutUrl = sym => 'https://www.binance.com/en/futures/' + encodeURIComponent(String(sym || '').trim().toUpperCase());
+  window.bnFut = function (sym, text) {
+    const s = String(sym || '').trim();
+    if (!s) return escH(text);
+    return `<a href="${escH(window.bnFutUrl(s))}" target="_blank" rel="noopener" onclick="event.stopPropagation()" ` +
+      `style="color:inherit;text-decoration:underline dotted;text-underline-offset:2px" title="🔗 ${escH(s)} — 바이낸스 선물 차트 새 탭">${escH(text == null ? s : text)}</a>`;
+  };
+
   window.moreList = function (key, items, opts) {
     const o = Object.assign({ n: 5, row: false, cols: 1 }, opts || {});
     if (!Array.isArray(items) || items.length <= o.n) return (items || []).join('');

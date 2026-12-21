@@ -4,6 +4,7 @@
  */
 (function () {
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const fut = sym => window.bnFut ? window.bnFut(sym) : esc(sym);              // 🔗 Fix 590 바이낸스 선물 차트
   const num = (x, d) => (x == null || isNaN(Number(x))) ? '—' : Number(x).toPrecision(d || 5);
   const pnl = x => (x == null || isNaN(Number(x))) ? '—' : (Number(x) >= 0 ? '+' : '') + Number(x).toFixed(1);
   const col = x => (x == null || isNaN(Number(x))) ? '#94a3b8' : (Number(x) >= 0 ? '#22c55e' : '#ef4444');
@@ -25,9 +26,9 @@
     const S = d.summary || {}, A = S.ALL || {}, sh = S.SHORT || {}, lg = S.LONG || {};
     const sumLine = `<div style="margin-bottom:6px">마감 ${A.n || 0}건 · 승 ${A.wins || 0} · 합계 <b style="color:${col(A.sum)}">${pnl(A.sum)}</b> <span style="color:#94a3b8">(증거금 100 기준)</span>` +
       ` · SHORT ${sh.n || 0}건 ${pnl(sh.sum)} · LONG ${lg.n || 0}건 ${pnl(lg.sum)}</div>`;
-    const open = ML('pf-open', (d.open || []).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${num(t.entry)}</td><td style="color:#ef4444">${num(t.sl)}</td><td style="color:#22c55e">${num(t.tp)}</td><td>${kst(t.opened_at)}</td></tr>`), { row: true, cols: 6 });
-    const watch = ML('pf-watch', (d.watching || []).map(w => `<span style="border:1px solid #47556966;border-radius:6px;padding:1px 6px;margin:2px;display:inline-block">${esc(w.symbol)} · 7일 최고 ${num(w.hi7)} ${w.prior ? '<span style="color:#f59e0b">2차 급등(LONG 만)</span>' : '<span style="color:#94a3b8">SHORT 대기</span>'}</span>`));
-    const recent = ML('pf-recent', (d.recent || []).slice(0, 20).map(t => `<tr><td>${esc(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${esc(t.why)}</td><td style="color:${col(t.roi)}">${pnl(t.roi)}</td><td>${kst(t.closed_at)}</td></tr>`), { row: true, cols: 5 });
+    const open = ML('pf-open', (d.open || []).map(t => `<tr><td>${fut(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${num(t.entry)}</td><td style="color:#ef4444">${num(t.sl)}</td><td style="color:#22c55e">${num(t.tp)}</td><td>${kst(t.opened_at)}</td></tr>`), { row: true, cols: 6 });
+    const watch = ML('pf-watch', (d.watching || []).map(w => `<span style="border:1px solid #47556966;border-radius:6px;padding:1px 6px;margin:2px;display:inline-block">${fut(w.symbol)} · 7일 최고 ${num(w.hi7)} ${w.prior ? '<span style="color:#f59e0b">2차 급등(LONG 만)</span>' : '<span style="color:#94a3b8">SHORT 대기</span>'}</span>`));
+    const recent = ML('pf-recent', (d.recent || []).slice(0, 20).map(t => `<tr><td>${fut(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${esc(t.why)}</td><td style="color:${col(t.roi)}">${pnl(t.roi)}</td><td>${kst(t.closed_at)}</td></tr>`), { row: true, cols: 5 });
     // 👀 Fix 506 감시 후보 표 (워커가 이미 계산한 값 · 15분마다 · 판정과 무관한 표시용)
     const B = d.board || null;
     let boardHtml = '';

@@ -281,7 +281,7 @@
     const items = rows.map(r => {
       const side = r.side === 'SHORT' ? '<b style="color:#ef4444">SHORT</b>' : '<b style="color:#22c55e">LONG</b>';
       const kids = (r.kids || []).length ? ` · <span style="color:#f59e0b">${esc(r.kids.join(' · '))}</span>` : '';
-      const head = `<b>${esc(r.symbol)}</b> ${side} <span style="color:#64748b">${esc(r.fam)}</span> · 진입 ${num(r.entry)} · 손절 ${num(r.sl)} · 익절 ${num(r.tp)} <span style="color:#64748b">${ago(r.opened_at)}</span>${kids}`;
+      const head = `<b>${window.bnFut ? window.bnFut(r.symbol) : esc(r.symbol)}</b> ${side} <span style="color:#64748b">${esc(r.fam)}</span> · 진입 ${num(r.entry)} · 손절 ${num(r.sl)} · 익절 ${num(r.tp)} <span style="color:#64748b">${ago(r.opened_at)}</span>${kids}`;
       const sub = [r.mgr ? mgrText(r.mgr) : '', r.note ? '📨 ' + noteHtml(r.note) : ''].filter(Boolean).map(x => `<div style="padding-left:12px">${x}</div>`).join('');
       return `<div style="padding:3px 0;border-bottom:1px solid #1e293b">${head}${sub}</div>`;
     });
