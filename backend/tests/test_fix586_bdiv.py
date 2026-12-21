@@ -225,7 +225,7 @@ def test_api_reads_board(monkeypatch):
     r = FakeRedis()
     r.setex("bdiv:board", 60, json.dumps({"at": 5, "rows": [{"symbol": "AUSDT"}]}))
     monkeypatch.setattr("app.core.redis_client.get_redis_client", lambda: r)
-    assert A.bdiv_watch(user_id=1) == {"at": 5, "rows": [{"symbol": "AUSDT"}], "last": None}
+    assert A.bdiv_watch(user_id=1) == {"at": 5, "rows": [{"symbol": "AUSDT"}], "last": None, "shadow": {"open": [], "closed": [], "sum": None}}
 
 
 # ── Gemini 2차 판정 지적 ───────────────────────────────────────────────
@@ -294,7 +294,7 @@ def test_api_drops_nan_values(monkeypatch):
     r = FakeRedis()
     r.d["bdiv:board"] = '{"at": 5, "rows": [{"gap_pct": NaN}]}'
     monkeypatch.setattr("app.core.redis_client.get_redis_client", lambda: r)
-    assert A.bdiv_watch(user_id=1) == {"at": None, "rows": [], "last": None}
+    assert A.bdiv_watch(user_id=1) == {"at": None, "rows": [], "last": None, "shadow": {"open": [], "closed": [], "sum": None}}
 
 
 # ── Gemini 3차 판정 지적 ───────────────────────────────────────────────

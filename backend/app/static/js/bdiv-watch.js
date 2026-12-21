@@ -29,7 +29,21 @@
     const trHtml = ML('bdiv', tr, { row: true, cols: 5 });
     body.innerHTML = `<table style="width:100%"><tr><th ${th}>종목</th><th ${th}>현재가</th><th ${th}>진입 자리</th><th ${th}>남은 거리</th><th ${th}>유효</th></tr>` +
       (trHtml || '<tr><td colspan=5 style="color:#94a3b8">지금 조건에 맞는 코인 없음</td></tr>') + '</table>' +
-      '<div style="color:#64748b;margin-top:4px">진입 자리 = 15분 볼린저 상단 +15% · 줄에 마우스를 올리면 근거 · 표시만(주문 없음)</div>';
+      '<div style="color:#64748b;margin-top:4px">진입 자리 = 15분 볼린저 상단 +15% · 줄에 마우스를 올리면 근거 · 표시만(주문 없음)</div>' +
+      shadowHtml(d.shadow || {});
+  }
+
+  // 🔻 Fix 587 가상 2단계 SHORT (증거금 1000 → +30% 에 2000 · 레버 2 · 익절 평단 −25% · 손절 1차 +45% · 7일) — 주문 없음
+  const usd = x => (x == null || isNaN(Number(x))) ? '—' : `<span style="color:${x >= 0 ? '#4ade80' : '#f87171'}">${x >= 0 ? '+' : ''}${Number(x).toFixed(0)}</span>`;
+  function shadowHtml(sh) {
+    const op = (sh.open || []).map(o => `<tr title="${esc(`진입 ${hm(o.t)} · 평단 ${num(o.avg)} · 증거금 ${o.margin}`)}"><td><b>${esc(String(o.symbol || '').replace(/USDT$/, ''))}</b></td><td>${num(o.e)}</td><td>${o.stage2 ? '2단계' : '1단계'}</td><td>${num(o.mark)}</td><td>${usd(o.upnl)}</td></tr>`);
+    const cl = (sh.closed || []).map(c => `<tr title="${esc(`진입 ${hm(c.t)} ${num(c.e)} → ${hm(c.exit_t)} ${num(c.exit)} · 증거금 ${c.margin}`)}"><td><b>${esc(String(c.symbol || '').replace(/USDT$/, ''))}</b></td><td>${esc(c.why)}</td><td>${c.stage2 ? '2단계' : '1단계'}</td><td style="color:#64748b">${hm(c.exit_t)}</td><td>${usd(c.pnl)}</td></tr>`);
+    const S = sh.sum;
+    const head = `<div style="margin-top:8px;font-weight:600">🧪 가상 SHORT <span style="color:#94a3b8;font-weight:normal">(그림자 · 주문 없음)${S ? ` · 마감 ${S.n}건 ${S.win}승 ${usd(S.pnl)}` : ''}</span></div>`;
+    const opH = ML('bdivsh-open', op, { row: true, cols: 5 }), clH = ML('bdivsh-closed', cl, { row: true, cols: 5 });
+    return head + `<table style="width:100%"><tr><th ${th}>열림</th><th ${th}>진입가</th><th ${th}>단계</th><th ${th}>현재</th><th ${th}>평가</th></tr>` +
+      (opH || '<tr><td colspan=5 style="color:#94a3b8">열린 가상 포지션 없음</td></tr>') + '</table>' +
+      (clH ? `<table style="width:100%;margin-top:4px"><tr><th ${th}>마감</th><th ${th}>사유</th><th ${th}>단계</th><th ${th}>시각</th><th ${th}>손익</th></tr>${clH}</table>` : '');
   }
   if (typeof window !== 'undefined') {
     window.loadBdivWatch = loadBdivWatch;

@@ -96,7 +96,8 @@ def scan(db, bc, fetch, now: int, r, p: D.Params, valid_h: int, stat: dict, ban_
                 s["until"] = done[-1]["t"] + D.H4 + valid_h * 3_600_000
                 if s["until"] <= now:
                     continue                                              # 유효 시간이 이미 지난 신호는 올리지 않음
-                r.setex(SIG_KEY + sym, max(1, (s["until"] - now) // 1000), json.dumps(s, allow_nan=False))
+                # 보관은 유효 시간 + 1시간 — 유효 시간 끝 무렵 마감한 15분봉도 그림자(Fix 587)가 볼 수 있게(화면은 until 로 거른다)
+                r.setex(SIG_KEY + sym, max(1, (s["until"] - now) // 1000 + 3600), json.dumps(s, allow_nan=False))
                 stat["sig"] += 1
                 stat["syms"].append(sym)
             except Exception as e:                                        # noqa: BLE001 — 이 종목만(깨진 봉·저장 실패)
@@ -181,7 +182,12 @@ def run_bdiv_watch_once(kind: str = "board", now_ms: int | None = None) -> dict:
             try:
                 if kind == "scan":
                     scan(db, bc, fetch, now, r, p, valid_h, stat, ban_left)
-                board(r, fetch, now, p, stat, clock=None if now_ms else W._now_ms)   # scan 이 오래 걸려도 board 는 그때 시각으로
+                clock = (lambda: now) if now_ms else W._now_ms
+                board(r, fetch, now, p, stat, clock=clock)                # scan 이 오래 걸려도 board 는 그때 시각으로
+                from app.workers import bdiv_short_shadow as SH
+                mode, sp = SH.settings(db)
+                if mode == "shadow":
+                    SH.run(r, fetch, p, sp, stat, clock)                   # Fix 587 가상 2단계 SHORT
             except W.Banned:
                 stat["skipped"] = "ip_ban_mid"
     except Exception as e:                                                # noqa: BLE001 — 잡이 죽지 않게
