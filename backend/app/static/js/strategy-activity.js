@@ -40,7 +40,7 @@
   //   ① 위험 배지·현재가·ROI ② 꽉 찬 막대 + 양 끝 확률 ③ 가격 칸(타일) ④ 차트 참고(칩) ⑤ 추가 계산 표 — 휴대폰에선 카드가 화면 폭에 고정
   const pct = x => (x >= 0 ? '+' : '') + Number(x).toFixed(1) + '%';
   const CSS = `
-.pr-card{position:sticky;left:0;max-width:min(980px,calc(100vw - 28px));background:#0b1222;border:1px solid #1e293b;border-left:4px solid var(--pr-c,#64748b);border-radius:8px;padding:7px 10px;margin:2px 0 4px;color:#cbd5e1;font-size:12.5px;line-height:1.45;white-space:normal}
+.pr-card{position:sticky;left:0;max-width:min(1180px,calc(100vw - 28px));background:#0b1222;border:1px solid #1e293b;border-left:4px solid var(--pr-c,#64748b);border-radius:8px;padding:7px 10px;margin:2px 0 4px;color:#cbd5e1;font-size:12.5px;line-height:1.45;white-space:normal}
 .pr-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .pr-badge{font-weight:700;padding:1px 8px;border-radius:999px;background:var(--pr-c,#64748b);color:#0b1222;font-size:12px}
 .pr-roi{font-weight:700;font-size:14px}
@@ -75,6 +75,14 @@
 .pr-t td.pr-ok{text-align:left;min-width:190px;white-space:normal;line-height:1.35}
 .pr-okbar{display:flex;height:7px;border-radius:4px;overflow:hidden;background:#1e293b;margin:1px 0 2px}
 .pr-okbar i{display:block;height:100%}
+.pr-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
+.pr-l{flex:1 1 300px;min-width:0}
+.pr-row>.pr-trend{flex:1 1 360px;min-width:0;margin-top:4px}
+.pr-more>summary{cursor:pointer;color:#93c5fd;font-size:12px;margin-top:5px;list-style:none;display:inline-block;padding:1px 9px;border:1px solid #1e3a5f;border-radius:999px;background:#0f1b33}
+.pr-more>summary::-webkit-details-marker{display:none}
+.pr-more>summary::before{content:'▼ '}
+.pr-more[open]>summary::before{content:'▲ '}
+.pr-more[open]>summary{margin-bottom:2px}
 .pr-oksum{margin-top:4px;font-size:11.5px;color:#cbd5e1;background:#0f1b33;border:1px solid #1e3a5f;border-radius:6px;padding:3px 8px}
 @media (max-width:767px){.pr-card{font-size:12px;padding:6px 8px}.pr-hm{display:none !important}.pr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-note{white-space:normal}
 .pr-t thead{display:none}.pr-t,.pr-t tbody{display:block}.pr-t tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 6px;border-top:1px solid #16213a;padding:4px 0}
@@ -98,6 +106,16 @@
     return `<div class="pr-trend" title="${T_NOTE}"><b style="color:#93c5fd">📈 추세 반영 · 30일 안</b> ${line}` +
       (st ? `<div class="pr-chips"><span class="pr-mut">지금 추세</span>${st}</div>` : '') + '</div>';
   }
+  // 🔽 Fix 588 (2026-12-21 사장님 「위에 선택한 부분만 노출하고 아래선택한건 더보기 기능으로 감춰줘」)
+  //   추세 30일·가격 칸·차트 칩·추가 계산·관리·알림 줄은 접어 둔다. 목록이 5초마다 다시 그려지므로 펼친 카드는 id 로 기억한다.
+  const moreOpen = {};
+  function moreHtml(sid, parts) {
+    if (!parts.length) return '';
+    const id = Math.max(0, parseInt(sid, 10) || 0);
+    return `<details class="pr-more"${moreOpen[id] ? ' open' : ''} ontoggle="posriskMore(${id}, this.open)">` +
+      `<summary onclick="event.stopPropagation()">더보기 <span class="pr-mut">추세·가격·추가 계산·알림</span></summary>${parts.join('')}</details>`;
+  }
+  function posriskMore(id, open) { if (open) moreOpen[id] = 1; else delete moreOpen[id]; }
   function riskHtml(k, extra) {
     if (!k) return '';
     const R = k.risk, out = [];
@@ -108,15 +126,19 @@
       `<span>현재 <b>${num(k.px)}</b>${k.px_src === '1h' ? '<span class="pr-mut">(1H 종가)</span>' : ''}</span>` +
       `<span class="pr-roi" style="color:${roiC}">ROI ${pct(k.roi)}</span>` +
       (C ? `<span class="pr-mut">24h ${C.chg24 == null ? '—' : pct(C.chg24)} · 7일 ${C.chg7d == null ? '—' : pct(C.chg7d)}</span>` : '') + `</div>`);
+    let barH = '';
     if (R) {
       const pf = Math.max(0, Math.min(100, Number(R.p_fav)));
-      out.push(`<div class="pr-bar" title="거리 공식(과거 522종목 검증) · 장세 따라 ${R.lo}~${R.hi}%"><i style="width:${pf}%;background:#2563eb"></i><i style="width:${100 - pf}%;background:#dc2626"></i></div>` +
+      barH = (`<div class="pr-bar" title="거리 공식(과거 522종목 검증) · 장세 따라 ${R.lo}~${R.hi}%"><i style="width:${pf}%;background:#2563eb"></i><i style="width:${100 - pf}%;background:#dc2626"></i></div>` +
         `<div class="pr-ends"><span style="color:#60a5fa">🎯 ${esc(R.fav.name)} 먼저 ${R.p_fav}%</span>` +
         `<span class="pr-mut pr-hm" style="font-weight:400">장세 따라 ${R.lo}~${R.hi}%</span>` +
         `<span style="color:#f87171">${esc(R.adv.name)} 먼저 ${R.p_adv}% 🛑</span></div>`);
     }
+    // 🔽 Fix 588: 막대 오른쪽에 추세 30일(사장님 「지금 선택한 이미지는 가로막대 오른쪽에 넣어줘」) · 휴대폰에선 아래로 내려간다
     const tb = trendHtml(k.trend, R);
-    if (tb) out.push(tb);
+    if (barH && tb) out.push(`<div class="pr-row"><div class="pr-l">${barH}</div>${tb}</div>`);
+    else if (barH || tb) out.push(barH || tb);
+    const topN = out.length;                                 // 🔽 Fix 588: 여기까지(현재가·ROI·막대·추세)만 늘 보이고 아래는 「더보기」
     const lv = (k.levels || []).map(x => {
       const c = x.kind === 'fav' ? '#4ade80' : (x.kind === 'adv' ? '#f87171' : '#fbbf24');
       const ic = x.kind === 'add' ? '➕' : (x.kind === 'fav' ? '🎯' : '🛑');
@@ -133,7 +155,7 @@
     if (sh) out.push(sh);
     if (extra) out.push(extra);
     ensureCss();
-    return `<div class="pr-card" style="--pr-c:${dc}">${out.join('')}</div>`;
+    return `<div class="pr-card" style="--pr-c:${dc}">${out.slice(0, topN).join('')}${moreHtml(k._sid, out.slice(topN))}</div>`;
   }
 
   // ➕ Fix 519 추가 계산기: 지금 가격으로 더 넣으면 새 평단·본전·TP1·청산(근사)·먼저 닿을 확률·청산 때 잃는 증거금
@@ -260,7 +282,8 @@
     window.loadStrategyActivity = loadStrategyActivity;
     window.activityRowHtml = activityRowHtml;
     window.posriskCustom = posriskCustom;
+    window.posriskMore = posriskMore;
     document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStrategyActivity(); });
   }
-  if (typeof module !== 'undefined') module.exports = { mgrText, activityRowHtml, riskHtml };
+  if (typeof module !== 'undefined') module.exports = { mgrText, activityRowHtml, riskHtml, posriskMore };
 })();
