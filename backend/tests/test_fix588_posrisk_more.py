@@ -20,7 +20,7 @@ def _node(src):
 
 
 def _split(h):
-    top, sep, rest = h.partition('<details class="pr-more"')
+    top, sep, rest = h.partition('<div class="pr-more"')
     assert sep, "더보기 없음"
     return top, rest
 
@@ -35,7 +35,9 @@ def test_top_shows_only_price_roi_bar():
     assert '<div class="pr-row"><div class="pr-l"><div class="pr-bar"' in top and top.index("pr-ends") < top.index("pr-trend")
     for s in ("pr-tiles", "pr-warn", "▼ 4H", "pr-scen", "pr-note"):
         assert s not in top and s in rest
-    assert "<summary" in rest and "더보기" in rest and " open" not in rest.split(">", 1)[0]
+    # 더보기 버튼은 추세 칸 오른쪽(같은 줄 끝) · 사장님 「더보기를 오른쪽 빈칸에 넣어줘」
+    assert top.index("pr-trend") < top.index('class="pr-mbtn"') and "▼ 더보기" in top
+    assert rest.startswith(" hidden>")
 
 
 def test_open_state_kept_across_redraw():
@@ -43,7 +45,7 @@ def test_open_state_kept_across_redraw():
     src = f"""
 const k={json.dumps(K)};
 const a=m.riskHtml(k,''); m.posriskMore(7,true); const b=m.riskHtml(k,''); m.posriskMore(7,false); const c=m.riskHtml(k,'');
-const o=h=>/<details class="pr-more" open/.test(h);
+const o=h=>h.includes('<div class="pr-more">') && h.includes('▲ 접기');
 process.stdout.write([o(a),o(b),o(c)].join(','));"""
     assert _node(src) == "false,true,false"
 
@@ -51,3 +53,24 @@ process.stdout.write([o(a),o(b),o(c)].join(','));"""
 def test_nothing_to_fold():
     h = _node("process.stdout.write(m.riskHtml({_sid:'3',px:1,roi:2},''))")
     assert "pr-more" not in h and "ROI" in h
+
+
+def test_button_toggles_box_in_place():
+    # 버튼을 누르면 다시 그리기 전에도 그 카드 칸이 바로 열리고 닫힌다
+    src = """
+const box={hidden:true}, card={querySelector:()=>box}, btn={innerHTML:'',closest:()=>card};
+m.posriskMore(9,btn); const a=[box.hidden,btn.innerHTML.includes('접기')];
+m.posriskMore(9,btn); const b=[box.hidden,btn.innerHTML.includes('더보기')];
+process.stdout.write(JSON.stringify([a,b]));"""
+    assert _node(src) == "[[false,true],[true,true]]"
+
+
+def test_trend_beside_bar_stays_two_lines():
+    # 사장님 「2-3줄은 세로간이 늘어나지 않을 만큼만 노출해줘」 — 막대 옆 추세 칸은 줄바꿈 없이 자르고, 전체는 마우스 올리면
+    s = JS.read_text(encoding="utf-8")
+    assert ".pr-row>.pr-trend{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" in s
+    assert ".pr-row>.pr-trend .pr-chips{flex-wrap:nowrap;overflow:hidden" in s
+    k = dict(K, trend={"state": [["7일 상승", False]], "bar": {"fav": 10, "adv": 5, "und": 85, "n": 100, "level": "같은 추세", "clamped": False}})
+    h = _node(f"process.stdout.write(m.riskHtml({json.dumps(k)},''))")
+    title = h.split('class="pr-trend" title="', 1)[1].split('"', 1)[0]
+    assert "둘 다 안 닿음 85%" in title and "✖ 7일 상승" in title and "<" not in title

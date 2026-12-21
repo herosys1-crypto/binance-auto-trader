@@ -78,11 +78,15 @@
 .pr-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
 .pr-l{flex:1 1 300px;min-width:0}
 .pr-row>.pr-trend{flex:1 1 360px;min-width:0;margin-top:4px}
-.pr-more>summary{cursor:pointer;color:#93c5fd;font-size:12px;margin-top:5px;list-style:none;display:inline-block;padding:1px 9px;border:1px solid #1e3a5f;border-radius:999px;background:#0f1b33}
-.pr-more>summary::-webkit-details-marker{display:none}
-.pr-more>summary::before{content:'▼ '}
-.pr-more[open]>summary::before{content:'▲ '}
-.pr-more[open]>summary{margin-bottom:2px}
+.pr-row>.pr-trend{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr-row>.pr-trend .pr-chips{flex-wrap:nowrap;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,#000 92%,transparent);mask-image:linear-gradient(90deg,#000 92%,transparent)}
+.pr-row>.pr-trend .pr-chip{flex:0 0 auto;white-space:nowrap}
+.pr-row .pr-ends>span{white-space:nowrap}
+.pr-row .pr-ends>.pr-hm{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pr-mbtn{cursor:pointer;color:#93c5fd;font-size:12px;padding:3px 12px;border:1px solid #1e3a5f;border-radius:999px;background:#0f1b33;white-space:nowrap;flex:0 0 auto;align-self:center;margin-top:4px}
+.pr-mbtn:hover{background:#13254a}
+.pr-more[hidden]{display:none}
+.pr-more{margin-top:2px}
 .pr-oksum{margin-top:4px;font-size:11.5px;color:#cbd5e1;background:#0f1b33;border:1px solid #1e3a5f;border-radius:6px;padding:3px 8px}
 @media (max-width:767px){.pr-card{font-size:12px;padding:6px 8px}.pr-hm{display:none !important}.pr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-note{white-space:normal}
 .pr-t thead{display:none}.pr-t,.pr-t tbody{display:block}.pr-t tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 6px;border-top:1px solid #16213a;padding:4px 0}
@@ -103,19 +107,30 @@
     const B = T.bar;
     const line = (B && R) ? `<b style="color:#60a5fa">🎯 ${esc(R.fav.name)} ${B.fav}%</b> · <b style="color:#f87171">🛑 ${esc(R.adv.name)} ${B.adv}%</b> · ` +
       `<span style="color:#cbd5e1">둘 다 안 닿음 ${B.und}%</span> <span class="pr-mut pr-hm">(${esc(B.level)} ${usd(B.n)}건${B.clamped ? ' · 표 범위 밖 근사' : ''})</span>` : '<span class="pr-mut">표본 없음</span>';
-    return `<div class="pr-trend" title="${T_NOTE}"><b style="color:#93c5fd">📈 추세 반영 · 30일 안</b> ${line}` +
+    // Fix 588: 막대 옆에선 두 줄로 잘리므로(사장님 「2-3줄은 세로간이 늘어나지 않을 만큼만 노출해줘」) 전체 내용은 마우스를 올리면 보인다
+    const full = (line + (T.state || []).map(x => ` · ${x[1] ? '✔' : '✖'} ${esc(x[0])}`).join('')).replace(/<[^>]*>/g, '').replace(/"/g, '&quot;');
+    return `<div class="pr-trend" title="${full}&#10;${T_NOTE}"><b style="color:#93c5fd">📈 추세 반영 · 30일 안</b> ${line}` +
       (st ? `<div class="pr-chips"><span class="pr-mut">지금 추세</span>${st}</div>` : '') + '</div>';
   }
   // 🔽 Fix 588 (2026-12-21 사장님 「위에 선택한 부분만 노출하고 아래선택한건 더보기 기능으로 감춰줘」)
-  //   추세 30일·가격 칸·차트 칩·추가 계산·관리·알림 줄은 접어 둔다. 목록이 5초마다 다시 그려지므로 펼친 카드는 id 로 기억한다.
+  //   가격 칸·차트 칩·추가 계산·관리·알림 줄은 접어 둔다. 목록이 5초마다 다시 그려지므로 펼친 카드는 id 로 기억한다.
+  //   더보기 버튼은 추세 칸 오른쪽 빈칸에 (사장님 「더보기를 오른쪽 빈칸에 넣어줘」) · 좁은 화면에선 아래로 내려간다
   const moreOpen = {};
-  function moreHtml(sid, parts) {
-    if (!parts.length) return '';
-    const id = Math.max(0, parseInt(sid, 10) || 0);
-    return `<details class="pr-more"${moreOpen[id] ? ' open' : ''} ontoggle="posriskMore(${id}, this.open)">` +
-      `<summary onclick="event.stopPropagation()">더보기 <span class="pr-mut">추세·가격·추가 계산·알림</span></summary>${parts.join('')}</details>`;
+  const moreLabel = open => `${open ? '▲ 접기' : '▼ 더보기'} <span class="pr-mut">가격·추가 계산·알림</span>`;
+  function moreBtn(id) {
+    return `<button type="button" class="pr-mbtn" onclick="event.stopPropagation(); posriskMore(${id}, this)">${moreLabel(!!moreOpen[id])}</button>`;
   }
-  function posriskMore(id, open) { if (open) moreOpen[id] = 1; else delete moreOpen[id]; }
+  // open: true/false 로 상태만 바꾸거나, 버튼 요소를 넘기면 뒤집고 그 카드의 접는 칸을 바로 열고 닫는다
+  function posriskMore(id, open) {
+    const btn = (open && typeof open === 'object') ? open : null;
+    const on = btn ? !moreOpen[id] : !!open;
+    if (on) moreOpen[id] = 1; else delete moreOpen[id];
+    if (btn) {
+      btn.innerHTML = moreLabel(on);
+      const box = btn.closest('.pr-card') && btn.closest('.pr-card').querySelector('.pr-more');
+      if (box) box.hidden = !on;
+    }
+  }
   function riskHtml(k, extra) {
     if (!k) return '';
     const R = k.risk, out = [];
@@ -136,8 +151,8 @@
     }
     // 🔽 Fix 588: 막대 오른쪽에 추세 30일(사장님 「지금 선택한 이미지는 가로막대 오른쪽에 넣어줘」) · 휴대폰에선 아래로 내려간다
     const tb = trendHtml(k.trend, R);
-    if (barH && tb) out.push(`<div class="pr-row"><div class="pr-l">${barH}</div>${tb}</div>`);
-    else if (barH || tb) out.push(barH || tb);
+    const rowAt = out.length;
+    out.push('');                                            // 막대·추세·더보기 줄 — 접을 내용을 다 모은 뒤 채운다
     const topN = out.length;                                 // 🔽 Fix 588: 여기까지(현재가·ROI·막대·추세)만 늘 보이고 아래는 「더보기」
     const lv = (k.levels || []).map(x => {
       const c = x.kind === 'fav' ? '#4ade80' : (x.kind === 'adv' ? '#f87171' : '#fbbf24');
@@ -155,7 +170,11 @@
     if (sh) out.push(sh);
     if (extra) out.push(extra);
     ensureCss();
-    return `<div class="pr-card" style="--pr-c:${dc}">${out.slice(0, topN).join('')}${moreHtml(k._sid, out.slice(topN))}</div>`;
+    const parts = out.slice(topN), id = Math.max(0, parseInt(k._sid, 10) || 0);
+    const btn = parts.length ? moreBtn(id) : '';
+    out[rowAt] = (barH || tb) ? `<div class="pr-row">${barH ? `<div class="pr-l">${barH}</div>` : ''}${tb}${btn}</div>` : btn;
+    const box = parts.length ? `<div class="pr-more"${moreOpen[id] ? '' : ' hidden'}>${parts.join('')}</div>` : '';
+    return `<div class="pr-card" style="--pr-c:${dc}">${out.slice(0, topN).join('')}${box}</div>`;
   }
 
   // ➕ Fix 519 추가 계산기: 지금 가격으로 더 넣으면 새 평단·본전·TP1·청산(근사)·먼저 닿을 확률·청산 때 잃는 증거금
