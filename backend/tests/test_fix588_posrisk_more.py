@@ -32,7 +32,7 @@ def test_top_shows_only_price_roi_bar():
     for s in ("pr-badge", "ROI", "pr-bar", "pr-ends", "pr-trend", "지금 추세"):
         assert s in top
     # 막대 오른쪽에 추세 30일 (사장님 「지금 선택한 이미지는 가로막대 오른쪽에 넣어줘」)
-    assert '<div class="pr-row"><div class="pr-l"><div class="pr-bar"' in top and top.index("pr-ends") < top.index("pr-trend")
+    assert '<div class="pr-l"><div class="pr-bar"' in top and top.index("pr-ends") < top.index("pr-trend")
     for s in ("pr-tiles", "pr-warn", "▼ 4H", "pr-scen", "pr-note"):
         assert s not in top and s in rest
     # 더보기 버튼은 추세 칸 오른쪽(같은 줄 끝) · 사장님 「더보기를 오른쪽 빈칸에 넣어줘」
@@ -74,3 +74,16 @@ def test_trend_beside_bar_stays_two_lines():
     h = _node(f"process.stdout.write(m.riskHtml({json.dumps(k)},''))")
     title = h.split('class="pr-trend" title="', 1)[1].split('"', 1)[0]
     assert "둘 다 안 닿음 85%" in title and "✖ 7일 상승" in title and "<" not in title
+
+
+def test_card_is_one_row_info_bar_trend_button():
+    # 588c 사장님 「가능하면 전략 인스턴스 심볼 진입한 포지션이 많이 한화면에 나와야해」 — 현재가·ROI 칸 | 막대 | 추세 | 더보기 한 줄
+    k = dict(K, trend={"state": [["7일 상승", False]], "bar": {"fav": 10, "adv": 5, "und": 85, "n": 100, "level": "같은 추세", "clamped": False}})
+    h = _node(f"process.stdout.write(m.riskHtml({json.dumps(k)},''))")
+    top = h.split('<div class="pr-more"', 1)[0]
+    assert top.count('class="pr-row"') == 1 and 'class="pr-top"' not in top
+    i = [top.index(x) for x in ('class="pr-info"', 'class="pr-l"', 'class="pr-trend"', 'class="pr-mbtn"')]
+    assert i == sorted(i)
+    # 막대·추세 자료가 없어도 현재가·ROI 는 보인다
+    h2 = _node("process.stdout.write(m.riskHtml({_sid:'3',px:1,roi:2},''))")
+    assert 'class="pr-info"' in h2 and "ROI +2.0%" in h2

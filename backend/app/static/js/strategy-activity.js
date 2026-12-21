@@ -40,7 +40,7 @@
   //   ① 위험 배지·현재가·ROI ② 꽉 찬 막대 + 양 끝 확률 ③ 가격 칸(타일) ④ 차트 참고(칩) ⑤ 추가 계산 표 — 휴대폰에선 카드가 화면 폭에 고정
   const pct = x => (x >= 0 ? '+' : '') + Number(x).toFixed(1) + '%';
   const CSS = `
-.pr-card{position:sticky;left:0;max-width:min(1180px,calc(100vw - 28px));background:#0b1222;border:1px solid #1e293b;border-left:4px solid var(--pr-c,#64748b);border-radius:8px;padding:7px 10px;margin:2px 0 4px;color:#cbd5e1;font-size:12.5px;line-height:1.45;white-space:normal}
+.pr-card{position:sticky;left:0;max-width:min(1180px,calc(100vw - 28px));background:#0b1222;border:1px solid #1e293b;border-left:4px solid var(--pr-c,#64748b);border-radius:8px;padding:4px 10px;margin:1px 0 2px;color:#cbd5e1;font-size:12.5px;line-height:1.45;white-space:normal}
 .pr-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .pr-badge{font-weight:700;padding:1px 8px;border-radius:999px;background:var(--pr-c,#64748b);color:#0b1222;font-size:12px}
 .pr-roi{font-weight:700;font-size:14px}
@@ -75,15 +75,19 @@
 .pr-t td.pr-ok{text-align:left;min-width:190px;white-space:normal;line-height:1.35}
 .pr-okbar{display:flex;height:7px;border-radius:4px;overflow:hidden;background:#1e293b;margin:1px 0 2px}
 .pr-okbar i{display:block;height:100%}
-.pr-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
-.pr-l{flex:1 1 300px;min-width:0}
-.pr-row>.pr-trend{flex:1 1 360px;min-width:0;margin-top:4px}
+.pr-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}
+.pr-info{flex:0 0 auto;line-height:1.4;white-space:nowrap}
+.pr-info .pr-badge{font-size:11px;padding:0 7px}
+.pr-info .pr-roi{font-size:13px}
+.pr-row .pr-bar{margin:3px 0 1px}
+.pr-l{flex:1 1 260px;min-width:0}
+.pr-row>.pr-trend{flex:1 1 340px;min-width:0;margin-top:0;padding:2px 8px}
 .pr-row>.pr-trend{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pr-row>.pr-trend .pr-chips{flex-wrap:nowrap;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,#000 92%,transparent);mask-image:linear-gradient(90deg,#000 92%,transparent)}
 .pr-row>.pr-trend .pr-chip{flex:0 0 auto;white-space:nowrap}
 .pr-row .pr-ends>span{white-space:nowrap}
 .pr-row .pr-ends>.pr-hm{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.pr-mbtn{cursor:pointer;color:#93c5fd;font-size:12px;padding:3px 12px;border:1px solid #1e3a5f;border-radius:999px;background:#0f1b33;white-space:nowrap;flex:0 0 auto;align-self:center;margin-top:4px}
+.pr-mbtn{cursor:pointer;color:#93c5fd;font-size:12px;padding:3px 12px;border:1px solid #1e3a5f;border-radius:999px;background:#0f1b33;white-space:nowrap;flex:0 0 auto;align-self:center;margin-top:0}
 .pr-mbtn:hover{background:#13254a}
 .pr-more[hidden]{display:none}
 .pr-more{margin-top:2px}
@@ -116,9 +120,9 @@
   //   가격 칸·차트 칩·추가 계산·관리·알림 줄은 접어 둔다. 목록이 5초마다 다시 그려지므로 펼친 카드는 id 로 기억한다.
   //   더보기 버튼은 추세 칸 오른쪽 빈칸에 (사장님 「더보기를 오른쪽 빈칸에 넣어줘」) · 좁은 화면에선 아래로 내려간다
   const moreOpen = {};
-  const moreLabel = open => `${open ? '▲ 접기' : '▼ 더보기'} <span class="pr-mut">가격·추가 계산·알림</span>`;
+  const moreLabel = open => (open ? '▲ 접기' : '▼ 더보기');   // 글자 짧게 — 추세 칸에 폭을 더 준다(588c)
   function moreBtn(id) {
-    return `<button type="button" class="pr-mbtn" onclick="event.stopPropagation(); posriskMore(${id}, this)">${moreLabel(!!moreOpen[id])}</button>`;
+    return `<button type="button" class="pr-mbtn" title="가격 칸·차트·추가 계산·관리·알림" onclick="event.stopPropagation(); posriskMore(${id}, this)">${moreLabel(!!moreOpen[id])}</button>`;
   }
   // open: true/false 로 상태만 바꾸거나, 버튼 요소를 넘기면 뒤집고 그 카드의 접는 칸을 바로 열고 닫는다
   function posriskMore(id, open) {
@@ -137,10 +141,10 @@
     const dc = R ? (DANGER_C[R.danger] || '#94a3b8') : '#64748b';
     const roiC = Number(k.roi) >= 0 ? '#4ade80' : '#f87171';
     const C = k.chart;
-    out.push(`<div class="pr-top">${R ? `<span class="pr-badge">${esc(R.danger)}</span>` : ''}` +
-      `<span>현재 <b>${num(k.px)}</b>${k.px_src === '1h' ? '<span class="pr-mut">(1H 종가)</span>' : ''}</span>` +
-      `<span class="pr-roi" style="color:${roiC}">ROI ${pct(k.roi)}</span>` +
-      (C ? `<span class="pr-mut">24h ${C.chg24 == null ? '—' : pct(C.chg24)} · 7일 ${C.chg7d == null ? '—' : pct(C.chg7d)}</span>` : '') + `</div>`);
+    // Fix 588c (사장님 「가능하면 전략 인스턴스 심볼 진입한 포지션이 많이 한화면에 나와야해」): 현재가·ROI 를 두 줄 칸으로 막대 왼쪽에 → 카드 = 2줄
+    const pxH = `${R ? `<span class="pr-badge">${esc(R.danger)}</span> ` : ''}<span>현재 <b>${num(k.px)}</b>${k.px_src === '1h' ? '<span class="pr-mut">(1H 종가)</span>' : ''}</span>`;
+    const roiH = `<span class="pr-roi" style="color:${roiC}">ROI ${pct(k.roi)}</span>` +
+      (C ? ` <span class="pr-mut">24h ${C.chg24 == null ? '—' : pct(C.chg24)} · 7일 ${C.chg7d == null ? '—' : pct(C.chg7d)}</span>` : '');
     let barH = '';
     if (R) {
       const pf = Math.max(0, Math.min(100, Number(R.p_fav)));
@@ -172,7 +176,7 @@
     ensureCss();
     const parts = out.slice(topN), id = Math.max(0, parseInt(k._sid, 10) || 0);
     const btn = parts.length ? moreBtn(id) : '';
-    out[rowAt] = (barH || tb) ? `<div class="pr-row">${barH ? `<div class="pr-l">${barH}</div>` : ''}${tb}${btn}</div>` : btn;
+    out[rowAt] = `<div class="pr-row"><div class="pr-info"><div>${pxH}</div><div>${roiH}</div></div>${barH ? `<div class="pr-l">${barH}</div>` : ''}${tb}${btn}</div>`;
     const box = parts.length ? `<div class="pr-more"${moreOpen[id] ? '' : ' hidden'}>${parts.join('')}</div>` : '';
     return `<div class="pr-card" style="--pr-c:${dc}">${out.slice(0, topN).join('')}${box}</div>`;
   }
@@ -294,7 +298,7 @@
   function activityRowHtml(s) {
     const sid = Math.max(0, parseInt(s.id, 10) || 0);
     return `<tr class="act-row" data-sid="${sid}" data-sym="${esc(s.symbol)}" data-side="${esc(s.side)}" data-fam="${esc(s.auto_family || '')}" style="display:none">` +
-      `<td colspan="9" class="act-cell" style="font-size:var(--font-sm);line-height:1.45;padding:2px 6px 5px;white-space:normal;color:#cbd5e1"></td></tr>`;   // Fix 522: 첫 칸까지 써서 휴대폰에서 카드가 화면 왼쪽부터
+      `<td colspan="9" class="act-cell" style="font-size:var(--font-sm);line-height:1.45;padding:1px 6px 2px;white-space:normal;color:#cbd5e1"></td></tr>`;   // Fix 522: 첫 칸까지 써서 휴대폰에서 카드가 화면 왼쪽부터
   }
 
   if (typeof window !== 'undefined') {
