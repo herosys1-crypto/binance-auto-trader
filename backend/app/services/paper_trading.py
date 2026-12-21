@@ -112,7 +112,13 @@ def set_costs(fee_pct: float | None, slip_pct: float | None) -> float:
 MAKER_FEE_PCT = 0.02         # 실계정 11/12 측정 메이커 0.0200% (D-118)
 LMT_VALID_BARS = 1           # 「Claude가 정함」 — 24개월: 1봉 체결 95% · 4봉 97% (D-119)
 LMT_ENGINE = "live_lmt"
-_LMT = {"valid": LMT_VALID_BARS, "maker": MAKER_FEE_PCT, "fee": FEE_PCT, "slip": SLIP_PCT}
+_LMT = {"valid": LMT_VALID_BARS, "maker": MAKER_FEE_PCT, "fee": FEE_PCT, "slip": SLIP_PCT, "on": True}
+LMT_SHADOW_KEY = "dir_limit_shadow"   # 🧭 Fix 589: 지정가 그림자 끄기 — 명시적 1/on 만 켬 · 없음·이상값 = 끔 (12/22 사장님 「그림자 꺼줘」, D-232)
+
+
+def set_limit_shadow(raw: Any) -> None:
+    """워커가 사이클마다 부른다. 판정(12/22 채택 후보) 끝 → 기본 끔. 워커 밖(분석 스크립트) 기본은 그대로 켬."""
+    _LMT["on"] = raw is not None and str(raw).strip().lower() in ("1", "true", "on", "yes")
 
 
 def set_limit_params(valid: Any, maker: Any) -> None:
@@ -726,7 +732,7 @@ def manage_trade(trade: Mapping[str, Any], series: Series) -> dict[str, Any]:
         e = run_live_like(side, entry, after, tp1_pct=TP1_FLAT, variants=(), **_kw)
         e.pop("adds", None)
         engines[_name] = e
-    if str(trade.get("rule") or "") in BASELINE_KEYS:     # 🧭 Fix 488: 기준선 행만 지정가 엔진 (방향 엔진 v1 그림자)
+    if _LMT["on"] and str(trade.get("rule") or "") in BASELINE_KEYS:     # 🧭 Fix 488: 기준선 행만 지정가 엔진 · Fix 589 끄기
         engines[LMT_ENGINE] = run_limit(side, entry, after)
     add_net(engines)                                      # 💸 Fix 452
     _le = engines.get(LMT_ENGINE)

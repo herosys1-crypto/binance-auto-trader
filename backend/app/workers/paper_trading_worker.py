@@ -318,6 +318,7 @@ def run_paper_trading_once(decrypt_text, *, limit_symbols: int | None = None) ->
         _open_write_s = _float_setting(db, OPEN_WRITE_KEY, 60.0, 0.0, 1440.0) * 60.0     # 💾 Fix 451
         PT.set_costs(_setting(db, "paper_fee_pct"), _setting(db, "paper_slip_pct"))      # 💸 Fix 452
         PT.set_limit_params(_setting(db, "dir_limit_valid_bars"), _setting(db, "paper_maker_fee_pct"))   # 🧭 Fix 488
+        PT.set_limit_shadow(_setting(db, PT.LMT_SHADOW_KEY))   # 🧭 Fix 589: 기본 끔
         write_skipped = 0
         _kc0 = _KC.stats()
 
