@@ -75,19 +75,27 @@
 .pr-t td.pr-ok{text-align:left;min-width:190px;white-space:normal;line-height:1.35}
 .pr-okbar{display:flex;height:7px;border-radius:4px;overflow:hidden;background:#1e293b;margin:1px 0 2px}
 .pr-okbar i{display:block;height:100%}
-.pr-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}
-.pr-info{flex:0 0 auto;line-height:1.4;white-space:nowrap}
+.pr-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;line-height:1.35}
+.pr-info{flex:0 0 auto;white-space:nowrap}
+.pr-info .pr-mut{font-size:11px}
+.pr-row .pr-ends{display:flex;align-items:center;gap:6px;font-size:12px}
+.pr-row .pr-ends>.pr-bar{flex:1 1 auto;margin:0;height:8px;min-width:60px}
 .pr-info .pr-badge{font-size:11px;padding:0 7px}
 .pr-info .pr-roi{font-size:13px}
-.pr-row .pr-bar{margin:3px 0 1px}
-.pr-l{flex:1 1 260px;min-width:0}
-.pr-row>.pr-trend{flex:1 1 340px;min-width:0;margin-top:0;padding:2px 8px}
+.pr-l{flex:0 1 300px;min-width:0}
+.pr-row>.pr-trend{flex:1 1 340px;min-width:0;margin-top:0;padding:1px 8px}
+.pr-row>.pr-trend .pr-chips{display:inline;margin:0 0 0 4px}
+.pr-row>.pr-trend .pr-chips>.pr-chip{display:inline-block;margin-right:3px}
+.pr-row>.pr-trend .pr-chips>.pr-mut{display:none}
+.pr-row>.pr-trend .pr-hm,.pr-row>.pr-trend .pr-und,.pr-row>.pr-trend .pr-tt{display:none}
+.pr-row>.pr-trend::before{content:'📈 30일 ';color:#93c5fd;font-weight:700}
+.pr-row>.pr-trend .pr-chip{font-size:10.5px;padding:0 5px}
 .pr-row>.pr-trend{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pr-row>.pr-trend .pr-chips{flex-wrap:nowrap;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,#000 92%,transparent);mask-image:linear-gradient(90deg,#000 92%,transparent)}
+.pr-row>.pr-trend .pr-chips{flex-wrap:nowrap}
 .pr-row>.pr-trend .pr-chip{flex:0 0 auto;white-space:nowrap}
 .pr-row .pr-ends>span{white-space:nowrap}
 .pr-row .pr-ends>.pr-hm{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.pr-mbtn{cursor:pointer;color:#93c5fd;font-size:12px;padding:3px 12px;border:1px solid #1e3a5f;border-radius:999px;background:#0f1b33;white-space:nowrap;flex:0 0 auto;align-self:center;margin-top:0}
+.pr-mbtn{cursor:pointer;color:#93c5fd;font-size:12px;padding:1px 10px;border:1px solid #1e3a5f;border-radius:999px;background:#0f1b33;white-space:nowrap;flex:0 0 auto;align-self:center;margin-top:0}
 .pr-mbtn:hover{background:#13254a}
 .pr-more[hidden]{display:none}
 .pr-more{margin-top:2px}
@@ -110,10 +118,10 @@
     const st = (T.state || []).map(x => `<span class="pr-chip ${x[1] ? 'pr-up' : 'pr-dn'}">${x[1] ? '✔' : '✖'} ${esc(x[0])}</span>`).join('');
     const B = T.bar;
     const line = (B && R) ? `<b style="color:#60a5fa">🎯 ${esc(R.fav.name)} ${B.fav}%</b> · <b style="color:#f87171">🛑 ${esc(R.adv.name)} ${B.adv}%</b> · ` +
-      `<span style="color:#cbd5e1">둘 다 안 닿음 ${B.und}%</span> <span class="pr-mut pr-hm">(${esc(B.level)} ${usd(B.n)}건${B.clamped ? ' · 표 범위 밖 근사' : ''})</span>` : '<span class="pr-mut">표본 없음</span>';
+      `<span class="pr-und" style="color:#cbd5e1">둘 다 안 닿음 ${B.und}%</span> <span class="pr-mut pr-hm">(${esc(B.level)} ${usd(B.n)}건${B.clamped ? ' · 표 범위 밖 근사' : ''})</span>` : '<span class="pr-mut">표본 없음</span>';
     // Fix 588: 막대 옆에선 두 줄로 잘리므로(사장님 「2-3줄은 세로간이 늘어나지 않을 만큼만 노출해줘」) 전체 내용은 마우스를 올리면 보인다
     const full = (line + (T.state || []).map(x => ` · ${x[1] ? '✔' : '✖'} ${esc(x[0])}`).join('')).replace(/<[^>]*>/g, '').replace(/"/g, '&quot;');
-    return `<div class="pr-trend" title="${full}&#10;${T_NOTE}"><b style="color:#93c5fd">📈 추세 반영 · 30일 안</b> ${line}` +
+    return `<div class="pr-trend" title="${full}&#10;${T_NOTE}"><b class="pr-tt" style="color:#93c5fd">📈 추세 반영 · 30일 안</b> ${line}` +
       (st ? `<div class="pr-chips"><span class="pr-mut">지금 추세</span>${st}</div>` : '') + '</div>';
   }
   // 🔽 Fix 588 (2026-12-21 사장님 「위에 선택한 부분만 노출하고 아래선택한건 더보기 기능으로 감춰줘」)
@@ -148,10 +156,11 @@
     let barH = '';
     if (R) {
       const pf = Math.max(0, Math.min(100, Number(R.p_fav)));
-      barH = (`<div class="pr-bar" title="거리 공식(과거 522종목 검증) · 장세 따라 ${R.lo}~${R.hi}%"><i style="width:${pf}%;background:#2563eb"></i><i style="width:${100 - pf}%;background:#dc2626"></i></div>` +
-        `<div class="pr-ends"><span style="color:#60a5fa">🎯 ${esc(R.fav.name)} 먼저 ${R.p_fav}%</span>` +
-        `<span class="pr-mut pr-hm" style="font-weight:400">장세 따라 ${R.lo}~${R.hi}%</span>` +
-        `<span style="color:#f87171">${esc(R.adv.name)} 먼저 ${R.p_adv}% 🛑</span></div>`);
+      // Fix 588d: 막대와 양 끝 확률을 한 줄로 (사장님 「가능하면 한화면에 많은 전략을 볼수 있길」)
+      barH = `<div class="pr-ends" title="${esc(R.fav.name)} 먼저 ${R.p_fav}% · ${esc(R.adv.name)} 먼저 ${R.p_adv}% · 거리 공식(과거 522종목 검증) · 장세 따라 ${R.lo}~${R.hi}%">` +
+        `<span style="color:#60a5fa">🎯 ${esc(R.fav.name)} ${R.p_fav}%</span>` +
+        `<div class="pr-bar"><i style="width:${pf}%;background:#2563eb"></i><i style="width:${100 - pf}%;background:#dc2626"></i></div>` +
+        `<span style="color:#f87171">${R.p_adv}% ${esc(R.adv.name)}</span></div>`;
     }
     // 🔽 Fix 588: 막대 오른쪽에 추세 30일(사장님 「지금 선택한 이미지는 가로막대 오른쪽에 넣어줘」) · 휴대폰에선 아래로 내려간다
     const tb = trendHtml(k.trend, R);
@@ -176,7 +185,7 @@
     ensureCss();
     const parts = out.slice(topN), id = Math.max(0, parseInt(k._sid, 10) || 0);
     const btn = parts.length ? moreBtn(id) : '';
-    out[rowAt] = `<div class="pr-row"><div class="pr-info"><div>${pxH}</div><div>${roiH}</div></div>${barH ? `<div class="pr-l">${barH}</div>` : ''}${tb}${btn}</div>`;
+    out[rowAt] = `<div class="pr-row"><div class="pr-info">${pxH} ${roiH}</div>${barH ? `<div class="pr-l">${barH}</div>` : ''}${tb}${btn}</div>`;
     const box = parts.length ? `<div class="pr-more"${moreOpen[id] ? '' : ' hidden'}>${parts.join('')}</div>` : '';
     return `<div class="pr-card" style="--pr-c:${dc}">${out.slice(0, topN).join('')}${box}</div>`;
   }

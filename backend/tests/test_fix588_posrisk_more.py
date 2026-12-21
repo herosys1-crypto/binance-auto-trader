@@ -32,7 +32,8 @@ def test_top_shows_only_price_roi_bar():
     for s in ("pr-badge", "ROI", "pr-bar", "pr-ends", "pr-trend", "지금 추세"):
         assert s in top
     # 막대 오른쪽에 추세 30일 (사장님 「지금 선택한 이미지는 가로막대 오른쪽에 넣어줘」)
-    assert '<div class="pr-l"><div class="pr-bar"' in top and top.index("pr-ends") < top.index("pr-trend")
+    # 588d 한 줄: 막대 양옆에 확률 (TP1 % | 막대 | % 강제청산)
+    assert '<div class="pr-l"><div class="pr-ends"' in top and top.index("pr-ends") < top.index("pr-bar") < top.index("pr-trend")
     for s in ("pr-tiles", "pr-warn", "▼ 4H", "pr-scen", "pr-note"):
         assert s not in top and s in rest
     # 더보기 버튼은 추세 칸 오른쪽(같은 줄 끝) · 사장님 「더보기를 오른쪽 빈칸에 넣어줘」
@@ -69,7 +70,7 @@ def test_trend_beside_bar_stays_two_lines():
     # 사장님 「2-3줄은 세로간이 늘어나지 않을 만큼만 노출해줘」 — 막대 옆 추세 칸은 줄바꿈 없이 자르고, 전체는 마우스 올리면
     s = JS.read_text(encoding="utf-8")
     assert ".pr-row>.pr-trend{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" in s
-    assert ".pr-row>.pr-trend .pr-chips{flex-wrap:nowrap;overflow:hidden" in s
+    assert ".pr-row>.pr-trend .pr-chips{flex-wrap:nowrap}" in s
     k = dict(K, trend={"state": [["7일 상승", False]], "bar": {"fav": 10, "adv": 5, "und": 85, "n": 100, "level": "같은 추세", "clamped": False}})
     h = _node(f"process.stdout.write(m.riskHtml({json.dumps(k)},''))")
     title = h.split('class="pr-trend" title="', 1)[1].split('"', 1)[0]
@@ -87,3 +88,12 @@ def test_card_is_one_row_info_bar_trend_button():
     # 막대·추세 자료가 없어도 현재가·ROI 는 보인다
     h2 = _node("process.stdout.write(m.riskHtml({_sid:'3',px:1,roi:2},''))")
     assert 'class="pr-info"' in h2 and "ROI +2.0%" in h2
+
+
+def test_one_line_css():
+    # 588d 사장님 「가능하면 한화면에 많은 전략을 볼수 있길 바라는거야」 — 카드 한 줄: 추세 칸은 칩까지 한 줄에, 넘치면 자름
+    s = JS.read_text(encoding="utf-8")
+    assert ".pr-row>.pr-trend .pr-chips{display:inline;" in s
+    assert ".pr-row>.pr-trend .pr-hm,.pr-row>.pr-trend .pr-und,.pr-row>.pr-trend .pr-tt{display:none}" in s
+    h = _node(f"process.stdout.write(m.riskHtml({json.dumps(K)},''))")
+    assert 'class="pr-info"><span class="pr-badge">' in h       # 현재가·ROI 한 줄
