@@ -29,7 +29,10 @@ def get_system_status(
     응답:
       {
         "kill_switches_active": [{exchange_account_id, reason_code, reason_message, triggered_at}, ...],
-        "critical_events_recent": [{id, event_type, title, message, created_at, strategy_id}, ...],
+        "critical_events_recent": [{id, event_type, severity, title, message, created_at, strategy_id}, ...],
+                                     # Fix 591: 이름은 그대로(화면 호환), 내용 = 최근 1h 「사람 조치」 사건(최대 20)
+        "human_action_count": int,   # 최근 1h 사람 조치 사건 수(잘리지 않은 값)
+        "critical_count_raw": int,   # 최근 1h 저장 등급 CRITICAL 수(참고)
         "stuck_zombie_count": int,   # Redis 의 zombie:stuck_count:* 키 개수
         "is_healthy": bool,           # 위 셋 다 비어있고 stuck=0 이면 true
       }
@@ -53,25 +56,28 @@ def get_system_status(
         for r in ks_rows
     ]
 
-    # 2) 최근 1시간 CRITICAL 이벤트
+    # 2) 최근 1시간 「사람 조치」 이벤트 (Fix 591 — 저장 등급 CRITICAL 대신 종류별 조치 분류표)
+    #    청산 위험 경보처럼 봇이 계속 다루는 CRITICAL 은 배너를 띄우지 않는다. 모르는 새 종류는 사람 조치.
+    from app.services.risk_event_action_class import needs_human
     cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
-    crit_rows = db.execute(
+    recent_rows = db.execute(
         select(RiskEvent)
-        .where(RiskEvent.severity == "CRITICAL")
         .where(RiskEvent.created_at >= cutoff)
-        .order_by(RiskEvent.id.desc())
-        .limit(20)
+        .order_by(RiskEvent.created_at.desc(), RiskEvent.id.desc())
     ).scalars().all()
+    critical_count_raw = sum(1 for r in recent_rows if r.severity == "CRITICAL")
+    human_rows = [r for r in recent_rows if needs_human(r.event_type, r.severity)]
     critical_events = [
         {
             "id": r.id,
             "event_type": r.event_type,
+            "severity": r.severity,
             "title": r.title,
             "message": r.message,
             "strategy_id": r.strategy_instance_id,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         }
-        for r in crit_rows
+        for r in human_rows[:20]
     ]
 
     # 3) Redis stuck zombie counter
@@ -95,6 +101,8 @@ def get_system_status(
     return {
         "kill_switches_active": kill_switches,
         "critical_events_recent": critical_events,
+        "human_action_count": len(human_rows),
+        "critical_count_raw": critical_count_raw,
         "stuck_zombie_count": stuck_count,
         "is_healthy": is_healthy,
     }
@@ -105,14 +113,8 @@ def get_system_status(
 # health_check.py CLI 와 같은 데이터를 JSON 으로 반환 — UI 「🩺 점검」 탭 용.
 # ============================================================================
 
-# health_check.py 와 동일 — 정상 패턴 (검토 필요 분류 제외)
-_BENIGN_EVENT_TYPES = {
-    "ORDER_TRADE_UPDATE",
-    "ZOMBIE_ORPHAN_RACE_DEFERRED",
-    "RECONCILE_RECOVERED_PENDING",
-    "RECONCILE_AUTO_STOP_ORPHAN",
-    "RECONCILE_STOPPING_ZOMBIE_CLEANUP",
-}
+# Fix 591 (2026-12-22): 옛 _BENIGN_EVENT_TYPES(5종 제외 목록) 대신 종류별 조치 분류표.
+# 「검토 필요」 = 사람 조치만 (app/services/risk_event_action_class.py).
 
 
 @router.get("/health/dashboard")
@@ -182,15 +184,21 @@ def get_health_dashboard(
     events = db.execute(
         select(RiskEvent)
         .where(RiskEvent.created_at >= since)
-        .order_by(RiskEvent.id.desc())
+        .order_by(RiskEvent.created_at.desc(), RiskEvent.id.desc())
     ).scalars().all()
+    from app.services.risk_event_action_class import HUMAN, classify_event, more_urgent
     sev_counts: Counter = Counter()
     type_counts: Counter = Counter()
+    class_counts: Counter = Counter()
+    type_class: dict[str, str] = {}
     action_needed: list[dict] = []
     for e in events:
         sev_counts[e.severity] += 1
         type_counts[e.event_type] += 1
-        if e.severity in ("CRITICAL", "ERROR") and e.event_type not in _BENIGN_EVENT_TYPES:
+        cls = classify_event(e.event_type, e.severity)
+        class_counts[cls] += 1
+        type_class[e.event_type] = more_urgent(type_class.get(e.event_type), cls)
+        if cls == HUMAN:
             if len(action_needed) < 20:  # top 20 만 반환
                 action_needed.append({
                     "created_at": e.created_at.isoformat(),
@@ -211,21 +219,25 @@ def get_health_dashboard(
     qm = type_counts.get("POSITION_QTY_MISMATCH", 0)
     if qm >= 3:
         recommendations.append(f"⚖️ qty mismatch {qm}회 — 부분 체결 검토")
-    if sev_counts.get("CRITICAL", 0) > 0:
-        recommendations.append(f"🚨 CRITICAL {sev_counts['CRITICAL']}건 — 즉시 확인")
+    if class_counts.get(HUMAN, 0) > 0:
+        recommendations.append(f"🚨 사람 조치 {class_counts[HUMAN]}건 — 즉시 확인")
     if notif_failed > 0:
         recommendations.append(f"📱 텔레그램 실패 {notif_failed}건 — 토큰/네트워크 확인")
 
     # 빈도 top 5 (정상 마커 포함)
     top_events = [
-        {"event_type": et, "count": cnt, "is_benign": et in _BENIGN_EVENT_TYPES}
+        {
+            "event_type": et, "count": cnt,
+            "is_benign": type_class.get(et, HUMAN) != HUMAN,
+            "action_class": type_class.get(et, HUMAN),
+        }
         for et, cnt in type_counts.most_common(5)
     ]
 
     return {
         "period_hours": hours,
         "since": since.isoformat(),
-        "is_healthy": len(action_needed) == 0 and notif_failed == 0,
+        "is_healthy": class_counts.get(HUMAN, 0) == 0 and notif_failed == 0,
         "trading": {
             "new_strategies": new_strategies,
             "entries": entry_count,
@@ -243,10 +255,11 @@ def get_health_dashboard(
         "events": {
             "total": len(events),
             "by_severity": dict(sev_counts),
+            "by_action_class": dict(class_counts),
             "top_5": top_events,
         },
         "action_needed": {
-            "count": sum(1 for e in events if e.severity in ("CRITICAL", "ERROR") and e.event_type not in _BENIGN_EVENT_TYPES),
+            "count": class_counts.get(HUMAN, 0),
             "items": action_needed,
         },
         "recommendations": recommendations,

@@ -46,7 +46,9 @@ async function loadSystemStatus(forceRefresh = false) {
     // 🌟 사장님 「접기」 처리: 시간 안 지났고 + critical 수 동일 = 숨김 유지
     const dismissUntil = Number(localStorage.getItem('zgBannerDismissUntil') || 0);
     const dismissCount = Number(localStorage.getItem('zgBannerDismissCount') || 0);
-    const currentCount = (data.critical_events_recent || []).length + (data.kill_switches_active || []).length;
+    // Fix 591: 사람 조치 목록은 20개로 잘리므로 자르지 않은 건수(human_action_count)로 증가를 판단
+    const humanTotal = (data.human_action_count != null) ? data.human_action_count : (data.critical_events_recent || []).length;
+    const currentCount = humanTotal + (data.kill_switches_active || []).length;
     localStorage.setItem('zgBannerLastCount', String(currentCount));
     if (!forceRefresh && Date.now() < dismissUntil && currentCount <= dismissCount) {
       banner.classList.add('hidden');
@@ -72,7 +74,8 @@ async function loadSystemStatus(forceRefresh = false) {
       parts.push(`🧟 <b>좀비 stuck 카운터</b>: ${data.stuck_zombie_count}건 — reconcile 이 자동 회복 시도 중`);
     }
     if (data.critical_events_recent && data.critical_events_recent.length > 0) {
-      parts.push(`🚨 <b>최근 1시간 CRITICAL 이벤트</b>: ${data.critical_events_recent.length}건`);
+      // Fix 591: 목록 = 최근 1시간 「사람 조치」 사건(종류별 조치 분류표). 청산 위험 경보 등은 제외.
+      parts.push(`🚨 <b>최근 1시간 사람 조치 필요</b>: ${humanTotal}건`);
     }
     titleEl.textContent = '🚨 시스템 경고 — Zombie Guardian 발동';
     bodyEl.innerHTML = parts.join('<br>');
@@ -89,10 +92,10 @@ async function loadSystemStatus(forceRefresh = false) {
     }
     if (data.critical_events_recent.length > 0) {
       lines.push('');
-      lines.push('=== 최근 CRITICAL 이벤트 ===');
+      lines.push('=== 최근 사람 조치 사건 ===');
       data.critical_events_recent.slice(0, 10).forEach(e => {
         const t = (e.created_at || '').replace('T', ' ').slice(0, 19);
-        lines.push(`  [${t}] sid=${e.strategy_id || '-'} ${e.event_type}`);
+        lines.push(`  [${t}] sid=${e.strategy_id || '-'} ${e.event_type} (${e.severity || '-'})`);
         lines.push(`    ${e.title}`);
         if (e.message) lines.push(`    └ ${e.message.slice(0, 200)}`);
       });

@@ -97,7 +97,7 @@ class TestDailyReport:
         assert "CRITICAL: 1건" in body
         assert "🚨" in sent_messages[0]["title"] or "⚠️" in sent_messages[0]["title"]
         assert "검토 필요: 1건" in body
-        assert "CRITICAL 1건" in body  # 권장 조치 라인
+        assert "사람 조치 1건" in body  # 권장 조치 라인 (Fix 591: 모르는 종류 = 사람 조치)
 
     def test_benign_events_not_counted_as_action_needed(
         self, db_session, make_template, make_strategy, patched_sessionlocal,
@@ -133,5 +133,5 @@ class TestDailyReport:
         # ERROR 5건 표시되지만 「검토 필요 없음」
         assert "ERROR: 5건" in body
         assert "검토 필요 없음 (모두 정상 패턴)" in body
-        # 빈도 top 에 「(정상)」 마커
-        assert "ORDER_TRADE_UPDATE (정상)" in body
+        # 빈도 top 에 조치 분류 마커 (Fix 591: ORDER_TRADE_UPDATE = 정보)
+        assert "ORDER_TRADE_UPDATE (정보)" in body

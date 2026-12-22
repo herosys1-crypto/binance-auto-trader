@@ -39,14 +39,8 @@ from app.models.risk_event import RiskEvent
 from app.models.strategy_instance import StrategyInstance
 
 
-# 알려진 「정상이지만 자주 발생」 이벤트 — 통계엔 표시하되 「검토 필요」 분류 제외
-_BENIGN_EVENT_TYPES = {
-    "ORDER_TRADE_UPDATE",  # 매칭 안 된 stream 이벤트 (수동 거래 등)
-    "ZOMBIE_ORPHAN_RACE_DEFERRED",  # 안전망 작동 (KS 차단) — 정상
-    "RECONCILE_RECOVERED_PENDING",  # 자가 회복 — 정상
-    "RECONCILE_AUTO_STOP_ORPHAN",  # 외부 청산 정리 — 정상
-    "RECONCILE_STOPPING_ZOMBIE_CLEANUP",  # 좀비 정리 — 정상
-}
+# Fix 591 (2026-12-22): 옛 _BENIGN_EVENT_TYPES(5종) 대신 종류별 조치 분류표 — 「검토 필요」 = 사람 조치만.
+from app.services.risk_event_action_class import CLASS_LABEL_KO, HUMAN, classify_event, more_urgent  # noqa: E402
 
 
 def _emoji(severity: str) -> str:
@@ -116,10 +110,13 @@ def cmd_recent(hours: int) -> None:
         sev_counts: Counter[str] = Counter()
         type_counts: Counter[str] = Counter()
         action_needed: list[RiskEvent] = []
+        type_class: dict[str, str] = {}
         for e in events:
             sev_counts[e.severity] += 1
             type_counts[e.event_type] += 1
-            if e.severity in ("CRITICAL", "ERROR") and e.event_type not in _BENIGN_EVENT_TYPES:
+            cls = classify_event(e.event_type, e.severity)
+            type_class[e.event_type] = more_urgent(type_class.get(e.event_type), cls)
+            if cls == HUMAN:
                 action_needed.append(e)
 
         print(f"\n⚠️ 위험 이벤트 ({len(events)}건 전체)")
@@ -130,7 +127,7 @@ def cmd_recent(hours: int) -> None:
         if not events:
             print(f"  ✅ 이벤트 없음")
 
-        # ---- 검토 필요 (CRITICAL/ERROR 중 정상 이벤트 제외) ----
+        # ---- 검토 필요 (종류별 조치 분류표의 사람 조치) ----
         if action_needed:
             print(f"\n🚨 검토 필요 ({len(action_needed)}건)")
             for e in action_needed[:10]:
@@ -147,7 +144,8 @@ def cmd_recent(hours: int) -> None:
         if type_counts:
             print(f"\n📋 이벤트 빈도 top 5")
             for et, cnt in type_counts.most_common(5):
-                marker = "  (정상)" if et in _BENIGN_EVENT_TYPES else ""
+                cls = type_class.get(et, HUMAN)
+                marker = "" if cls == HUMAN else f"  ({CLASS_LABEL_KO[cls]})"
                 print(f"  {cnt:3d}건  {et}{marker}")
 
         # ---- 패턴 감지 권장 ----
@@ -172,8 +170,8 @@ def cmd_recent(hours: int) -> None:
             recommendations.append(
                 f"⚖️ DB↔거래소 수량 mismatch ({qty_mismatch}회) — 부분 체결 처리 검토"
             )
-        if sev_counts.get("CRITICAL", 0) > 0:
-            recommendations.append("🚨 CRITICAL 이벤트 발생 — 즉시 상세 확인")
+        if action_needed:
+            recommendations.append(f"🚨 사람 조치 {len(action_needed)}건 — 즉시 상세 확인")
         if notif_failed > 0:
             recommendations.append(f"📱 텔레그램 발송 실패 {notif_failed}건 — 토큰/네트워크 확인")
         if recommendations:
@@ -252,21 +250,23 @@ def cmd_now() -> None:
                 else:
                     print(f"🔴 거래소 #{acc.id}    조회 실패 — {msg}")
 
-        # ---- 4. 최근 5분 CRITICAL/ERROR ----
+        # ---- 4. 최근 5분 사람 조치 (Fix 591 — 종류별 조치 분류표) ----
         since_5m = datetime.now(timezone.utc) - timedelta(minutes=5)
-        recent_severe = db.execute(
-            select(RiskEvent)
-            .where(RiskEvent.created_at >= since_5m)
-            .where(RiskEvent.severity.in_(["CRITICAL", "ERROR"]))
-            .where(RiskEvent.event_type.notin_(_BENIGN_EVENT_TYPES))
-        ).scalars().all()
+        recent_severe = [
+            e for e in db.execute(
+                select(RiskEvent)
+                .where(RiskEvent.created_at >= since_5m)
+                .order_by(desc(RiskEvent.id))
+            ).scalars().all()
+            if classify_event(e.event_type, e.severity) == HUMAN
+        ]
         if recent_severe:
-            print(f"\n🚨 최근 5분 CRITICAL/ERROR ({len(recent_severe)}건)")
+            print(f"\n🚨 최근 5분 사람 조치 ({len(recent_severe)}건)")
             for e in recent_severe[:5]:
                 print(f"  {e.created_at.strftime('%H:%M:%S')}  {_emoji(e.severity)} {e.event_type}")
                 print(f"          {e.title[:75]}")
         else:
-            print(f"\n✅ 최근 5분 CRITICAL/ERROR  없음")
+            print(f"\n✅ 최근 5분 사람 조치  없음")
 
         # ---- 5. 오늘 누적 손익 ----
         today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)

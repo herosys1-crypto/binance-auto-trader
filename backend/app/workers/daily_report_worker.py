@@ -11,7 +11,7 @@
 - 메시지 포함:
   * 거래 활동 (진입/청산/신규 strategy)
   * 텔레그램 발송 (성공/실패)
-  * 위험 이벤트 (CRITICAL/ERROR/WARN — 검토 필요 분류)
+  * 위험 이벤트 (CRITICAL/ERROR/WARN 건수 + 「검토 필요」 = 종류별 조치 분류표의 사람 조치, Fix 591)
   * 빈도 top 3 이벤트 (정상 패턴 마커)
   * 자동 권장 조치 (rate limit / orphan / mismatch 패턴)
   * 누적 손익 (실현 + 미실현 + 종합)
@@ -38,14 +38,11 @@ from app.models.strategy_instance import StrategyInstance
 logger = logging.getLogger(__name__)
 
 
-# health_check.py 와 같은 정의 (BENIGN — 정상 이벤트)
-_BENIGN_EVENT_TYPES = {
-    "ORDER_TRADE_UPDATE",
-    "ZOMBIE_ORPHAN_RACE_DEFERRED",
-    "RECONCILE_RECOVERED_PENDING",
-    "RECONCILE_AUTO_STOP_ORPHAN",
-    "RECONCILE_STOPPING_ZOMBIE_CLEANUP",
-}
+# Fix 591 (2026-12-22): 옛 _BENIGN_EVENT_TYPES(5종 제외 목록) 대신 종류별 조치 분류표를 쓴다.
+# 「검토 필요」 = 사람 조치만. 30일 실측 하루 중앙값 255건 → 0건 (청산 위험 경보·손절 발동 등이 빠짐).
+from app.services.risk_event_action_class import (  # noqa: E402
+    ALL_CLASSES, CLASS_LABEL_KO, HUMAN, classify_event, more_urgent,
+)
 
 
 def run_daily_report_once() -> None:
@@ -112,12 +109,16 @@ def run_daily_report_once() -> None:
         ).scalars().all()
         sev_counts: Counter[str] = Counter()
         type_counts: Counter[str] = Counter()
-        action_needed_count = 0
+        class_counts: Counter[str] = Counter()
+        type_class: dict[str, str] = {}
         for e in events:
             sev_counts[e.severity] += 1
             type_counts[e.event_type] += 1
-            if e.severity in ("CRITICAL", "ERROR") and e.event_type not in _BENIGN_EVENT_TYPES:
-                action_needed_count += 1
+            cls = classify_event(e.event_type, e.severity)
+            class_counts[cls] += 1
+            # 등급별 종류(TP 청산 감사)는 가장 급한 분류로 표시(순서 무관)
+            type_class[e.event_type] = more_urgent(type_class.get(e.event_type), cls)
+        action_needed_count = class_counts.get(HUMAN, 0)
 
         # ===== 권장 조치 도출 =====
         recommendations = []
@@ -130,8 +131,8 @@ def run_daily_report_once() -> None:
         qm = type_counts.get("POSITION_QTY_MISMATCH", 0)
         if qm >= 3:
             recommendations.append(f"⚖️ qty mismatch {qm}회 — 부분 체결 검토")
-        if sev_counts.get("CRITICAL", 0) > 0:
-            recommendations.append(f"🚨 CRITICAL {sev_counts['CRITICAL']}건 — 즉시 확인")
+        if action_needed_count > 0:
+            recommendations.append(f"🚨 사람 조치 {action_needed_count}건 — 즉시 확인")
         if notif_failed > 0:
             recommendations.append(f"📱 텔레그램 실패 {notif_failed}건 — 토큰/네트워크 확인")
 
@@ -168,6 +169,9 @@ def run_daily_report_once() -> None:
                 cnt = sev_counts.get(sev, 0)
                 if cnt > 0:
                     lines.append(f"  • {sev}: {cnt}건")
+            lines.append("  • 분류: " + " · ".join(
+                f"{CLASS_LABEL_KO[c]} {class_counts.get(c, 0)}" for c in ALL_CLASSES
+            ))
             if action_needed_count > 0:
                 lines.append(f"  🚨 검토 필요: {action_needed_count}건")
             else:
@@ -177,7 +181,8 @@ def run_daily_report_once() -> None:
             lines.append("")
             lines.append("📋 빈도 top 3")
             for et, cnt in type_counts.most_common(3):
-                marker = " (정상)" if et in _BENIGN_EVENT_TYPES else ""
+                cls = type_class.get(et, HUMAN)
+                marker = "" if cls == HUMAN else f" ({CLASS_LABEL_KO[cls]})"
                 lines.append(f"  {cnt}건  {et}{marker}")
 
         if recommendations:
