@@ -21,8 +21,8 @@
     try { d = await api('/pump-flip/status'); } catch (e) { body.textContent = '불러오기 실패'; return; }
     const L = d.last || {};
     if (meta) meta.textContent = L.at ? `마지막 회차 ${new Date(L.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} · 감시 ${L.armed ?? '—'}종목${L.skipped ? ' · 건너뜀 ' + L.skipped : ''}` : '아직 회차 기록 없음';
-    // 💰 Fix 501: 실주문 준비 상태 (그림자 = 가상 기록만 · 준비됨 = 실주문이 나갈 수 있음 — 자동매매 전면 중단이면 그래도 안 나감)
-    const liveLine = L.live ? `<div style="margin-bottom:4px">실주문: ${L.live === '준비됨' ? '<b style="color:#f59e0b">준비됨 (자동매매 전면 중단이 풀려 있으면 주문이 나간다)</b>' : '<span style="color:#94a3b8">꺼짐 — ' + esc(L.live) + '</span>'}</div>` : '';
+    // 💰 Fix 501: 실주문 준비 상태 (그림자 = 가상 기록만 · 준비됨 = 실주문이 나감 — Fix 502 로 자동매매 전면 중단 중에도 이 가족은 예외 · 문구 Fix 592)
+    const liveLine = L.live ? `<div style="margin-bottom:4px">실주문: ${L.live === '준비됨' ? '<b style="color:#f59e0b">켜짐 — 신호가 오면 실제 주문이 나간다 (자동매매 전면 중단 중에도 이 가족은 예외)</b>' : '<span style="color:#94a3b8">꺼짐 — ' + esc(L.live) + '</span>'}</div>` : '';
     const S = d.summary || {}, A = S.ALL || {}, sh = S.SHORT || {}, lg = S.LONG || {};
     const sumLine = `<div style="margin-bottom:6px">마감 ${A.n || 0}건 · 승 ${A.wins || 0} · 합계 <b style="color:${col(A.sum)}">${pnl(A.sum)}</b> <span style="color:#94a3b8">(증거금 100 기준)</span>` +
       ` · SHORT ${sh.n || 0}건 ${pnl(sh.sum)} · LONG ${lg.n || 0}건 ${pnl(lg.sum)}</div>`;
@@ -63,7 +63,7 @@
       `<div style="overflow-x:auto"><div style="color:#c4b5fd">열린 가상 포지션</div><table style="width:100%"><tr><th ${th}>종목</th><th ${th}>방향</th><th ${th}>진입</th><th ${th}>손절</th><th ${th}>익절</th><th ${th}>진입 시각</th></tr>${open || '<tr><td colspan=6 style="color:#94a3b8">없음</td></tr>'}</table></div>` +
       (boardHtml ? '' : `<div style="margin-top:6px"><div style="color:#c4b5fd">정점 신호 뒤 지켜보는 종목</div>${watch || '<span style="color:#94a3b8">없음</span>'}</div>`) +
       `<div style="overflow-x:auto;margin-top:6px"><div style="color:#c4b5fd">최근 마감</div><table style="width:100%"><tr><th ${th}>종목</th><th ${th}>방향</th><th ${th}>결과</th><th ${th}>손익</th><th ${th}>마감</th></tr>${recent || '<tr><td colspan=5 style="color:#94a3b8">없음</td></tr>'}</table></div>` +
-      `<div style="color:#64748b;margin-top:4px">※ 표는 가상 기록(판정 기준) — 실주문은 관제실 「급등 정점 SHORT · 돌파 LONG」 칸에서 사장님이 켠다. 판정 12/15 (마감 8건 이상).</div>`;
+      `<div style="color:#64748b;margin-top:4px">※ 표는 가상 기록 — 신호 즉시 진입 · 한 번에 전량 익절. 실주문은 방식이 다르다: 신호 뒤 가격이 더 간 다음(관제실 대기 % 설정) 진입하고 나눠서 익절한다 → 이 표의 승률·손익은 실제 계좌 성적이 아니다.</div>`;
   }
   if (typeof window !== 'undefined') {
     window.loadPumpFlip = loadPumpFlip;
