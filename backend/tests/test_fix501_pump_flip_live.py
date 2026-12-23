@@ -129,6 +129,23 @@ def test_open_live_creates_and_tags(monkeypatch):
     assert si.entry_signal == "pumpflip" and "hold_until" not in si.entry_signal_meta
 
 
+def test_concurrent_cap_counts_symbols_not_copies(monkeypatch):
+    """Fix 593: 본 계정 1 + 서브계정 복제 2 = 종목 1개 — 다른 종목은 들어가고, 같은 종목은 여전히 막힌다. 복제만 남아도 1개."""
+    monkeypatch.setattr(L, "_mainnet_account_id", lambda db: 3)
+    cap3 = dict(OK, max_concurrent=3)
+    home = [FakeSI(symbol="HOME", copy_parent_id=None), FakeSI(symbol="HOME", copy_parent_id=1), FakeSI(symbol="HOME", copy_parent_id=1)]
+
+    def go(sym, act):
+        return L.open_live(FakeDB(), sym, EV, cap3, svc_factory=_svc([]), active_fn=lambda db: act, now=NOW, price_now=101.0,
+                           exec_factory=_START_OK)
+    assert go("XUSDT", home)[0]
+    assert go("HOME", home)[1] == "이미 보유"
+    assert go("HOME", home[1:])[1] == "이미 보유"
+    three = home[1:] + [FakeSI(symbol="B"), FakeSI(symbol="C")]          # HOME 은 복제만 남음
+    assert "동시 상한 3/3" in go("XUSDT", three)[1]
+    assert go("XUSDT", three[:-1])[0]
+
+
 def test_open_live_refuses(monkeypatch):
     monkeypatch.setattr(L, "_mainnet_account_id", lambda db: 3)
     created = []

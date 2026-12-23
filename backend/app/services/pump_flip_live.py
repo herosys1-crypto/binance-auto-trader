@@ -420,7 +420,8 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     active = (active_fn or _active)(db)
     if any(str(getattr(si, "symbol", "")) == symbol for si in active):
         return False, "이미 보유"
-    mine = [si for si in active if (getattr(si, "entry_signal", None) or fam.signal) == fam.signal]
+    # 👥 Fix 593: 종목 수로 센다 — 서브계정 복제 행까지 따로 세어 한 종목이 3/3 을 채우던 결함(HOME #4712~4714). 복제만 남은 종목도 1개
+    mine = {str(getattr(si, "symbol", "")) for si in active if (getattr(si, "entry_signal", None) or fam.signal) == fam.signal}
     if len(mine) >= int(p["max_concurrent"]):
         return False, f"동시 상한 {len(mine)}/{p['max_concurrent']}"
     if svc_factory is None:
