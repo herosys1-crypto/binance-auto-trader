@@ -354,7 +354,10 @@ def mirror_close_once(db: Any, *, now=None, make_service=None) -> dict:
 
         def make_service(keys: dict):
             return ExecutionService(db, **keys)
+    from app.services.copy_solo import is_solo
     for c in rows:
+        if is_solo(c):          # 👥 Fix 594: 주 계정 없이 들어간 자식 — 부모는 처음부터 끝나 있다. 자기 손절·익절로만 닫힌다
+            continue
         out["checked"] += 1
         try:
             svc = make_service(_keys_for(db, int(c.exchange_account_id)))

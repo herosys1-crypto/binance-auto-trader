@@ -197,6 +197,9 @@ def fam_by_origin(origin: Any) -> LiveFam | None:
 
 # 관제실 칸 (auto_control 이 이 표를 그대로 읽는다) — 값 · 설명 · 출처
 SETTINGS: dict[str, tuple[str, str, str]] = {
+    "copy_solo_enabled": ("0", "1 = 켬 · 0 = 끔 — 주 계정이 증거금 부족으로 1번에 못 들어갈 때 서브계정만 진입 (Fix 594 · 「따라 하기」가 켜져 있어야 함)",
+                       "사장님 12/26 「서브계정만 진입하는 기능 개발하고 시험해줘」 · 켜기는 사장님"),
+    "copy_solo_loss_limit_usdt": ("0", "서브만 진입 — 서브계정마다 최근 7일 1번 실현 손실 한도 USDT. 0 = 1번 손실 한도 × 따라 하기 비율", "Claude가 정함"),
     S_MODE: ("shadow", "off | shadow(가상 기록만) | on(실주문 — 아래 증거금·손실 한도가 0 이면 안 나감 · 준비되면 자동매매 전면 중단 중에도 이 가족만 통과(Fix 502))",
              "사장님 12/01 「가상매매를 진행」 · 실주문 켜기는 사장님"),
     S_MARGIN: ("0", "진입 1번 증거금 USDT (레버리지 2배 · 최대 15,000). 0 = 실주문 안 함 · 확장까지 하고 지면 이 금액의 약 91%", "사장님이 정함 — 아직 0 (12/02 「처음이라 100으로」)"),
@@ -464,7 +467,11 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
     from app.services.auto_entry_start import start_or_stop
     res, why = start_or_stop(db, si, acc_id, code=fam.start_code, exec_factory=exec_factory)
     if res == "stopped":
-        return False, f"#{si.id} 1단계 시작 실패 → 주문 없이 멈춤: {why}"
+        from app.services.copy_solo import spawn_solo        # 👥 Fix 594: 주 계정 증거금 부족일 때만 서브계정이 따로 진입 (copy_solo_enabled · 기본 꺼짐)
+        entered, text = spawn_solo(db, si, fam_key=fam.key, res=res, why=why, family_limit=p.get("loss_limit"))
+        if entered:
+            return True, text
+        return False, f"#{si.id} 1단계 시작 실패 → 주문 없이 멈춤: {why}" + (f" · {text}" if text else "")
     logger.warning("[%s] 🧪→💰 실주문 #%s %s %s 증거금 %s · 손절 ROI %s · 익절 = 인스턴스 사다리 TP1 %s%s", fam.fix, si.id, symbol,
                    nums["side"], p["margin"], nums["sl_roi"], f"{tp1_roi:g}{' 전량' if fam.full_tp else ''} · 되돌림 {trail:g}%p", "" if res == "started" else f" · 🚨 확인 필요: {why}")
     return True, f"#{si.id}" + ("" if res == "started" else f" (🚨 1단계 주문 확인 필요: {why})")

@@ -337,6 +337,9 @@ def _external_panels() -> list[Panel]:
                       ref="services/pump_flip_live.py (MARGIN_MAX)"),
             # 가족 7일 손실 한도(pumpflip_loss_breaker_usdt)는 관제실이 모든 가족에 자동으로 붙이는 칸을 쓴다 (중복 금지)
             _ctl_from(S, "pumpflip_max_concurrent", "동시 보유 종목 수", "int", lo=1, hi=20, ref="services/pump_flip_live.py (open_live)"),
+            _ctl_from(S, "copy_solo_enabled", "주 계정 증거금이 부족하면 서브계정만 진입 (「따라 하기」가 켜져 있어야 함)", "switch", off_means="0", ref="services/copy_solo.py"),
+            _ctl_from(S, "copy_solo_loss_limit_usdt", "서브만 진입 — 서브마다 최근 7일 1번 손실 한도 USDT (0 = 1번 손실 한도 × 따라 하기 비율)", "num", lo=0, hi=100000,
+                      ref="services/copy_solo.py (loss_limit)"),
             _ctl_from(S, "pumpflip_wait_pct", "신호 뒤 실제 가격이 이만큼(%) 더 가야 진입 (SHORT = 더 오르면 · LONG = 더 내리면 · 1번·3번 공용 · 0 = 신호 즉시)", "num", lo=0, hi=50, off_means="0",
                       ref="services/pump_flip_wait.py"),
             _ctl_from(S, "pumpflip_wait_hours", "그 가격을 기다리는 시간 (지나면 그 신호는 버림)", "num", lo=1, hi=240, ref="services/pump_flip_wait.py"),
