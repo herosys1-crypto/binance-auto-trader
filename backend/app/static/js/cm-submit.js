@@ -162,7 +162,7 @@ async function submitCreate(scheduled = false) {
       + `· 기본 7일 후 만료되어 자동 보관 처리됩니다\n\n`
       + `예약할까요?`
     : confirmMsg;
-  if (!confirm(_finalMsg)) return;
+  if (!confirm(`🏦 ${accountText(cmState.accountId)}\n\n${_finalMsg}`)) return;   // Fix 595: 어느 계정에서 주문이 나가는지
   try {
     document.getElementById('cm-submit').disabled = true;
     document.getElementById('cm-submit').textContent = editingId ? '⏳ 종료 + 재시작 중...' : '⏳ 생성 중...';

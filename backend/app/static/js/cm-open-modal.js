@@ -147,8 +147,8 @@ async function openCreateModal(editStrategyId) {
   //   없을 때(응답 손상)만 모달을 열지 않고 중단한다 (cm-family.js: familyFromStrategy).
   //   🚨 리뷰 HIGH #2: 표식 없는 전략에 확인창(confirm)으로 되묻지 않는다 — trigger_mode 하나로 결정.
   let _resolvedFamily369 = null;  // 'legacy_manual' | 'obv_auto' | null(신규 전략 — 해당 없음)
+  let _orig369 = null;
   if (editStrategyId) {
-    let _orig369;
     try {
       _orig369 = await api(`/strategies/${editStrategyId}`);
     } catch (_e369) {
@@ -235,7 +235,9 @@ async function openCreateModal(editStrategyId) {
   cmState = { accountId: null, side: 'SHORT', templateId: null, mode: 'direct',
               capitals: ['', '', '', '', '', '', '', '', '', ''], preview: null,
               editingStrategyId: editStrategyId || null, _pendingObv: _modalFamily369 === 'obv_auto',
-              _triggerMode: _modalFamily369 === 'obv_auto' ? 'OBV_REVERSE' : 'PRICE_DOWN_PCT' };
+              _triggerMode: _modalFamily369 === 'obv_auto' ? 'OBV_REVERSE' : 'PRICE_DOWN_PCT',
+              // 🏦 Fix 595: 수정·재시작 = 원래 계정 고정
+              _lockedAccountId: editStrategyId ? (_orig369.exchange_account_id ?? null) : undefined };
   buildCapitalsGrid();  // 트리거 % 는 기본값 (2~4=10, 5~9=20) pre-fill 된 상태로 생성됨
   // capital 만 초기화 (트리거 기본값은 유지)
   for (let i = 1; i <= 10; i++) {

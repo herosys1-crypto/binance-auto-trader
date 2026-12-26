@@ -187,6 +187,9 @@ def run_ladder_restart_once() -> dict:
             if stat["restarted"] >= MAX_PER_CYCLE:
                 _skip("cycle_budget")
                 continue
+            if getattr(si, "exchange_account_id", account.id) != account.id:   # 🏦 Fix 595: 아래 주문은 주 계정 키 — 서브계정 전략은 다시 시작하지 않는다
+                _skip("sub_account")
+                continue
             key = (si.symbol, si.side)
             if key in seen:
                 _skip("dup_in_cycle")

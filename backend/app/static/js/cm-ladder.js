@@ -64,14 +64,29 @@ function showLadderExtras(showLadder, showCopy) {
   const wrap = document.getElementById('cm-copy-subs-wrap');
   if (box) box.checked = false;             // 열 때마다 꺼진 채로
   if (wrap) { wrap.style.display = 'none'; wrap._seq = (wrap._seq || 0) + 1; }   // 앞 창의 늦은 응답은 버린다
+  if (wrap) wrap._allowed = !!showCopy;
   if (showCopy && wrap) _loadCopyTargets(wrap);
+}
+
+// 🏦 Fix 595: 서브계정을 고르면 숨기고 체크를 푼다 · 주 계정으로 돌아오면 다시 보인다
+function refreshCopyChoice() {
+  const wrap = document.getElementById('cm-copy-subs-wrap');
+  if (!wrap) return;
+  if (isSubAccount(cmState.accountId)) {
+    const box = document.getElementById('cm-copy-subs');
+    if (box) box.checked = false;
+    wrap.style.display = 'none';
+    wrap._seq = (wrap._seq || 0) + 1;
+  } else if (wrap._allowed && wrap.style.display === 'none') {
+    _loadCopyTargets(wrap);
+  }
 }
 
 async function _loadCopyTargets(wrap) {
   const mine = (wrap._seq = (wrap._seq || 0) + 1);
   try {
     const r = await api('/strategies/copy/targets');
-    if (mine !== wrap._seq || cmState._triggerMode === 'OBV_REVERSE' || !r.enabled || !r.targets.length) return;
+    if (mine !== wrap._seq || isSubAccount(cmState.accountId) || cmState._triggerMode === 'OBV_REVERSE' || !r.enabled || !r.targets.length) return;
     document.getElementById('cm-copy-subs-text').textContent =
       '👥 서브계정에도 같이 넣기 — ' + r.targets.map((t) => `#${t.account_id} ${Math.round(Number(t.ratio) * 100)}%`).join(' · ');
     wrap.style.display = 'flex';
@@ -80,7 +95,7 @@ async function _loadCopyTargets(wrap) {
 
 function wantCopySubs() {
   const wrap = document.getElementById('cm-copy-subs-wrap');
-  return !!(wrap && wrap.style.display !== 'none' && cmState._triggerMode !== 'OBV_REVERSE' && document.getElementById('cm-copy-subs')?.checked);
+  return !!(wrap && wrap.style.display !== 'none' && !isSubAccount(cmState.accountId) && cmState._triggerMode !== 'OBV_REVERSE' && document.getElementById('cm-copy-subs')?.checked);
 }
 
 function startOptions(copySubs) {

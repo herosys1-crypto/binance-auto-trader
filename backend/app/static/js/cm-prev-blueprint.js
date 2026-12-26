@@ -65,9 +65,8 @@ async function loadPrevBlueprint(strategyId, silent) {
       toast(`⚠️ 전략 #${strategyId} 은 📊 OBV 자동 전략입니다 — 「➕ 기존 방식」 모달에 불러올 수 없습니다.`, 'error');
       return;
     }
-    // 1) 거래소 계정 자동 선택 (있으면)
-    const accountRadio = document.querySelector(`input[name="cm-account"][value="${bp.exchange_account_id}"]`);
-    if (accountRadio) { accountRadio.checked = true; cmState.accountId = bp.exchange_account_id; }
+    // 1) 거래소 계정 — 🏦 Fix 595: 불러온 전략의 계정으로 바꾸지 않는다(복제 전략을 불러오면 말없이 서브계정으로 바뀌던 것).
+    //    새 전략 = 지금 고른 계정 그대로 · 수정/재시작 = 창을 열 때 원래 계정으로 이미 고정(lockCmAccount)
     // 2) 심볼 + 방향
     document.getElementById('cm-symbol').value = bp.symbol;
     setCmSide(bp.side);  // 부수효과: leverage 가 사이드별 default 로 reset 됨 → 아래에서 덮어씀

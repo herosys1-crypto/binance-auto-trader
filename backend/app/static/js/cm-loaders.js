@@ -22,23 +22,26 @@
 
 async function loadCmAccounts() {
   try {
-    const data = await api('/exchange-accounts');
+    const _all595 = await api('/exchange-accounts');
+    const data = _all595.filter((a) => a.is_active !== false);
+    rememberAccounts(_all595);   // 🏦 Fix 595
     const el = document.getElementById('cm-accounts');
     if (!data.length) {
       el.innerHTML = '<p class="text-red-400 text-sm">⚠️ 등록된 거래소 계정이 없습니다. 먼저 등록하세요.</p>';
       return;
     }
-    el.innerHTML = data.map((a, idx) => `
+    const _def595 = pickDefaultAccount(data);
+    el.innerHTML = data.map((a) => `
       <label class="flex items-center gap-2 p-2 rounded cursor-pointer hover:bg-slate-700">
-        <input type="radio" name="cm-account" value="${a.id}" ${idx===0?'checked':''} onchange="cmState.accountId=${a.id}; updateCmSubmit()" />
-        <span class="font-mono">#${a.id}</span>
+        <input type="radio" name="cm-account" value="${a.id}" ${_def595 && a.id===_def595.id?'checked':''} onchange="setCmAccount(${a.id})" />
+        <span class="font-semibold">${escapeHtml(accountText(a.id))}</span>
         <span>${a.exchange_name}/${a.market_type}</span>
         ${a.is_testnet ? '<span class="badge badge-yellow">testnet</span>' : '<span class="badge badge-red">mainnet</span>'}
         ${a.hedge_mode_enabled ? '<span class="badge badge-blue">hedge</span>' : ''}
       </label>
     `).join('');
-    cmState.accountId = data[0].id;
-    updateCmSubmit();
+    if (cmState._lockedAccountId !== undefined) lockCmAccount(cmState._lockedAccountId);
+    else setCmAccount(_def595 ? _def595.id : null);   // 주 계정을 못 쓰면 비워 둔다 — 서브계정이 저절로 골라지지 않게
   } catch (e) { toast('계정 조회 실패: '+e.message, 'error'); }
 }
 

@@ -198,7 +198,7 @@ async function submitCreateMulti(scheduled = false) {
     `레버리지: ${leverageFromInput}x\n` +
     `시작가: 각 심볼 현재가 ${offsetPct > 0 ? '+' : ''}${(offsetPct*100).toFixed(2)}% (${cmState.side === 'SHORT' ? 'SHORT' : 'LONG'} 진입 유리)\n\n` +
     `각 심볼당 1개 strategy 생성 → 1단계 LIMIT 발사. 진행할까요? (testnet 거래소면 실거래 발생)`;
-  if (!confirm(confirmMsg)) return;
+  if (!confirm(`🏦 ${accountText(cmState.accountId)}\n\n${confirmMsg}`)) return;   // Fix 595
   const submit = document.getElementById('cm-submit');
   submit.disabled = true;
   submit.textContent = '⏳ 진행 중...';

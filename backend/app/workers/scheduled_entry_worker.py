@@ -104,6 +104,16 @@ def _expire_days(db) -> int:
     return DEFAULT_EXPIRE_DAYS
 
 
+def _account_of(db, si, primary):
+    """🏦 Fix 595: 이 예약 전략의 계정. 주 계정이면 그대로, 아니면 그 계정(없음·꺼짐 = None → 진입 안 함)."""
+    aid = getattr(si, "exchange_account_id", None)
+    if aid is None or aid == primary.id:
+        return primary
+    from app.models.exchange_account import ExchangeAccount
+    acc = db.get(ExchangeAccount, aid)
+    return acc if acc is not None and acc.is_active else None
+
+
 def run_scheduled_entry_once() -> dict:
     """5분 주기. 예약 전략 중 진입 조건이 맞은 것을 시작시킨다."""
     db = SessionLocal()
@@ -190,9 +200,21 @@ def run_scheduled_entry_once() -> dict:
                 _skip("just_created")
                 continue
 
-            # ── 같은 심볼·방향에 이미 활성 전략이 있으면 skip ──
+            # 🏦 Fix 595: 주문은 **그 전략의 계정**으로 — 옛 코드는 서브계정 예약도 주 계정 키로 주문했다
+            _acc595 = _account_of(db, si, account)
+            if _acc595 is None:
+                _record(si.id, "이 전략의 거래소 계정이 없거나 꺼져 있음")
+                _skip("account_unavailable")
+                continue
+            if _acc595 is not account and is_account_banned(_acc595.id):
+                _record(si.id, "이 계정의 API 차단 중")
+                _skip("account_banned")
+                continue
+
+            # ── 같은 계정·심볼·방향에 이미 활성 전략이 있으면 skip (생성 규칙과 같은 기준) ──
             dup = db.execute(
                 select(StrategyInstance)
+                .where(StrategyInstance.exchange_account_id == _acc595.id)
                 .where(StrategyInstance.symbol == si.symbol)
                 .where(StrategyInstance.side == si.side)
                 .where(StrategyInstance.status.in_(list(ACTIVE_LIKE)))
@@ -252,9 +274,9 @@ def run_scheduled_entry_once() -> dict:
                 from app.services.execution_service import ExecutionService
                 ExecutionService(
                     db,
-                    api_key=decrypt_text(account.api_key_enc),
-                    api_secret=decrypt_text(account.api_secret_enc),
-                    is_testnet=account.is_testnet,
+                    api_key=decrypt_text(_acc595.api_key_enc),
+                    api_secret=decrypt_text(_acc595.api_secret_enc),
+                    is_testnet=_acc595.is_testnet,
                 ).start_stage1(si.id, force_market=_ichi466)   # 🗾 Fix 470: 일목 신호 진입은 시장가(기본 예약은 그대로 지정가)
                 stat["entered"] += 1
                 try:

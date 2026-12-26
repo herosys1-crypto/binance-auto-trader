@@ -391,7 +391,7 @@ async function refreshStrategies() {
       accSelEl.innerHTML = `<option value="all">전체 (${data.length}건)</option>` +
         uniqAccIds.map(id => {
           const cnt = data.filter(s => s.exchange_account_id === id).length;
-          return `<option value="${id}">계정 #${id} (${cnt}건)</option>`;
+          return `<option value="${id}">${escapeHtml(accountText(id))} (${cnt}건)</option>`;
         }).join('');
       // 선택값 복원
       accSelEl.value = uniqAccIds.includes(Number(curVal)) || curVal === 'all' ? curVal : 'all';
@@ -957,7 +957,7 @@ async function refreshStrategies() {
               : ''}${s.copy_parent_id
               // 👥 Fix 536: 서브계정 복제 자식 — 어느 부모를 어느 계정에 복제했는지
               ? `<span style="display:inline-block;background:#6d28d9;color:#fff;padding:2px 6px;border-radius:4px;font-size:var(--font-badge);font-weight:bold;margin-left:4px" title="👥 서브계정 복제: 부모 #${s.copy_parent_id} → 계정 #${s.exchange_account_id} (부모가 끝나면 따라 닫힘)">👥 복제 #${s.copy_parent_id}→계정${s.exchange_account_id}</span>`
-              : ''}${parseMartingaleBadge(s)
+              : accountBadgeHtml(s.exchange_account_id)}${parseMartingaleBadge(s)
             // 🔀 Fix 369 (2026-09-13 감사 #8): 배지가 template 값(trigger_mode/strategy_type)만 보면
             //   가족 표식이 없는 관리 재진입·auto_bb·사다리·볼밴 분할 전략에도 "➕ 기존" 이 붙었다.
             //   s.family(app.services.strategy_family.family_of, 서버 계산)를 우선 쓰고, 구 API 응답
