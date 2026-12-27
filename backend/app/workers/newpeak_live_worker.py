@@ -474,7 +474,8 @@ def _first_signals(cx: Ctx) -> list[tuple[str, int, float, float]]:
         from app.workers import newpeak_early_scan as ES
         since = max(since, _enabled_since(cx.db, N.S_FIRST))
         cx.db.commit()                                                      # 조회하는 동안 DB 연결을 붙들지 않는다
-        return ES.signals(cx, since)
+        got = ES.signals(cx, since)
+        return [] if cx.recheck() or not cx.p["early"] else got             # 조회하는 사이 끄거나 바꿨으면 버린다
     q = select(Sh).where(Sh.mode == L.MODES[0], Sh.entry_ts >= since).order_by(Sh.entry_ts, Sh.symbol)
     return [(s.symbol, int(s.signal_ts), float(s.hi7), float(s.entry_price)) for s in cx.db.execute(q).scalars()]
 

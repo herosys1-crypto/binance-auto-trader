@@ -8,6 +8,7 @@ from app.services import newpeak_ladder as L
 from app.workers import newpeak_early_scan as ES
 from tests.test_fix599_newpeak_live import MIN, T0, env, peak_then_turn  # noqa: F401
 
+REAL_NAMES = ES.names
 EARLY = {"npl_mode": "on", "npl_loss_breaker_usdt": "5000", "npl_first_early": "1"}
 
 
@@ -118,6 +119,37 @@ def test_signal_before_switching_on_is_ignored(early):
         db.commit()
     early.run()
     assert not early.rows()
+
+
+@pytest.mark.parametrize("change", [{"npl_first_early": "0"}, {"npl_mode": "off"}])
+def test_switched_off_while_scanning_leaves_nothing_behind(early, monkeypatch, change):
+    early.put(**EARLY)
+    early.now = T0 + L.H1 + MIN
+    real = ES.signals
+
+    def slow(cx, since):
+        got = real(cx, since)
+        assert got
+        early.put(**change)
+        return got
+    monkeypatch.setattr(ES, "signals", slow)
+    early.run()
+    assert not early.rows() and not early.started
+
+
+def test_empty_universe_and_broken_bar_are_retried(early):
+    early.put(**EARLY)
+    early.now = T0 + 5 * MIN
+
+    class CX:
+        bc = type("B", (), {"get_exchange_info": lambda s: None, "get_24hr_ticker": lambda s: None})()
+    with pytest.raises(RuntimeError):
+        REAL_NAMES(CX())
+    early.q["4h"]["AUSDT"] = [{**b, "qv": "x"} for b in pump4(T0 - L.H4)]        # 한 종목의 깨진 값이 다른 종목을 막지 않는다
+    early.run()
+    early.now = T0 + L.H1 + MIN
+    early.run()
+    assert early.started == [1]
 
 
 def test_loss_limit_blocks_new_money(early):

@@ -25,7 +25,10 @@ def _load(r) -> dict:
 
 def names(cx) -> list[str]:
     from app.workers.newpeak_ladder_worker import universe
-    return universe(cx.bc.get_exchange_info() or {}, cx.bc.get_24hr_ticker() or [])
+    got = universe(cx.bc.get_exchange_info() or {}, cx.bc.get_24hr_ticker() or [])
+    if not got:
+        raise RuntimeError("종목 목록이 비었음 — 다음 회차에 다시")
+    return got
 
 
 def bars(cx, sym: str, interval: str, iv: int) -> list[dict]:
@@ -49,6 +52,10 @@ def _last_bar(bs: list[dict], t: int) -> list[dict]:
     return bs
 
 
+def _armed2(bs: list[dict], bar4: int) -> tuple[bool, bool]:
+    return E.armed(bs, bar4), E.armed(bs, bar4 - L.H4)
+
+
 def signals(cx, since: int) -> list[tuple[str, int, float, float]]:
     """방금 마감된 1시간봉의 새 신호 [(종목, 순환 = 그 1시간봉 시작, 그때 7일 최고가, 신호가)] — 종목 이름순."""
     from app.integrations.binance.client import get_ip_ban_remaining_sec as ban
@@ -60,14 +67,14 @@ def signals(cx, since: int) -> list[tuple[str, int, float, float]]:
     for sym in list(st["todo"][:PER_RUN]):
         if ban() > 0:
             break
-        end, bs = _try(st, f"{sym}:4h", lambda: _last_bar(bars(cx, sym, "4h", L.H4), bar4))
+        end, ok = _try(st, f"{sym}:4h", lambda: _armed2(_last_bar(bars(cx, sym, "4h", L.H4), bar4), bar4))
         st["todo"].remove(sym)
         if not end:
             st["todo"].append(sym)
-        elif bs:
-            if E.armed(bs, bar4):
+        elif ok:
+            if ok[0]:
                 st["armed"].append(sym)
-            if sym not in st["prev"] and E.armed(bs, bar4 - L.H4):          # 재시작·자리 없음으로 못 봤던 앞 구간도 같은 자료로
+            if ok[1] and sym not in st["prev"]:          # 재시작·자리 없음으로 못 봤던 앞 구간도 같은 자료로
                 st["prev"].append(sym)
     if st["hour"] != hour:
         st["hour"], st["res"] = hour, {}
@@ -81,6 +88,7 @@ def signals(cx, since: int) -> list[tuple[str, int, float, float]]:
     cx.stat["early"] = {"armed": len(st["armed"]), "todo": len(st["todo"])}
     try:
         cx.r.setex(KEY, 86_400, json.dumps(st))
-    except Exception:                                                       # noqa: BLE001
-        pass
+    except Exception as e:                                                  # noqa: BLE001
+        cx.stat["errors"].append(f"early:save:{type(e).__name__}")
+        logger.error("[Fix601] 진행 상태 저장 실패 — 뒤쪽 종목을 못 볼 수 있음: %s", type(e).__name__)
     return [(s, hour, v[0], v[1]) for s, v in sorted(st["res"].items()) if v] if hour + L.H1 >= since else []
