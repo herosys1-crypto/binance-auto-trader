@@ -8,7 +8,7 @@ c, miss = {}, set()
 
 def fund(s, a, b):
     if s not in c:
-        p = os.path.join(D, "cache_funding_full", s + ".json"); c[s] = json.load(open(p)) if os.path.exists(p) else []
+        s0 = s.split("@")[0]; p = os.path.join(D, "cache_funding_full", s0 + ".json"); c[s] = json.load(open(p)) if os.path.exists(p) else []
     x = [r for t, r in c[s] if a < t <= b]
     if not x and b - a > 9 * 3600e3:
         miss.add(s)
