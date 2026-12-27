@@ -21,7 +21,7 @@ from app.workers import newpeak_live_worker as LW
 
 T0 = 1_798_000_000_000 // L.H4 * L.H4
 MIN = 60_000
-ON = {"npl_mode": "on", "npl_loss_breaker_usdt": "5000"}
+ON = {"npl_mode": "on", "npl_loss_breaker_usdt": "5000", "npl_gap_2": "0", "npl_gap_3": "0", "npl_gap_4": "0"}     # 간격은 아래 Fix 600 시험이 따로 본다
 
 
 @compiles(BigInteger, "sqlite")
@@ -174,6 +174,44 @@ def test_whole_ladder(env):
     assert all(x.over for x in r) and [x.exit_reason for x in r] == ["손절", "익절", "익절"] and float(r[1].pnl) == 60 and float(r[2].pnl) == 240
     s = N.summary(r)
     assert (s["cycles"], s["wins"], s["pnl"], s["stages"][2]["ended"]) == (1, 1, 274.8, 1)
+
+
+GAP25 = {"npl_mode": "on", "npl_loss_breaker_usdt": "5000"}                         # 간격은 기본값(25%)
+
+
+@pytest.mark.parametrize("close,n", [(124.9, 1), (125.0, 2), (131.0, 2)])
+def test_gap_next_stage_needs_25_percent_above_the_last_entry(env, close, n):
+    """Fix 600: 새 최고점이고 꺾여도 앞 진입가 +25% 아래면 다음 단계는 없다."""
+    env.put(**GAP25); env.signal(); env.run(); env.close(-25.2, True); env.run()
+    peak_then_turn(env, T0 + 2 * L.H4, 140, close); env.run(); env.run()
+    assert len(env.rows()) == n and env.started == [1, 2][:n]
+
+
+def test_gap_entry_price_never_slips_below_the_gap(env):
+    env.put(**GAP25); env.signal(); env.run(); env.close(-25.2, True); env.run()
+    peak_then_turn(env, T0 + 2 * L.H4, 140, 125.5); env.px = 124.6; env.run(); env.run()
+    b = env.rows()[1]
+    assert (b.status, float(b.trigger_price)) == ("WAIT", 125) and env.started == [1]
+    env.px = 125.0; env.run(); assert env.started == [1, 2]
+
+
+def test_gap_is_measured_from_the_stage_just_before(env):
+    """3단계 기준은 2단계 진입가(1단계가 아니라)."""
+    env.put(**GAP25); env.signal(); env.run(); env.close(-25.2, True); env.run()
+    peak_then_turn(env, T0 + 2 * L.H4, 140, 130); env.run(); env.run(); assert env.started == [1, 2]
+    peak_then_turn(env, T0 + 6 * L.H4, 170, 160); env.run(); env.run(); assert len(env.rows()) == 2      # 130 × 1.25 = 162.5
+    peak_then_turn(env, T0 + 10 * L.H4, 180, 163); env.run(); env.run(); assert env.added == [1200.0]
+
+
+def test_gap_per_stage_setting_bad_value_and_manual_price(env):
+    from app.api.v1 import newpeak_live as A
+    env.put(**GAP25, npl_gap_2="abc"); env.signal(); assert env.run()["ok"] is False and not env.started
+    env.put(npl_gap_2="10"); env.run(); assert env.started == [1]
+    peak_then_turn(env, T0 + L.H4, 120, 112); env.run(); env.run(); assert env.added == [300.0]
+    with env.S() as db:                                                             # 사람이 직접 정한 진입가는 간격보다 우선
+        assert A.set_price({"symbol": "XUSDT", "signal_ts": T0 - L.H4, "trigger_price": 115}, db, 1)["stage"] == 3
+        assert A.board(db, 1)["summary"]["stages"][3]["study_pct"] == 4             # 10·25·25 평균 = 20% 시험과 비교
+    env.px = 116; env.run(); assert env.added == [300.0, 1200.0]
 
 
 def test_human_close_ends_the_cycle(env):

@@ -78,6 +78,16 @@ def test_n1_high_before_entry_never_makes_a_signal(off, bar_high, after):
     assert s["go"] == (min(after, hi) > 110.0)
 
 
+@settings(deadline=None)
+@given(st.integers(0, 10**9), st.integers(10, 80), st.floats(0, 60), st.floats(50, 150))
+def test_n2_gap_only_removes_signals_below_the_floor(seed, bars, gap, entry):
+    """간격은 신호를 더하지 않고, 앞 진입가 × (1 + 간격) 아래의 것만 정확히 뺀다."""
+    four = to4(walk(seed, bars * 4))
+    for k in range(3, len(four)):
+        a, b = N.next_signal(four[:k], T0, 104.0, entry), N.next_signal(four[:k], T0, 104.0, entry, gap=gap)
+        assert b["go"] == (a["go"] and a["price"] >= entry * (1 + gap / 100)) and b["anchor"] == a["anchor"]
+
+
 class Crash(BaseException):
     pass
 
@@ -95,7 +105,7 @@ class LadderMachine(RuleBasedStateMachine):
         n = iter(range(10**9))
         self.mp.setattr(RL, "time", F.NS(time=lambda: next(n), sleep=lambda s: None))
         self.bad, self.orders, self.ended, self.on, self.mid, self.crash, self.late = [], [], set(), True, None, None, None
-        e.put(**{**F.ON, "npl_max_concurrent": "2"})
+        e.put(**{**F.ON, "npl_max_concurrent": "2", "npl_gap_3": "20"})
         self.mp.setattr(F.LW.Ctx, "high_after", lambda s, sym, t: 0.0)
         start, ex = aes.start_or_stop, aes._exec_for(None, 1)
 
@@ -163,6 +173,9 @@ class LadderMachine(RuleBasedStateMachine):
                         (stage == 1 or (sym, ts, stage - 1) in self.orders, "단계를 건너뜀")):
             if not ok:
                 self.bad.append((why, sym, ts, stage))      # 워커가 예외를 삼키므로 따로 적고 불변식에서 본다
+        if stage == 3 and not next(r for r in cyc if r.stage == 3).edited:
+            if self.e.px < float(next(r for r in cyc if r.stage == 2).entry_price) * 1.2 * (1 - 1e-6):
+                self.bad.append(("간격 아래 진입", sym, ts, stage))
         if real:
             self.orders.append((sym, ts, stage))
         if self.mid:                                    # 주문이 나가는 바로 그때 화면을 누른다

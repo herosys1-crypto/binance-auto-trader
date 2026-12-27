@@ -38,7 +38,7 @@ def board(db: Session = Depends(get_db), user_id: int = Depends(get_current_user
     except Exception:  # noqa: BLE001
         last = None
     return {"ok": p["ok"], "why": p["why"], "cap": p["cap"], "usdt": p["usdt"], "last": last, "active": [c for c in cyc if not c["over"]],
-            "done": [c for c in cyc if c["over"] and c["stage"] > 0][-20:][::-1], "summary": N.summary(rows)}
+            "done": [c for c in cyc if c["over"] and c["stage"] > 0][-20:][::-1], "summary": N.summary(rows, p["gap"])}
 
 
 @contextmanager

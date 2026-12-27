@@ -361,6 +361,7 @@ def _external_panels() -> list[Panel]:
         ref = "services/newpeak_live.py (params)"
         ctls = [_ctl_from(NS, "npl_max_concurrent", "동시에 진행하는 종목 수", "int", lo=1, hi=10, ref=ref)]
         ctls += [_ctl_from(NS, f"npl_usdt_{k}", f"{k}단계 증거금 USDT (1배)", "num", lo=5, hi=5000, ref=ref) for k in range(1, 5)]
+        ctls += [_ctl_from(NS, f"npl_gap_{k}", f"{k}단계 간격 — {k - 1}단계 진입가보다 몇 % 이상 오른 새 최고점에서만", "num", lo=0, hi=300, ref=ref) for k in range(2, 5)]
         ctls += [_ctl_from(NS, f"npl_entry_up_{k}", f"{k}단계 진입가 — 신호가보다 몇 % 위 (0 = 바로)", "num", lo=0, hi=100, ref=ref) for k in range(1, 5)]
         ctls += [_ctl_from(NS, "npl_sl_pct", "손절 — 합친 평균 진입가에서 가격 %", "num", lo=3, hi=60, ref=ref),
                  _ctl_from(NS, "npl_wait_hours", "진입가를 기다리는 시간", "num", lo=1, hi=240, ref=ref)]
@@ -525,7 +526,7 @@ def panels() -> list[Panel]:
 #   📐 Fix 548: 지금 두 줄은 2배·확장 방식이라 90% 아래(88.9·87.0)지만 사장님이 실주문으로 직접 정했다 → 계속 보인다.
 #   기준 = 승률 90% 초과 **이면서 합계 플러스**. 근거가 새로 생기면 한 줄 더한다 (줄 식별자 = line_id).
 WIN_OVER_90: dict[str, str] = {
-    "npl": "사장님 12/27 실주문 지정 · 전체 순환 7,868번 평균 +12.8 USDT(0 과 구별 안 됨 — 실주문 실적 아님)",
+    "npl": "사장님 12/27 실주문 지정 · 간격 25% 시험 6,503번 평균 +2.8 USDT(0 과 구별 안 됨 — 실주문 실적 아님)",
     "pumpflip": "사장님 12/14 실주문 지정 · 24개월 재생(2배·확장) 117건 88.9% +14,916 (증거금 1,000+500 · 실주문 실적 아님)",
     "pumpflipi4": "사장님 12/14 실주문 지정 · 24개월 재생(2배·확장) 100건 87.0% +10,304 (증거금 1,000+500 · 실주문 실적 아님)",
 }

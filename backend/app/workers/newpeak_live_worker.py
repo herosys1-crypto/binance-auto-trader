@@ -198,7 +198,7 @@ def _sync_closed(cx: Ctx, rows: list) -> bool:
     cx.stat["closed"] += 1
     total = _realized(rows)
     cx.lines.append(f"{'✅' if pnl > 0 else '❌'} {si.symbol} #{si.id} {why} {pnl:+,.2f} USDT ({top}단계까지) · 이 순환 합계 {total:+,.2f}"
-                    + (f"\n   다음 = 새 최고점이 나온 뒤 꺾이면 {top + 1}단계 {cx.p['usdt'][top] or 0:,.0f} USDT" if cont else " · 순환 끝"))
+                    + (f"\n   다음 = 앞 진입가 +{cx.p['gap'][top] or 0:g}% 이상의 새 최고점이 나온 뒤 꺾이면 {top + 1}단계 {cx.p['usdt'][top] or 0:,.0f} USDT" if cont else " · 순환 끝"))
     cx.db.commit()
     cx._blocked = None                                                      # 방금 손실을 넣고 다시 본다
     if cx.p["ok"] and "누적 손실" in (cx.blocked() or ""):
@@ -398,10 +398,10 @@ def _try_wait(cx: Ctx, rows: list, row, holding: bool) -> None:
 
 
 # ───────────── ④ 다음 단계 · 새 순환 ─────────────
-def _wait_row(cx: Ctx, symbol: str, sig_ts: int, stage: int, sig_bar: int, ref: float, price: float, row=None):
+def _wait_row(cx: Ctx, symbol: str, sig_ts: int, stage: int, sig_bar: int, ref: float, price: float, row=None, floor: float = 0.0):
     from app.models.newpeak_live_stage import NewpeakLiveStage as Row
     v = {"usdt": _D(cx.p["usdt"][stage - 1]), "status": "WAIT", "ref": _D(ref), "sig_bar": sig_bar, "signal_price": _D(price),
-         "trigger_price": _D(N.trigger_for(price, cx.p["up"][stage - 1])), "edited": False, "expires_at": cx.now + int(cx.p["wait_h"] * L.H1),
+         "trigger_price": _D(max(floor, N.trigger_for(price, cx.p["up"][stage - 1]))), "edited": False, "expires_at": cx.now + int(cx.p["wait_h"] * L.H1),
          "retry_at": None, "note": None, "over": False, "exit_reason": None}
     if row is None:
         row = Row(symbol=symbol, signal_ts=sig_ts, stage=stage, **v)
@@ -435,10 +435,11 @@ def _next_stage(cx: Ctx, rows: list, holding: bool) -> None:
         fh = cx.high_after(last.symbol, since)
         if fh is None:                                                      # 진입 전 고가인지 모르면 신호로 쓰지 않는다
             return
-    sig = N.next_signal(bars, since, ref, float(last.entry_price), fh)
-    if sig["go"] and (old is None or sig["bar"] > int(old.sig_bar)) and None not in cx.p["usdt"] + cx.p["up"] + [cx.p["wait_h"]]:
-        row = _wait_row(cx, last.symbol, int(last.signal_ts), stage, sig["bar"], sig["ref"], sig["price"], old)
-        cx.lines.append(f"🔔 {row.symbol} {stage}단계 신호 — 새 최고점 {sig['ref']:.6g} 뒤 꺾임 · 진입가 {float(row.trigger_price):.6g} 이상 · {float(row.usdt):,.0f} USDT")
+    gap, ready = cx.p["gap"][stage - 1], None not in cx.p["usdt"] + cx.p["up"] + cx.p["gap"] + [cx.p["wait_h"]]
+    sig = N.next_signal(bars, since, ref, float(last.entry_price), fh, gap or 0.0)
+    if sig["go"] and ready and (old is None or sig["bar"] > int(old.sig_bar)):
+        row = _wait_row(cx, last.symbol, int(last.signal_ts), stage, sig["bar"], sig["ref"], sig["price"], old, N.floor_for(float(last.entry_price), gap))
+        cx.lines.append(f"🔔 {row.symbol} {stage}단계 신호 — 새 최고점 {sig['ref']:.6g} 뒤 꺾임 · 앞 진입가 +{(sig['price'] / float(last.entry_price) - 1) * 100:.0f}% (기준 +{gap:g}%) · 진입가 {float(row.trigger_price):.6g} 이상 · {float(row.usdt):,.0f} USDT")
     elif not holding and cx.now - max(since, sig["anchor"] or 0) >= L.WAIT_H * L.H1:
         _finish(rows, "대기끝")
         rows[-1].exit_reason = rows[-1].exit_reason or "대기끝"

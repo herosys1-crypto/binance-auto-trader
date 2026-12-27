@@ -10,7 +10,7 @@
 
 불변식 (tests/properties/test_pbt_newpeak_live.py):
   N1 바로 진입이면 next_signal 이 그림자 replay 와 같은 봉에서 같은 단계를 연다.
-  N2 다음 단계 신호는 늘 ref 보다 높은 고가 뒤, 앞 진입가 이상의 종가에서만.  N3 익절 폭은 20~60%, 손실이 클수록 줄지 않는다.
+  N2 다음 단계 신호는 늘 ref 보다 높은 고가 뒤, 앞 진입가 × (1 + 간격) 이상의 종가에서만 · 진입가도 그 아래로 내려가지 않는다(사람이 직접 정한 진입가는 예외).  N3 익절 폭은 20~60%, 손실이 클수록 줄지 않는다.
 """
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ from app.services import newpeak_ladder as L
 FIX, SIGNAL, ORIGIN, STYPE, FAM = "Fix599", "npl", "auto_npl", "newpeak_ladder", "npl"
 S_MODE, S_LOSS, S_CAP, S_SL, S_WAIT = "npl_mode", "npl_loss_breaker_usdt", "npl_max_concurrent", "npl_sl_pct", "npl_wait_hours"
 S_USDT = ("npl_usdt_1", "npl_usdt_2", "npl_usdt_3", "npl_usdt_4")
+S_GAP = ("npl_gap_2", "npl_gap_3", "npl_gap_4")          # Fix 600
+STUDY = {0: (41, 20, 13, 26), 10: (56, 23, 11, 11), 20: (66, 22, 8, 4), 25: (70, 20, 7, 3), 30: (73, 19, 6, 2)}   # 간격별 「끝난 단계」 % (2024~2026-11)
 S_UP = ("npl_entry_up_1", "npl_entry_up_2", "npl_entry_up_3", "npl_entry_up_4")
 NOW_TOL = 1.0               # 「바로 진입」(0%)일 때 신호가보다 이만큼(%) 낮아도 들어간다
 OVER = 10.0                 # 진입가를 이만큼(%) 넘게 지나쳤으면 급등 중 — 돌아올 때까지 기다린다
@@ -36,6 +38,8 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     S_SL: ("25", "손절 — 합친 평균 진입가보다 이만큼(%) 오르면 전량 청산 (새 인스턴스부터)", "Claude가 정함 — 시험한 값"),
     S_WAIT: ("24", "신호 뒤 진입가를 기다리는 시간 — 지나면 그 신호는 버리고 다음 새 최고점을 기다림", "Claude가 정함"),
     **{S_USDT[k]: (f"{L.STAGES[k]:g}", f"{k + 1}단계 증거금 USDT (1배) — 새 신호부터", "사장님 12/27 「100 … 300 … 1200 … 2400」") for k in range(4)},
+    **{S_GAP[k]: ("25", f"{k + 2}단계 간격 — {k + 1}단계 진입가보다 이만큼(%) 이상 오른 새 최고점에서만 진입 — 새 신호부터",
+                 "사장님 12/27 「+20% 에서 +30% 이상이고 최고점일때」·「간격 설정 25%로 추가하고」") for k in range(3)},
     **{S_UP[k]: ("0", f"{k + 1}단계 진입가 — 신호가보다 이만큼(%) 더 오르면 진입 (0 = 신호 즉시) — 새 신호부터 · 이미 기다리는 진입가는 「사다리 실주문」 칸에서 고침",
                 "사장님 12/27 「진입가는 수정변경할수 있게」 · 기본 0 은 Claude가 정함") for k in range(4)},
 }
@@ -55,13 +59,14 @@ def params(db) -> dict:
     s = SystemSettingsService(db)
     get = lambda k: (lambda v: SETTINGS[k][0] if v is None or not str(v).strip() else str(v).strip())(s.get(k))      # noqa: E731
     p = {"mode": get(S_MODE).lower(), "loss": _num(get(S_LOSS), 1, 100_000, None), "cap": int(_num(get(S_CAP), 1, 10, 0)), "sl": _num(get(S_SL), 3, 60, None),
-         "wait_h": _num(get(S_WAIT), 1, 240, None), "usdt": [_num(get(k), 5, USDT_MAX, None) for k in S_USDT], "up": [_num(get(k), 0, 100, None) for k in S_UP]}
+         "wait_h": _num(get(S_WAIT), 1, 240, None), "usdt": [_num(get(k), 5, USDT_MAX, None) for k in S_USDT], "up": [_num(get(k), 0, 100, None) for k in S_UP],
+         "gap": [0.0] + [_num(get(k), 0, 300, None) for k in S_GAP]}
     why = []
     if p["mode"] != "on":
         why.append("꺼짐")
     if p["loss"] is None:
         why.append("누적 손실 한도 없음")
-    if not p["cap"] or None in (p["sl"], p["wait_h"], *p["usdt"], *p["up"]):
+    if not p["cap"] or None in (p["sl"], p["wait_h"], *p["usdt"], *p["up"], *p["gap"]):
         why.append("설정 값이 범위 밖")
     return {**p, "ok": not why, "why": " · ".join(why)}
 
@@ -117,6 +122,10 @@ def trigger_for(signal_price: float, up_pct: float) -> float:
     return signal_price * (1 + up_pct / 100) if up_pct > 0 else signal_price * (1 - NOW_TOL / 100)
 
 
+def floor_for(last_entry: float, gap: float) -> float:
+    return last_entry * (1 + gap / 100)
+
+
 def reached(px, trigger: float) -> bool:
     return px is not None and math.isfinite(px) and trigger > 0 and trigger <= px <= trigger * (1 + OVER / 100)
 
@@ -129,8 +138,8 @@ def tp_pct(realized: float, notional: float) -> float:
     return 100 * min(L.TP_MAX, max(L.TP_MIN, lost / notional + L.TP_EXTRA))
 
 
-def next_signal(bars4: list[dict], entry_t: int, ref: float, last_entry: float, first_high: float | None = None) -> dict:
-    """first_high = 진입한 봉에서 **진입 뒤** 고가(진입 전 고가를 새 최고점으로 보지 않게). 마지막 진입 뒤의 **마감된** 4시간봉으로 다음 단계 신호를 본다. go = 마지막 봉이 신호. anchor = 새 최고점 봉(대기끝 계산)."""
+def next_signal(bars4: list[dict], entry_t: int, ref: float, last_entry: float, first_high: float | None = None, gap: float = 0.0) -> dict:
+    """gap = 앞 진입가보다 이만큼(%) 이상 위의 종가만. first_high = 진입한 봉에서 **진입 뒤** 고가(진입 전 고가를 새 최고점으로 보지 않게). 마지막 진입 뒤의 **마감된** 4시간봉으로 다음 단계 신호를 본다. go = 마지막 봉이 신호. anchor = 새 최고점 봉(대기끝 계산)."""
     out = {"go": False, "bar": None, "ref": ref, "price": None, "anchor": None}
     by = {b["t"]: v for b in bars4 if (v := L._bar(b)) is not None}
     start = entry_t // L.H4 * L.H4
@@ -146,7 +155,7 @@ def next_signal(bars4: list[dict], entry_t: int, ref: float, last_entry: float, 
     t = ts[-1]
     prev = by.get(t - L.H4)
     o, _, _, c = by[t]
-    if top is not None and prev is not None and t - at <= 2 * L.H4 and c < o and c < prev[3] and c >= last_entry:
+    if top is not None and prev is not None and t - at <= 2 * L.H4 and c < o and c < prev[3] and c >= floor_for(last_entry, gap):
         out.update(go=True, bar=t, ref=top, price=c)
     return out
 
@@ -170,15 +179,17 @@ def cycle_view(rows: list) -> dict:
             "pnl": round(sum(float(r.pnl or 0) for r in rows), 2), "over": bool(rows[-1].over), "end": rows[-1].exit_reason or rows[-1].status}
 
 
-def summary(rows: list) -> dict:
-    """전체 성적 — 어느 단계에서 끝나고 잃는지. 연구값(전체 순환 7,868개)은 비교용."""
+def summary(rows: list, gap: list | None = None) -> dict:
+    """전체 성적 — 어느 단계에서 끝나고 잃는지. 연구값은 지금 간격에 가장 가까운 시험과 비교."""
+    g = [x for x in (gap or [])[1:] if x is not None]
+    study = STUDY[min(STUDY, key=lambda k: abs(k - (sum(g) / len(g) if g else 25)))]
     by: dict = {}
     for r in sorted(rows, key=lambda r: (r.signal_ts, r.symbol, r.stage)):
         by.setdefault((r.symbol, int(r.signal_ts)), []).append(r)
     cyc = [c for c in (cycle_view(v) for v in by.values()) if c["over"] and c["stage"] > 0]
     n = len(cyc)
     st = [{"stage": k, "ended": sum(c["stage"] == k for c in cyc), "wins": sum(c["stage"] == k and c["pnl"] > 0 for c in cyc),
-           "pnl": round(sum(c["pnl"] for c in cyc if c["stage"] == k), 2), "study_pct": (41, 20, 13, 26)[k - 1]} for k in range(1, 5)]
+           "pnl": round(sum(c["pnl"] for c in cyc if c["stage"] == k), 2), "study_pct": study[k - 1]} for k in range(1, 5)]
     run = peak = dd = 0.0
     for c in cyc:
         run += c["pnl"]
@@ -187,8 +198,8 @@ def summary(rows: list) -> dict:
     tips = []
     if n >= 10:
         deep = sum(c["stage"] >= 3 for c in cyc) / n
-        if deep > 0.5:
-            tips.append(f"3단계 이상까지 간 비율 {deep:.0%} (연구 39%) — 1·2단계 진입가를 더 높이는 것을 검토")
+        if deep > (study[2] + study[3]) / 100 + 0.15:
+            tips.append(f"3단계 이상까지 간 비율 {deep:.0%} (과거 시험 {study[2] + study[3]}%) — 단계 간격을 더 넓히는 것을 검토")
         if st[3]["pnl"] < 0 and abs(st[3]["pnl"]) > sum(s["pnl"] for s in st[:3]):
             tips.append("4단계 손실이 1~3단계 이익보다 큼 — 4단계 금액을 줄이거나 끄는 것을 검토")
     return {"cycles": n, "wins": sum(c["pnl"] > 0 for c in cyc), "pnl": round(sum(c["pnl"] for c in cyc), 2), "max_dd": round(dd, 2),
