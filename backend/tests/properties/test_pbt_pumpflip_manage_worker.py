@@ -4,7 +4,7 @@
   · 1차당 불리 추가·유리 추가·점수 청산 행은 각각 최대 1개
   · 같은 시각에 다시 돌려도 DB 가 바뀌지 않는다(멱등)
   · 1차가 닫히면 추가 행은 열려 있지 않고, 1차 청산 뒤에 진입한 추가 행·청산된 점수 청산 행은 없다
-  · 닫힌 추가 행의 ROI = roi_pct(1차 청산가)
+  · 닫힌 추가 행의 ROI = roi_pct(1차 청산가) — 저장 자릿수 한 눈금(0.0001) 이내
 """
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from unittest import mock
 
-from hypothesis import given, settings, strategies as st
+import pytest
+from hypothesis import example, given, settings, strategies as st
 
 from app.services import pump_flip as PF
 from app.services import pump_flip_manage as G
@@ -76,6 +77,7 @@ def _snap(eng, Row):
        st.lists(st.floats(0.85, 1.15, allow_nan=False), min_size=4, max_size=40),
        st.lists(st.integers(1, 40), min_size=1, max_size=4),
        st.one_of(st.none(), st.integers(1, 40)))
+@example("SHORT", [1.144500716449262, 1.15, 1.15, 1.15, 1.15], [5], 5)   # 저장 -150.0012 · 재계산 -150.0013 (반올림 경계)
 def test_worker_state_invariants(side, rs, run_hours, close_h):
     state = {"now": T0, "rows": []}
     rows = [{"t": T0 - (240 - k) * H1, "o": 100.0, "h": 100.0, "l": 100.0, "c": 100.0, "qv": 10.0} for k in range(240)]
@@ -87,6 +89,10 @@ def test_worker_state_invariants(side, rs, run_hours, close_h):
     tp, sl = (Decimal("87.5"), Decimal("125")) if side == "SHORT" else (Decimal("130"), Decimal("85"))
     stack, eng, Row, A = _env(state)
     from sqlalchemy.orm import Session
+    # 추가와 청산이 한 번의 실행에서 일어나면 워커는 저장 전 진입가(소수 13자리)로, 이 시험은 DB 가 소수 10자리로
+    # 반올림한 진입가로 ROI 를 낸다. 차이는 1e-9 미만이지만 ROI 는 소수 4자리로 반올림돼 저장되므로 경계에 걸리면
+    # 딱 한 눈금 갈린다. 그래서 허용 오차 = ROI 컬럼 한 눈금(+ float 여유) — 두 눈금부터는 실패한다.
+    roi_tol = 10.0 ** -Row.__table__.c.roi_pct.type.scale + 1e-9
     with stack:
         with Session(eng) as db:
             db.add(Row(mode="shadow", symbol="XUSDT", side=side, signal_ts=T0 - 8 * H1, entry_ts=T0, entry_price=Decimal("100"),
@@ -117,7 +123,7 @@ def test_worker_state_invariants(side, rs, run_hours, close_h):
                 if b.status == "CLOSED":
                     for a in db.query(Row).filter(Row.mode.in_(("add4h", "pyr4h"))).all():
                         assert a.status == "CLOSED" and int(a.entry_ts) <= closed_ms
-                        assert float(a.roi_pct) == __import__("pytest").approx(
-                            PF.roi_pct(side, float(a.entry_price), float(b.exit_price), 2), abs=1e-6)
+                        assert float(a.roi_pct) == pytest.approx(
+                            PF.roi_pct(side, float(a.entry_price), float(b.exit_price), 2), abs=roi_tol)
                     for x in db.query(Row).filter(Row.mode == "cut4h").all():
                         assert x.closed_at.replace(tzinfo=timezone.utc).timestamp() * 1000 <= closed_ms
