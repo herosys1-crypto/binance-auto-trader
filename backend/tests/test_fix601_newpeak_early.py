@@ -232,7 +232,7 @@ def test_broken_redis_state_starts_over(early):
 
 
 def test_next_stage_follows_the_same_gap_rule(early):
-    early.put(**EARLY)
+    early.put(**EARLY, npl_gap_2="25", npl_no_stop="0")
     early.now = T0 + L.H1 + MIN
     early.run()
     early.close(-25.2, True)

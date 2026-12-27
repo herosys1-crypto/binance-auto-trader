@@ -21,7 +21,7 @@ from app.workers import newpeak_live_worker as LW
 
 T0 = 1_798_000_000_000 // L.H4 * L.H4
 MIN = 60_000
-ON = {"npl_mode": "on", "npl_loss_breaker_usdt": "5000", "npl_gap_2": "0", "npl_gap_3": "0", "npl_gap_4": "0"}     # 간격은 아래 Fix 600 시험이 따로 본다
+ON = {"npl_mode": "on", "npl_loss_breaker_usdt": "5000", "npl_gap_2": "0", "npl_gap_3": "0", "npl_gap_4": "0", "npl_no_stop": "0"}     # 간격은 아래 Fix 600 시험이 따로 본다
 
 
 @compiles(BigInteger, "sqlite")
@@ -176,7 +176,7 @@ def test_whole_ladder(env):
     assert (s["cycles"], s["wins"], s["pnl"], s["stages"][2]["ended"]) == (1, 1, 274.8, 1)
 
 
-GAP25 = {"npl_mode": "on", "npl_loss_breaker_usdt": "5000"}                         # 간격은 기본값(25%)
+GAP25 = {"npl_mode": "on", "npl_loss_breaker_usdt": "5000", "npl_gap_2": "25", "npl_gap_3": "25", "npl_gap_4": "25", "npl_no_stop": "0"}
 
 
 @pytest.mark.parametrize("close,n", [(124.9, 1), (125.0, 2), (131.0, 2)])
@@ -205,7 +205,7 @@ def test_gap_is_measured_from_the_stage_just_before(env):
 
 def test_gap_per_stage_setting_bad_value_and_manual_price(env):
     from app.api.v1 import newpeak_live as A
-    env.put(**GAP25, npl_gap_2="abc"); env.signal(); assert env.run()["ok"] is False and not env.started
+    env.put(**{**GAP25, "npl_gap_2": "abc"}); env.signal(); assert env.run()["ok"] is False and not env.started
     env.put(npl_gap_2="10"); env.run(); assert env.started == [1]
     peak_then_turn(env, T0 + L.H4, 120, 112); env.run(); env.run(); assert env.added == [300.0]
     with env.S() as db:                                                             # 사람이 직접 정한 진입가는 간격보다 우선

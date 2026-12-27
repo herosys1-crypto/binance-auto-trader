@@ -297,3 +297,17 @@ class LadderMachine(RuleBasedStateMachine):
 
 LadderMachine.TestCase.settings = settings(max_examples=int(os.environ.get("NPL_EXAMPLES", "60")), stateful_step_count=30, deadline=None, suppress_health_check=list(HealthCheck))
 TestLadderMoneyRules = LadderMachine.TestCase
+
+
+# ───── Fix 602 손절 없이 ─────
+@settings(max_examples=200, deadline=None)
+@given(st.floats(0.0001, 1e5), st.floats(0.01, 40), st.sampled_from([None, 3.0, 25.0, 60.0]), st.booleans(), st.sampled_from([5, 25, 90]))
+def test_n5_no_stop_ladder_is_never_force_stopped_at_any_price(avg, times, roi, glob, groi):
+    """N5 손절을 끈 사다리는 전역 손절이 켜져 있어도 어떤 가격에서도 강제손절 대상이 아니고, 다른 가족·켜진 포지션은 no_stop 이 아니다."""
+    from decimal import Decimal as D
+    from types import SimpleNamespace as NS
+    from app.services import risk_service as RS
+    on, thr = RS.resolve_force_sl(override_enabled=False, override_roi=roi, global_enabled=glob, global_roi=D(groi))
+    assert not RS.force_sl_should_trigger(side="SHORT", avg_entry=D(str(avg)), mark_price=D(str(avg)) * D(str(times)), leverage=D(1), enabled=on, threshold=thr)
+    assert N.no_stop(NS(entry_signal="npl", force_sl_enabled_override=False))
+    assert not any(N.no_stop(NS(entry_signal=s, force_sl_enabled_override=o)) for s, o in (("npl", True), ("npl", None), ("pumpflip", False), (None, False)))

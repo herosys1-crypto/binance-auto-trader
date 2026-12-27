@@ -5,6 +5,7 @@
 첫 신호 = 그림자(Fix 598)가 적는 1단계 행 그대로(기본) 또는 「1번 신호 전 고점」(Fix 601 · npl_first_early = 1 · services/newpeak_early.py). 단계 100→300→1,200→2,400 · 새 최고점에서만 = 사장님. 나머지 숫자 = Claude가 정함.
 포지션 하나 = 인스턴스 하나(1배 · 1단계). 들고 있는 동안의 다음 단계는 「포지션 확장」 주문으로 더하고, 청산된 뒤의 다음 단계는 새 인스턴스다.
 손절(합친 평단 +25%)·익절(전량)은 이미 실주문에서 도는 엔진(15초)이 한다. 다음 단계가 있어도 손절은 늘 살아 있다.
+Fix 602 (2026-12-28 사장님 「강제청산은 없이 마지막 4단계 2400까지 들어가면 내가 직접관리」): npl_no_stop = 1 이면 우리 시스템 손절 없음(익절만) — 거래소 강제청산은 막을 수 없다.
 주 계정만 — 서브 복제 없음(단계 추가·익절가 갱신이 복제되지 않는다).
 켜기(사장님만): npl_mode = on + npl_loss_breaker_usdt(누적 손실 한도). 둘 중 하나라도 없으면 주문 0.
 
@@ -22,8 +23,9 @@ FIX, SIGNAL, ORIGIN, STYPE, FAM = "Fix599", "npl", "auto_npl", "newpeak_ladder",
 S_MODE, S_LOSS, S_CAP, S_SL, S_WAIT = "npl_mode", "npl_loss_breaker_usdt", "npl_max_concurrent", "npl_sl_pct", "npl_wait_hours"
 S_USDT = ("npl_usdt_1", "npl_usdt_2", "npl_usdt_3", "npl_usdt_4")
 S_FIRST = "npl_first_early"                                # Fix 601
+S_NOSTOP = "npl_no_stop"                                   # Fix 602
 S_GAP = ("npl_gap_2", "npl_gap_3", "npl_gap_4")          # Fix 600
-STUDY = {0: (41, 20, 13, 26), 10: (56, 23, 11, 11), 20: (66, 22, 8, 4), 25: (70, 20, 7, 3), 30: (73, 19, 6, 2)}   # 간격별 「끝난 단계」 % (2024~2026-11)
+STUDY = {0: (41, 20, 13, 26), 10: (56, 23, 11, 11), 20: (66, 22, 8, 4), 25: (70, 20, 7, 3), 30: (73, 19, 6, 2), 50: (87, 12, 1, 0)}   # 간격별 「끝난 단계」 % (2024~2026-11 · 50 은 손절 없음)
 S_UP = ("npl_entry_up_1", "npl_entry_up_2", "npl_entry_up_3", "npl_entry_up_4")
 NOW_TOL = 1.0               # 「바로 진입」(0%)일 때 신호가보다 이만큼(%) 낮아도 들어간다
 OVER = 10.0                 # 진입가를 이만큼(%) 넘게 지나쳤으면 급등 중 — 돌아올 때까지 기다린다
@@ -37,12 +39,14 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     S_LOSS: ("0", "켠 뒤 누적 실현 손실 한도 USDT — 넘으면 새 진입을 모두 멈춤. 0 = 실주문 안 함", "사장님이 정함 — 아직 0"),
     S_CAP: ("1", "동시에 진행하는 종목 수 — 한 종목이 끝까지 가면 증거금 4,000 까지 쓴다", "Claude가 정함"),
     S_SL: ("25", "손절 — 합친 평균 진입가보다 이만큼(%) 오르면 전량 청산 (새 인스턴스부터)", "Claude가 정함 — 시험한 값"),
+    S_NOSTOP: ("1", "0 = 손절함 | 1 = 손절 없이 들고 가며 다음 단계를 더함(익절은 계속) — 지금 들고 있는 사다리에도 한 번 적용 · 평균 진입가의 약 2배에서 거래소가 강제청산 · 다시 0 으로 바꿔도 이미 연 포지션의 손절은 저절로 켜지지 않음",
+               "사장님 12/28 「강제청산은 없이 하고싶어」"),
     S_WAIT: ("24", "신호 뒤 진입가를 기다리는 시간 — 지나면 그 신호는 버리고 다음 새 최고점을 기다림", "Claude가 정함"),
     S_FIRST: ("0", "0 = 지금 방식(24시간 20% 급등 뒤 4시간봉 꺾임) | 1 = 1번 신호 전 고점(48시간 2배 등 1번 조건이 갖춰진 뒤 1시간봉 꺾임) — 과거 시험에서 수익은 나아지지 않았고 횟수·낙폭이 줄었음 · 켠 뒤의 새 신호부터",
               "사장님 12/27 「1번 신호 전 고점 방식 추가하고」"),
     **{S_USDT[k]: (f"{L.STAGES[k]:g}", f"{k + 1}단계 증거금 USDT (1배) — 새 신호부터", "사장님 12/27 「100 … 300 … 1200 … 2400」") for k in range(4)},
-    **{S_GAP[k]: ("25", f"{k + 2}단계 간격 — {k + 1}단계 진입가보다 이만큼(%) 이상 오른 새 최고점에서만 진입 — 새 신호부터",
-                 "사장님 12/27 「+20% 에서 +30% 이상이고 최고점일때」·「간격 설정 25%로 추가하고」") for k in range(3)},
+    **{S_GAP[k]: ("50", f"{k + 2}단계 간격 — {k + 1}단계 진입가보다 이만큼(%) 이상 오른 새 최고점에서만 진입 — 새 신호부터",
+                 "사장님 12/27 「+20% 에서 +30% 이상이고 최고점일때」·「간격 설정 25%로 추가하고」 → 12/28 「간격 50% … 이조건으로 하고 강제청산없이 수정해줘」") for k in range(3)},
     **{S_UP[k]: ("0", f"{k + 1}단계 진입가 — 신호가보다 이만큼(%) 더 오르면 진입 (0 = 신호 즉시) — 새 신호부터 · 이미 기다리는 진입가는 「사다리 실주문」 칸에서 고침",
                 "사장님 12/27 「진입가는 수정변경할수 있게」 · 기본 0 은 Claude가 정함") for k in range(4)},
 }
@@ -61,16 +65,17 @@ def params(db) -> dict:
     from app.services.system_settings_service import SystemSettingsService
     s = SystemSettingsService(db)
     get = lambda k: (lambda v: SETTINGS[k][0] if v is None or not str(v).strip() else str(v).strip())(s.get(k))      # noqa: E731
+    bare = s.get(S_NOSTOP)                                                  # 손절 스위치만은 빈칸을 기본값으로 보지 않는다 — 뜻을 모르면 주문 안 함
     p = {"mode": get(S_MODE).lower(), "loss": _num(get(S_LOSS), 1, 100_000, None), "cap": int(_num(get(S_CAP), 1, 10, 0)), "sl": _num(get(S_SL), 3, 60, None),
          "wait_h": _num(get(S_WAIT), 1, 240, None), "usdt": [_num(get(k), 5, USDT_MAX, None) for k in S_USDT], "up": [_num(get(k), 0, 100, None) for k in S_UP],
-         "early": {"0": False, "1": True}.get(get(S_FIRST)),
+         "early": {"0": False, "1": True}.get(get(S_FIRST)), "no_stop": {"0": False, "1": True}.get(SETTINGS[S_NOSTOP][0] if bare is None else str(bare).strip()),
          "gap": [0.0] + [_num(get(k), 0, 300, None) for k in S_GAP]}
     why = []
     if p["mode"] != "on":
         why.append("꺼짐")
     if p["loss"] is None:
         why.append("누적 손실 한도 없음")
-    if not p["cap"] or None in (p["early"], p["sl"], p["wait_h"], *p["usdt"], *p["up"], *p["gap"]):
+    if not p["cap"] or None in (p["early"], p["no_stop"], p["sl"], p["wait_h"], *p["usdt"], *p["up"], *p["gap"]):
         why.append("설정 값이 범위 밖")
     return {**p, "ok": not why, "why": " · ".join(why)}
 
@@ -120,6 +125,11 @@ def human_stop(si, go):
                 lock.__exit__(None, None, None)
             except Exception:                                               # noqa: BLE001 — 60초 뒤 저절로 풀린다
                 pass
+
+
+def no_stop(si) -> bool:
+    """손절을 끈 사다리 포지션인가 — 엔진의 마지막 손절(평단 −90%)도 걸지 않는다."""
+    return getattr(si, "entry_signal", None) == SIGNAL and getattr(si, "force_sl_enabled_override", None) is False
 
 
 def trigger_for(signal_price: float, up_pct: float) -> float:

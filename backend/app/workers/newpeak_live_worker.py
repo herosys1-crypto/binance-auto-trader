@@ -6,6 +6,7 @@
   M2 새 돈은 매번 다시 본다 — 켜짐·누적 손실 한도·Kill-Switch·IP 차단·코인 종목·같은 종목 보유.
   M3 꺼도 이미 연 포지션의 손절·익절은 엔진이 계속한다. 이 워커는 결과만 적는다.
      결과를 모르는 추가가 있으면 다음 단계도 멈춘다 — 늦게라도 체결이 보이면 풀리고, 그대로 청산되면 순환을 끝낸다.
+  M5 「손절 없이」(npl_no_stop, Fix 602)면 우리 시스템은 손실로 닫지 않는다. 익절·사람의 종료는 그대로. 거래소가 강제청산하면 순환 끝.
   M4 손절(강제손절 기록이 있음)로 끝난 포지션만 다음 단계로 이어진다. 사람이 닫았거나 이겼으면 순환 끝.
 """
 from __future__ import annotations
@@ -228,6 +229,36 @@ def _stop_unlabelled(cx: Ctx, row) -> None:
             PL._stop_untagged(cx.db, si)
 
 
+def _stop_text(si, avg: float) -> str:
+    if si is None:
+        return "손절 확인 필요"
+    return "손절 없음" if N.no_stop(si) else f"손절 {avg * (1 + float(si.force_sl_roi_override) / 100):.6g}" if si.force_sl_roi_override is not None else "손절 = 화면에서 정한 값"
+
+
+def _hand_over(cx: Ctx, row, si) -> None:
+    """마지막 단계까지 들어갔다 — 이제 사장님이 관리한다."""
+    if row.stage == 4 and N.no_stop(si):
+        liq = float(si.liquidation_price or 0)
+        cx.lines.append(f"🙋 {row.symbol} #{si.id} 4단계까지 들어갔습니다 — 더 들어갈 돈도 손절도 없습니다. 이제부터 직접 관리해 주세요(익절은 계속 작동)."
+                        + (f" 거래소 강제청산가 {liq:.6g}" if liq > 0 else ""))
+
+
+def _drop_stop(cx: Ctx, rows: list) -> None:
+    """「손절 없이」를 켜면 들고 있는 사다리에도 한 번 적용한다. 그 뒤 사람이 그 포지션만 손절을 다시 켜면 되돌리지 않는다."""
+    from sqlalchemy import update
+    from app.models.strategy_instance import StrategyInstance as SI
+    si = _instance(cx, _open_rows(rows)[0].instance_id)
+    if cx.p["no_stop"] is not True or si is None or (si.entry_signal_meta or {}).get("no_stop"):
+        return
+    iid, meta = si.id, {**(si.entry_signal_meta or {}), "no_stop": True}
+    n = cx.db.execute(update(SI).where(SI.id == iid, SI.status == "STAGE1_OPEN").values(force_sl_enabled_override=False, force_sl_roi_override=None, entry_signal_meta=meta)
+                      .execution_options(synchronize_session=False)).rowcount
+    cx.db.commit()
+    if n:
+        cx.db.refresh(si)
+        cx.lines.append(f"🛑 {si.symbol} #{iid} 손절을 껐습니다 — 이제 손실이 커져도 우리 시스템은 닫지 않습니다(익절은 계속).")
+
+
 def _set_exits(cx: Ctx, rows: list, si, notional: float) -> None:
     si.tp1_pct_override = _D(round(N.tp_pct(_realized(rows), notional), 4))
 
@@ -264,13 +295,14 @@ def _settle(cx: Ctx, rows: list, row) -> None:
         _set_exits(cx, rows, si, float(pos[0] * pos[1]))
         row.ref = max(_D(row.ref), _D(row.entry_price))
         cx.stat["opened"] += 1
-        cx.lines.append(f"🔴 {row.symbol} SHORT {row.stage}단계 {float(row.usdt):,.0f} USDT 추가 → #{si.id} 평단 {float(pos[1]):.6g} · 손절 {float(pos[1]) * (1 + float(si.force_sl_roi_override) / 100):.6g} · 익절 {float(pos[1]) * (1 - float(si.tp1_pct_override) / 100):.6g}")
+        cx.lines.append(f"🔴 {row.symbol} SHORT {row.stage}단계 {float(row.usdt):,.0f} USDT 추가 → #{si.id} 평단 {float(pos[1]):.6g} · {_stop_text(si, float(pos[1]))} · 익절 {float(pos[1]) * (1 - float(si.tp1_pct_override) / 100):.6g}")
+        _hand_over(cx, row, si)
         cx.db.commit()
     elif cx.now - int(row.sent_at or 0) >= SETTLE_MS:
         if row.status == "UNKNOWN":
             return
         row.status = "UNKNOWN"
-        cx.lines.append(f"🚨 {row.symbol} {row.stage}단계 추가 주문 결과를 모릅니다 — 다시 넣지 않습니다. 바이낸스에서 #{si.id} 수량을 확인해 주세요(손절은 계속 작동).")
+        cx.lines.append(f"🚨 {row.symbol} {row.stage}단계 추가 주문 결과를 모릅니다 — 다시 넣지 않습니다. 바이낸스에서 #{si.id} 수량을 확인해 주세요({_stop_text(si, float(si.avg_entry_price or 0))}).")
         cx.db.commit()
 
 
@@ -297,8 +329,9 @@ def _create(cx: Ctx, rows: list, row, px: float) -> tuple[str, str]:
         db.rollback()
         return "refused", (str(e) if isinstance(e, ValueError) else type(e).__name__).split("\n")[0][:160]
     iid = si.id
-    if not PL._tag(db, si, {"force_sl_enabled_override": True, "force_sl_roi_override": _D(cx.p["sl"]), "tp1_pct_override": _D(round(tp, 4)), "entry_signal": N.SIGNAL,
-                            "entry_signal_meta": {"fix": N.FIX, "fam": N.FAM, "side": "SHORT", "sig_t": int(row.signal_ts), "stage": row.stage, "sent_at": int(row.sent_at)}}):
+    bare = cx.p["no_stop"] is True
+    if not PL._tag(db, si, {"force_sl_enabled_override": not bare, "force_sl_roi_override": None if bare else _D(cx.p["sl"]), "tp1_pct_override": _D(round(tp, 4)), "entry_signal": N.SIGNAL,
+                            "entry_signal_meta": {"fix": N.FIX, "fam": N.FAM, "side": "SHORT", "sig_t": int(row.signal_ts), "stage": row.stage, "sent_at": int(row.sent_at), **({"no_stop": True} if bare else {})}}):
         PL._stop_untagged(db, si)
         return "refused", "표식 저장 실패 — 주문 전에 멈춤"
     row.instance_id = iid
@@ -332,9 +365,11 @@ def _order_new(cx: Ctx, rows: list, row, px: float) -> None:
     row.status, row.entry_ts, row.entry_price, row.ref, row.note = "OPEN", cx.now, _D(px), max(_D(row.ref), _D(px)), None
     db.commit()
     cx.stat["opened"] += 1
-    sl, tp = px * (1 + cx.p["sl"] / 100), px * (1 - N.tp_pct(_realized(rows), float(row.usdt)) / 100)
-    cx.lines.append(f"🔴 {row.symbol} SHORT {row.stage}단계 {float(row.usdt):,.0f} USDT 진입 #{row.instance_id} {px:.6g} · 손절 {sl:.6g} · 익절 {tp:.6g}"
+    si, tp = _instance(cx, row.instance_id), px * (1 - N.tp_pct(_realized(rows), float(row.usdt)) / 100)
+    cx.lines.append(f"🔴 {row.symbol} SHORT {row.stage}단계 {float(row.usdt):,.0f} USDT 진입 #{row.instance_id} {px:.6g} · {_stop_text(si, px)} · 익절 {tp:.6g}"
                     + ("" if res == "started" else f"\n   🚨 주문 결과 확인 필요: {why[:120]}"))
+    if res == "started":
+        _hand_over(cx, row, si)
 
 
 def _order_add(cx: Ctx, rows: list, row, px: float, iid: int) -> None:
@@ -523,6 +558,8 @@ def _one(cx: Ctx, rows: list) -> None:
         return
     holding = _sync_closed(cx, rows)
     cx.db.commit()
+    if holding:
+        _drop_stop(cx, rows)
     if rows[-1].over:
         return
     wait = next((r for r in rows if r.status == "WAIT"), None)

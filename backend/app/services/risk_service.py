@@ -465,6 +465,10 @@ class RiskService:
         #   사람이 「증거금 추가」를 한 전략은 추가분만큼 손절%가 넓어지고, 거래소 청산가 앞 버퍼에서 닫는다.
         #   기록된 추가가 없거나 스냅샷이 이상하면 _fol.applied=False = 옛 판정 그대로 (sl_margin_follow.py).
         #   옛 손절선을 넘었을 때만 계산한다 (I1: 새 판정이 손절 ⇒ 옛 판정도 손절 → 그 전엔 볼 필요가 없다).
+        if unrealized_roi <= -sl_pct:
+            from app.services.newpeak_live import no_stop
+            if no_stop(strategy):
+                return False   # Fix 602: 「손절 없이」로 연 새 최고점 사다리만 — 사장님이 직접 관리
         if unrealized_roi <= -sl_pct and self._margin_added_hold(strategy, "SL", unrealized_roi):
             return False   # Fix 492: 증거금 추가 인스턴스 = 우리 시스템은 청산하지 않음(바이낸스 강제청산까지)
         if unrealized_roi <= -sl_pct:
