@@ -72,7 +72,7 @@ def test_needs_confirm_shadow(settings):  # noqa: F811
 def test_wiring():
     from app.services import auto_control as AC, auto_family_registry as R, risk_service as RS, tp_sl_orchestrator as T
     assert R.family_for(strategy_type="pump_flipg1", template_name="PUMPFLIP_X", entry_origin="auto_pumpflip").key == "pumpflip"
-    assert not {f.stype for f in L.LIVE_FAMS.values()} & set(T.FULL_TP_STYPES) and {"pump_flipg1", "pump_flipi4"} == set(T.FULL_TP_STYPES) and {L.FAM_4H.signal, L.FAM_I4.signal} == set(RS.LIQ_GUARD_SIGNALS)
+    assert not {f.stype for f in L.LIVE_FAMS.values()} & set(T.FULL_TP_STYPES) and {"pump_flipg1", "pump_flipi4", "newpeak_ladder"} == set(T.FULL_TP_STYPES) and {L.FAM_4H.signal, L.FAM_I4.signal} == set(RS.LIQ_GUARD_SIGNALS)
     p = {x.fam: x for x in AC.panels()}
     assert "2배" in p["pumpflip"].label and "2배" in p["pumpflipi4"].label and {"pumpflip_extend_part_pct", "pumpflip_extend_roi", "pumpflip_extend_max_roi"} <= {c.key for c in p["pumpflip"].ctls}
     assert not {"pumpflip_tp1_roi", "pumpflip_trailing_retrace_pct"} & {c.key for c in p["pumpflip"].ctls}

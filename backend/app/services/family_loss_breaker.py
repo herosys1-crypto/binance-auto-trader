@@ -36,7 +36,7 @@ DEFAULT_USDT = 30.0
 # 🎯 Fix 544 (2026-12-14 사장님 승인 「누적 손실이 두 번 질 금액에 닿으면 새 진입 중단」): 이 가족들은 최근 N일이 아니라
 #   **켠 뒤(마지막으로 푼 뒤)부터 전부** 더한다 — 한 달에 한 번꼴로 크게 지는 전략이라 7일 창으로는 두 번째 손실이 첫 번째와 이어지지 않는다.
 #   값 = 그 가족의 entry_origin (조회를 그 가족 행으로 좁힌다). 조회 실패는 막는다(fail-closed) · 공용 차단기 끔(S_ENABLED=0)도 따르지 않는다.
-CUMULATIVE: dict[str, str] = {"pumpflipi4": "auto_pumpflipi4"}
+CUMULATIVE: dict[str, str] = {"pumpflipi4": "auto_pumpflipi4", "npl": "auto_npl"}
 CUM_DAYS = 36500                                             # 사실상 처음부터
 FORCE_OFF: bool | None = None            # 테스트 전용 (tests/conftest.py 가 True — DB 조회 금지)
 

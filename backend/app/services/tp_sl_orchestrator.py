@@ -15,7 +15,7 @@ MIN_CLOSE_NOTIONAL = Decimal("5")
 # → 모든 자동 TP 평가 실패 → 사장님 자본 보호 critical 영향!
 # 즉시 fix: 표준 logging 패턴 적용.
 logger = logging.getLogger(__name__)
-FULL_TP_STYPES = frozenset({"pump_flipi4", "pump_flipg1"})   # 🎯 Fix 544: TP1 에서 전량 익절하도록 설계한 유형(strategy_type) — v127 안전망 예외 · Fix 548 부터는 그 전에 열린 1배 인스턴스만
+FULL_TP_STYPES = frozenset({"pump_flipi4", "pump_flipg1", "newpeak_ladder"})   # 🎯 Fix 544: TP1 에서 전량 익절하도록 설계한 유형(strategy_type) — v127 안전망 예외 · Fix 548 부터는 그 전에 열린 1배 인스턴스만
 from app.core.risk_constants import (
     CRISIS_QTY_RATIO_DEFAULT as _CRISIS_QTY_RATIO_DEFAULT,
     CRISIS_RATIO_KEYS as _CRISIS_RATIO_KEYS,

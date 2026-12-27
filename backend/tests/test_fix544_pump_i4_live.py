@@ -82,7 +82,7 @@ def test_wiring():
     assert R.family_for(strategy_type="pump_flipi4", template_name="PUMPFLIPI4_X", entry_origin="auto_pumpflipi4").key == "pumpflipi4"
     assert R.family_for(strategy_type="pump_flip", template_name="PUMPFLIP_X", entry_origin="auto_pumpflip").key == "pumpflip"
     assert R.FAMILY_DAILY_DEFAULT["pumpflipi4"] == 3 and G.FAMILY_DEFAULT["pumpflipi4"] == "off" and F.origin in S.WATCH_ORIGINS
-    assert FB.usdt_key_for(F.key) == F.s_loss and FB.CUMULATIVE == {F.key: F.origin}
+    assert FB.usdt_key_for(F.key) == F.s_loss and FB.CUMULATIVE == {F.key: F.origin, "npl": "auto_npl"}
     p = [x for x in AC.panels() if x.fam == "pumpflipi4"][0]
     keys = [c.key for c in p.ctls] + [p.gate.key]
     assert len(keys) == len(set(keys)) and {F.s_mode, F.s_margin, F.s_maxc, F.s_loss, F.s_extend} <= set(keys)

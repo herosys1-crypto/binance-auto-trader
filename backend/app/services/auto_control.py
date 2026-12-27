@@ -354,6 +354,20 @@ def _external_panels() -> list[Panel]:
         out.append(Panel(fam="pumpflip", label="급등 정점 4시간 1번 · 2배 · 신호 뒤 ±7% 에서 진입 (Fix 498·548·573)", group=G_EXTERNAL, gate=gate,
                          ctls=ctls, job="pump_flip", every="15분 · 가격 대기 1분",
                          note="숏 신호 뒤 실제 가격이 7% 더 오르면 SHORT · 롱 신호 뒤 7% 더 내리면 LONG(72시간 안 · 레버리지와 무관한 코인 가격). 지표 확인 갈래 = 신호 뒤 120시간 안에 1시간·4시간봉 RSI·MACD·OBV·CCI 가 처음 모두 약세가 되면 SHORT 2배 · 손실 58% 에서 포지션 확장 한 번 · 손절 = 합친 증거금의 60% · 익절 = ROI 25% 부터 25%씩 · 3번과 함께 켜도 같은 신호는 한 번만 산다"))
+    # 🪜 Fix 599 새 최고점 사다리 SHORT — 누적 손실 한도(npl_loss_breaker_usdt)는 관제실이 자동으로 붙인다
+    NS = _mod_settings("app.services.newpeak_live")
+    gate = _ctl_from(NS, "npl_mode", "모드", "mode3", ref="services/newpeak_live.py (params)")
+    if gate is not None:
+        ref = "services/newpeak_live.py (params)"
+        ctls = [_ctl_from(NS, "npl_max_concurrent", "동시에 진행하는 종목 수", "int", lo=1, hi=10, ref=ref)]
+        ctls += [_ctl_from(NS, f"npl_usdt_{k}", f"{k}단계 증거금 USDT (1배)", "num", lo=5, hi=5000, ref=ref) for k in range(1, 5)]
+        ctls += [_ctl_from(NS, f"npl_entry_up_{k}", f"{k}단계 진입가 — 신호가보다 몇 % 위 (0 = 바로)", "num", lo=0, hi=100, ref=ref) for k in range(1, 5)]
+        ctls += [_ctl_from(NS, "npl_sl_pct", "손절 — 합친 평균 진입가에서 가격 %", "num", lo=3, hi=60, ref=ref),
+                 _ctl_from(NS, "npl_wait_hours", "진입가를 기다리는 시간", "num", lo=1, hi=240, ref=ref)]
+        out.append(Panel(fam="npl", label="새 최고점 사다리 SHORT 100→300→1,200→2,400 · 1배 (Fix 599)", group=G_EXTERNAL, gate=gate,
+                         ctls=tuple(x for x in ctls if x is not None), job="newpeak_live", every="1분",
+                         note="첫 신호 = 24시간 20% 이상 급등해 7일 최고점을 찍고 꺾인 4시간봉 · 다음 단계 = 새 최고점이 나온 뒤 꺾일 때만(앞 단계가 손절됐어도) · 손실 차단 기준 = 켠 뒤 누적 · "
+                              "서브계정 복제 없음 · 기다리는 진입가 고치기와 단계별 성적 = 아래 「사다리 실주문」 칸"))
     # 🧪 Fix 526 급등 정점 4H 완화(4hx) — 그림자 감시와 같은 모드 칸 · 실주문은 자기 증거금·손실 한도(관제실 자동 칸)를 넣어야 나간다
     gate = _ctl_from(S, "pumpflip4hx_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_4HX · live_params)")
     if gate is not None:
@@ -511,6 +525,7 @@ def panels() -> list[Panel]:
 #   📐 Fix 548: 지금 두 줄은 2배·확장 방식이라 90% 아래(88.9·87.0)지만 사장님이 실주문으로 직접 정했다 → 계속 보인다.
 #   기준 = 승률 90% 초과 **이면서 합계 플러스**. 근거가 새로 생기면 한 줄 더한다 (줄 식별자 = line_id).
 WIN_OVER_90: dict[str, str] = {
+    "npl": "사장님 12/27 실주문 지정 · 전체 순환 7,868번 평균 +12.8 USDT(0 과 구별 안 됨 — 실주문 실적 아님)",
     "pumpflip": "사장님 12/14 실주문 지정 · 24개월 재생(2배·확장) 117건 88.9% +14,916 (증거금 1,000+500 · 실주문 실적 아님)",
     "pumpflipi4": "사장님 12/14 실주문 지정 · 24개월 재생(2배·확장) 100건 87.0% +10,304 (증거금 1,000+500 · 실주문 실적 아님)",
 }
@@ -525,7 +540,7 @@ WIN_OVER_90: dict[str, str] = {
 # ══════════════════════════════════════════════════════════════════════
 LINE_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
     # 🧪 Fix 505 (2026-12-02 사장님 「새 전략은 맨 위 묶음으로」 · 「못찾겠어」): 지금 운영하는 새 전략을 맨 위에
-    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx", "pumpflipi4")),
+    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx", "pumpflipi4", "npl")),
     ("① 사장님 핵심", ("top_short", "bottom_long", "surge_ladder")),
     ("② 볼밴 계열", ("pump_split", "bb_swing", "bb_mid_line", "bb_break")),
     ("③ 재진입 · 추가", ("bb_reentry", "success_reentry", "managed_reentry", "ladder_restart_enabled",

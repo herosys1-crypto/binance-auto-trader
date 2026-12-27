@@ -166,6 +166,8 @@ def is_legacy_manual(parent: Any) -> bool:
 def eligible_parent(db: Any, parent: Any, origin: str, *, manual_opt_in: bool = False) -> bool:
     if parent is None or is_copy(parent) or origin == COPY_ORIGIN:
         return False
+    if str(getattr(parent, "entry_origin", None) or "") == "auto_npl":   # 🪜 Fix 599 사다리는 단계 추가·익절가 갱신이 복제되지 않는다 → 주 계정만
+        return False
     from app.services import auto_trading_halt as _h
     if _h.is_manual_action(origin) or _h.is_manual_strategy(parent):   # 사람이 누른 진입·사람이 만든 전략은 복제 안 함
         # Fix 572: 단, 기존 방식 전략을 사람이 시작하면서 체크한 경우만(True 그 자체 — 1·"true" 는 아님)

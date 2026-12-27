@@ -193,6 +193,7 @@ def test_남의_전략에_단계를_얹는_워커는_가드를_써야_한다():
         "surge_peak_ladder_worker.py",    # 급등 사다리 = 자기 전략
         "stage_trigger_worker.py",        # 계획된 단계 진행 = 각 전략의 자기 계획대로
         "ladder_restart_worker.py",       # 자기 사다리 재시작
+        "newpeak_live_worker.py",         # Fix 599 새 최고점 사다리 = 자기가 만든 인스턴스만 (표의 instance_id)
     }
     offenders = []
     for p in sorted(root.glob("*.py")):

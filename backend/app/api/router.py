@@ -31,6 +31,7 @@ from app.api.v1.multi_timeframe_scan import router as multi_timeframe_scan_route
 from app.api.v1.realtime_monitor import router as realtime_monitor_router  # 🎯 v200 실시간 모니터링!
 from app.api.v1.orchestra_status import router as orchestra_status_router  # 🎼 v206 P3 오케스트라!
 from app.api.v1.terminal import router as terminal_router  # 🖥 선물거래 터미널 (터미널 화면 전용 집계)
+from app.api.v1.newpeak_live import router as newpeak_live_router  # 🪜 Fix 599
 from app.api.v1.auto_control import router as auto_control_router  # 🎛 Fix 374 자동매매 관제실
 
 api_router = APIRouter(prefix="/api/v1")
@@ -49,6 +50,7 @@ api_router.include_router(ema_pullback_router)  # 🗓 Fix 424
 api_router.include_router(ichikijun_lab_router)  # 🗾 Fix 465
 api_router.include_router(strategy_council_router)  # 🧑‍⚖️ Fix 430
 api_router.include_router(pump_flip_router)  # 🧪 Fix 500
+api_router.include_router(newpeak_live_router)  # 🪜 Fix 599
 api_router.include_router(bdiv_router)  # 🔻 Fix 586
 api_router.include_router(strategy_activity_router)  # 📨 Fix 517
 api_router.include_router(strategy_suggestions_router)  # 🌟 v132 전략 제안!

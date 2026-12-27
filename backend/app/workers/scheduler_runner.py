@@ -1289,6 +1289,13 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="7,22,37,52"),
         id="newpeak_ladder", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🪜 Fix 599 (2026-12-27 사장님 「바로 실전 자동매매를 통해서 검증하고 수정할수 있게」): 새 최고점 사다리 실주문 — 1분마다.
+    #   끄기 = npl_mode shadow (새 진입만 멈춤 · 연 포지션의 손절·익절은 엔진이 계속). 기본 꺼짐.
+    def _newpeak_live():
+        from app.workers.newpeak_live_worker import run_newpeak_live_once
+        run_newpeak_live_once()
+    scheduler.add_job(guarded_job("newpeak_live", 50, _newpeak_live), trigger=IntervalTrigger(seconds=60), id="newpeak_live",
+                      replace_existing=True, max_instances=1, coalesce=True)
     # 🔔 Fix 519 (2026-12-07 사장님 「인스턴스에 추가 계산기 넣고 텔레그램 알림도 만들어줘」): 보유 포지션 상황 변화 알림.
     #   :03 :18 :33 :48 (1H 마감 3분 뒤). 끄기 = posrisk_alert_mode = off. 주문 없음.
     def _posrisk_alert():

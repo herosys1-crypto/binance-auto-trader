@@ -768,6 +768,18 @@ def stop_strategy(
     if not strategy or strategy.user_id != user_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="⚠️ 전략을 찾을 수 없거나 본인 소유가 아닙니다.")
 
+    from app.services import newpeak_live as NPL
+    if strategy.entry_origin == NPL.ORIGIN:   # 🪜 Fix 599: 추가 주문이 나가는 중이면 끝난 뒤 늘어난 수량까지 닫는다(이 가족만)
+        def _go() -> StrategyActionResponse:
+            db.refresh(strategy)
+            return _stop_strategy(strategy, payload, db, full=True)
+        return NPL.human_stop(strategy, _go)
+    return _stop_strategy(strategy, payload, db)
+
+
+def _stop_strategy(strategy, payload: StrategyStopRequest, db: Session, *, full: bool = False) -> StrategyActionResponse:
+    """full=True → 기록된 수량 대신 거래소 수량 전부를 닫는다."""
+    from app.services import newpeak_live as NPL
     # Terminal status guard (2026-05-04 fix):
     # COMPLETED / STOPPED / REENTRY_READY 등 이미 종료된 strategy 에 stop 누르면
     # 무조건 STOPPING 으로 덮어쓰던 버그 → 좀비 발생 (#90 사례).
@@ -801,7 +813,9 @@ def stop_strategy(
         elif payload.mode in {"close_position_market", "emergency_stop"}:
             execution_service.client.cancel_all_orders(symbol=strategy.symbol)
             qty = Decimal(str(strategy.current_position_qty or 0)).copy_abs()
-            if qty > 0:
+            if full:
+                qty = NPL.close_qty(execution_service.client, strategy, qty)
+            if qty > 0 or full:
                 try:
                     execution_service.emergency_close_position(strategy.id, quantity=qty, purpose="human")   # Fix 492b: 사장님 긴급 종료
                 except ValueError as ve:
@@ -823,7 +837,8 @@ def stop_strategy(
                     return StrategyActionResponse(
                         strategy_id=strategy.id,
                         status=strategy.status,
-                        message="이미 다른 청산 요청이 처리 중입니다. 5초 후 상태를 다시 확인하세요.",
+                        message="⚠️ 아직 닫히지 않았습니다 — 다른 주문을 처리하는 중입니다. 1분 뒤 종료를 다시 눌러 주세요." if full
+                        else "이미 다른 청산 요청이 처리 중입니다. 5초 후 상태를 다시 확인하세요.",
                     )
             strategy.status = "STOPPING"
             db.commit()

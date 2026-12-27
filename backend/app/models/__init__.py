@@ -20,4 +20,5 @@ from app.models.chart_learning_day import ChartLearningDay  # 📚 Fix 353 차�
 from app.models.paper_trade import PaperTrade  # 🧪 Fix 361 가상 매매 학습
 from app.models.ichikijun_lab_trade import IchikijunLabTrade  # 🗾 Fix 465 일목 기준선 변형 실험실
 from app.models.managed_symbol import ManagedSymbol  # 🧭 Fix 365 심볼 관리 재진입
+from app.models.newpeak_live_stage import NewpeakLiveStage  # Fix 599 새 최고점 사다리 실주문 단계
 from app.models.pump_flip_trade import PumpFlipTrade  # D-148 급등 정점 SHORT·돌파 LONG 가상
