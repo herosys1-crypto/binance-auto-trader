@@ -11,7 +11,7 @@ import statistics
 import pytest
 
 hyp = pytest.importorskip("hypothesis")
-from hypothesis import assume, given, settings  # noqa: E402
+from hypothesis import assume, example, given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 
 from app.services import bdiv as D  # noqa: E402
@@ -108,6 +108,9 @@ def valid_sps(draw):
 
 @settings(max_examples=400, deadline=None)
 @given(paths(), valid_sps())
+@example(([{"t": 10 * M15, "o": 99.5, "h": 99.5, "l": 99.5, "c": 99.5, "v": 1.0},      # 반올림 전 0.015 — 반 센트 경계(코드 0.02 · 기대식 0.01)
+           {"t": 11 * M15, "o": 99.5, "h": 99.5, "l": 95.0, "c": 95.0, "v": 1.0}], 99.5),
+         S.SP(m1=1.0, m2=1.0, lev=1, add_pct=1.0, tp_pct=1.5, sl_pct=2.0, hold_bars=1, cost=0.0))
 def test_s3_pnl_bounds(pe, sp):
     """설정이 허용하는 어떤 조합에서도: 손실 ≤ 총 증거금 · 익절 손익 = 포지션 × (익절% − 비용) · 2단계는 청산 자리 아래에서만."""
     bars, e = pe
@@ -119,7 +122,8 @@ def test_s3_pnl_bounds(pe, sp):
     if c["stage2"]:
         assert c["legs"][1][1] < c["e"] * (1 + 0.97 / sp.lev)
     if c["why"] == "익절":
-        assert _close(c["pnl"], round(notional * (sp.tp_pct / 100 - sp.cost), 2))
+        # 두 식의 부동소수 차이가 반 센트 경계에서 반올림을 가를 수 있어 한 칸(0.01)까지 같다고 본다
+        assert abs(c["pnl"] - round(notional * (sp.tp_pct / 100 - sp.cost), 2)) <= 0.01 + 1e-6
     if c["why"] == "손절":
         assert c["pnl"] < 0
     assert c["pnl"] >= -c["margin"] - 1e-6
