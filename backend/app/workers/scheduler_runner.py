@@ -1279,6 +1279,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="13,28,43,58"),
         id="breakout_trail", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 598 (2026-12-27 사장님 「응, SHORT 사다리 그림자로 개발하고 시험해줘」): 새 최고점 사다리 SHORT 100·300·1200·2400 그림자 — 주문 없음.
+    #   :07 :22 :37 :52. 끄기 = newpeak_ladder_mode = off.
+    def _newpeak_ladder():
+        from app.workers.newpeak_ladder_worker import run_newpeak_ladder_once
+        run_newpeak_ladder_once()
+    scheduler.add_job(
+        guarded_job("newpeak_ladder", 600, _newpeak_ladder),
+        trigger=CronTrigger(minute="7,22,37,52"),
+        id="newpeak_ladder", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🔔 Fix 519 (2026-12-07 사장님 「인스턴스에 추가 계산기 넣고 텔레그램 알림도 만들어줘」): 보유 포지션 상황 변화 알림.
     #   :03 :18 :33 :48 (1H 마감 3분 뒤). 끄기 = posrisk_alert_mode = off. 주문 없음.
     def _posrisk_alert():

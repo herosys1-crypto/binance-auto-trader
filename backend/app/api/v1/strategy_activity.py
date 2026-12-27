@@ -35,6 +35,7 @@ SHADOW_MODES = {
     "shadow": "급등 정점 4H", "shadow4x": "급등 정점 4H 완화", "shadow1h": "급등 정점 1H", "shadow1d": "급등 정점 일봉",
     "prepump": "급등 초입 LONG",
     "brk20": "일봉 돌파·추적손절 20일", "brk55": "일봉 돌파·추적손절 55일",      # Fix 596 · 익절선 없음(tp 0 → 화면 「없음」)
+    **{f"npk{k}": f"새 최고점 사다리 {k}단계 ({n:,} USDT)" for k, n in ((3, 1200), (4, 2400))},      # Fix 598 · 1·2단계는 백 개가 넘을 수 있어 화면에 안 올린다
     # Fix 543 확인 진입 (「바로」 비교용 00 갈래는 1차 줄과 겹쳐 화면에 안 올린다)
     "cfm4h03": "급등 정점 4H · 3% 확인", "cfm4h10": "급등 정점 4H · 10% 확인",
     "cfm4x03": "급등 정점 4H 완화 · 3% 확인", "cfm4x10": "급등 정점 4H 완화 · 10% 확인",
@@ -55,6 +56,7 @@ NOTE_KEYS = {
     "shadow": ("급등 정점 SHORT", "급등 정점 포지션 관리"), "shadow4x": ("급등 정점 4hx", "급등 정점 포지션 관리"),
     "shadow1h": ("급등 정점 1h",), "shadow1d": ("급등 정점 1d",), "prepump": ("급등 초입",),
     "brk20": ("일봉 돌파",), "brk55": ("일봉 돌파",),
+    **{f"npk{k}": ("새 최고점 사다리",) for k in (3, 4)},
     **{m: ("급등 정점 확인 진입",) for m in ("cfm4h03", "cfm4h10", "cfm4x03", "cfm4x10", "cfm4hi4", "cfm4xi4", "cfm4hs6", "cfm4xs6", "cfm4hn1", "cfm4xn1", "cfm4hg1", "cfm4xg1",
                                              "cfm4hg2", "cfm4xg2", "cfm4hg3", "cfm4xg3", "cfm4hh2", "cfm4xh2", "cfm4hh3", "cfm4xh3")},
     **{f"{m}{n}": ("급등 정점 손절 뒤 재진입",) for m in ("rt4hg", "rt4h0", "rt4xg", "rt4x0") for n in (1, 2, 3)},
