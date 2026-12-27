@@ -431,17 +431,35 @@ def open_live(db, symbol: str, ev: dict, p: dict, *, svc_factory: Callable[[Any]
         from app.services.strategy_service import StrategyService
         svc_factory = StrategyService
     from app.models.strategy_template import StrategyTemplate
-    try:
+    from app.services import copy_solo as SOLO
+    from app.services.strategy_service import MarginShortError
+
+    def create(**extra):
         tpl = StrategyTemplate(**template_kwargs(symbol, nums["side"], p["margin"], now, fam))
         db.add(tpl)
         db.flush()
+        return svc_factory(db).create_strategy_instance(
+            user_id=1, exchange_account_id=acc_id, strategy_template_id=tpl.id, symbol=symbol, side=nums["side"],
+            start_price=Decimal(str(ev["price"])), leverage_override=fam.leverage, entry_origin=fam.origin, **extra)
+    try:
         acc_id = _mainnet_account_id(db)
         if acc_id is None:
             db.rollback()
             return False, "실계정 없음"
-        si = svc_factory(db).create_strategy_instance(
-            user_id=1, exchange_account_id=acc_id, strategy_template_id=tpl.id, symbol=symbol, side=nums["side"],
-            start_price=Decimal(str(ev["price"])), leverage_override=fam.leverage, entry_origin=fam.origin)
+        try:
+            si = create()
+        except MarginShortError:
+            # 👥 Fix 597 (2026-12-27 DIAUSDT): 가용 잔액이 증거금의 절반도 안 되면 생성에서 먼저 거절돼 서브만 진입(Fix 594)까지 못 갔다.
+            #   그 기능이 켜진 1번만 잔액 검사 없이 부모 행을 만든다. 주 계정 주문은 아예 시도하지 않고(아래 no_main) 「증거금 부족으로 멈춤」으로 닫아 spawn_solo 로 잇는다.
+            if fam.key != SOLO.FAM_KEY or not SOLO.mode_on(db):
+                raise
+            db.rollback()
+            si = create(margin_checked_at_entry=True)
+
+            def no_main(_db, _acc):
+                from app.services.execution_service import PreflightCheckFailed
+                raise PreflightCheckFailed("전략 생성 때 주 계정 가용 잔액 부족 — 주 계정 주문은 시도하지 않음")
+            exec_factory = no_main
     except ValueError as e:
         db.rollback()
         from app.services.auto_family_registry import is_limit_error

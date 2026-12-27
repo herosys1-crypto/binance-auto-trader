@@ -39,6 +39,10 @@ def legacy_manual_family(trigger_mode, capital_management_mode, entry_origin, st
     return legacy_manual_template(trigger_mode, capital_management_mode, strategy_type)
 
 
+class MarginShortError(ValueError):
+    """👥 Fix 597: 생성 때 가용 잔액이 모자람 — 다른 거절과 구별(문구에 기대지 않게). ValueError 라 기존 처리는 그대로."""
+
+
 class StrategyService:
     def __init__(self, db) -> None:
         self.db = db
@@ -148,6 +152,8 @@ class StrategyService:
         retry_stage_trigger_pcts: dict | None = None,
         # 🎯 Fix 367: 누가 만드는가 — API(모달) 는 ENTRY_ORIGIN_MANUAL, 워커는 None. 기존 방식 판정에만 쓴다.
         entry_origin: str | None = None,
+        # 👥 Fix 597: True = 가용 잔액 검사 두 곳만 건너뛴다 — 1번이 서브만 진입으로 이어질 때만(부르는 쪽이 이 계정에 주문을 내지 않는다).
+        margin_checked_at_entry: bool = False,
     ) -> StrategyInstance:
         template_model = self.repo.get_template(strategy_template_id)
         symbol_model = self.repo.get_symbol(symbol)
@@ -534,8 +540,8 @@ class StrategyService:
                     f"📊 신 OBV 모드 = 1단계만 검증! (2단계+ = 각 진입 시 실시간 검증!)\n"
                     f"💡 해결: 1단계 자본을 가용 잔액 이내로!"
                 )
-        elif required_margin_total > available:
-            raise ValueError(
+        elif required_margin_total > available and not margin_checked_at_entry:
+            raise MarginShortError(
                 f"💰 잔액 부족 — 필요한 마진 {required_margin_total:.2f} USDT > 가용 잔액 {available:.2f} USDT\n\n"
                 f"📌 계산: 자본 {template_model.total_capital} USDT ÷ 레버리지 {effective_lev}x = entry 마진 {required_margin:.2f}\n"
                 f"        + 단계별 추가 증거금 합 {additional_margin_sum:.2f} USDT\n"
@@ -597,11 +603,11 @@ class StrategyService:
                         f"📊 신 OBV 모드 = 1단계만 검증! (2단계+ = 각 진입 시 preflight = 안전!)\n"
                         f"💡 해결: 1단계 자본을 가용 잔액 이내로!"
                     )
-        elif max_pct and max_pct >= 100 and available > 0:
+        elif max_pct and max_pct >= 100 and available > 0 and not margin_checked_at_entry:
             cap_limit = (available * D(str(max_pct)) / D("100")).quantize(D("0.01"))
             tpl_cap = D(str(template_model.total_capital))
             if tpl_cap > cap_limit:
-                raise ValueError(
+                raise MarginShortError(
                     f"💰 한 전략의 자본이 가용 잔액 ({available:.2f} USDT) 을 초과합니다 — {tpl_cap:.2f} USDT.\n\n"
                     "💡 해결: 자본을 가용 잔액 이내로 줄이거나 거래소 입금하세요."
                 )
