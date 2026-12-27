@@ -103,7 +103,7 @@ def raw_weights(C, Q):
     m14, m20, m28, m60, m120 = (mom(k) for k in (14, 20, 28, 60, 120))
     W = {k: np.zeros((n, m)) for k in "TMX"}
     for i in range(130, n):
-        ok = np.isfinite(C[i]) & np.isfinite(vol[i]) & (vol[i] > 0.003) & (age[i] >= 130) & (liq[i] >= 1e7) & np.isfinite(m120[i])
+        ok = np.isfinite(C[i]) & np.isfinite(vol[i]) & (vol[i] > 0.003) & (age[i] >= 130) & (liq[i] >= 1e7) & np.isfinite(m120[i]) & np.isfinite(m60[i]) & np.isfinite(m20[i])      # 뒤 둘 = 첫 실행 NaN 수정(봉이 빠진 종목) · 규칙·기준 그대로
         ids = np.where(ok)[0]
         if len(ids) < 15:
             continue
