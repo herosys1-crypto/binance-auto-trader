@@ -2,7 +2,7 @@
 
 2026-12-27 사장님 「포지션 진입가는 수정변경할수 있게 만들어주고 바로 실전 자동매매를 통해서 검증하고 수정할수 있게 만들어줘 실매매 오류만 없게 하고
   실자동매매 할수 있게 만들어주고 손실이 많이 발생하면 수정보완할수 있게 분석관리해줘」
-첫 신호 = 그림자(Fix 598)가 적는 1단계 행 그대로. 단계 100→300→1,200→2,400 · 새 최고점에서만 = 사장님. 나머지 숫자 = Claude가 정함.
+첫 신호 = 그림자(Fix 598)가 적는 1단계 행 그대로(기본) 또는 「1번 신호 전 고점」(Fix 601 · npl_first_early = 1 · services/newpeak_early.py). 단계 100→300→1,200→2,400 · 새 최고점에서만 = 사장님. 나머지 숫자 = Claude가 정함.
 포지션 하나 = 인스턴스 하나(1배 · 1단계). 들고 있는 동안의 다음 단계는 「포지션 확장」 주문으로 더하고, 청산된 뒤의 다음 단계는 새 인스턴스다.
 손절(합친 평단 +25%)·익절(전량)은 이미 실주문에서 도는 엔진(15초)이 한다. 다음 단계가 있어도 손절은 늘 살아 있다.
 주 계정만 — 서브 복제 없음(단계 추가·익절가 갱신이 복제되지 않는다).
@@ -21,6 +21,7 @@ from app.services import newpeak_ladder as L
 FIX, SIGNAL, ORIGIN, STYPE, FAM = "Fix599", "npl", "auto_npl", "newpeak_ladder", "npl"
 S_MODE, S_LOSS, S_CAP, S_SL, S_WAIT = "npl_mode", "npl_loss_breaker_usdt", "npl_max_concurrent", "npl_sl_pct", "npl_wait_hours"
 S_USDT = ("npl_usdt_1", "npl_usdt_2", "npl_usdt_3", "npl_usdt_4")
+S_FIRST = "npl_first_early"                                # Fix 601
 S_GAP = ("npl_gap_2", "npl_gap_3", "npl_gap_4")          # Fix 600
 STUDY = {0: (41, 20, 13, 26), 10: (56, 23, 11, 11), 20: (66, 22, 8, 4), 25: (70, 20, 7, 3), 30: (73, 19, 6, 2)}   # 간격별 「끝난 단계」 % (2024~2026-11)
 S_UP = ("npl_entry_up_1", "npl_entry_up_2", "npl_entry_up_3", "npl_entry_up_4")
@@ -37,6 +38,8 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     S_CAP: ("1", "동시에 진행하는 종목 수 — 한 종목이 끝까지 가면 증거금 4,000 까지 쓴다", "Claude가 정함"),
     S_SL: ("25", "손절 — 합친 평균 진입가보다 이만큼(%) 오르면 전량 청산 (새 인스턴스부터)", "Claude가 정함 — 시험한 값"),
     S_WAIT: ("24", "신호 뒤 진입가를 기다리는 시간 — 지나면 그 신호는 버리고 다음 새 최고점을 기다림", "Claude가 정함"),
+    S_FIRST: ("0", "0 = 지금 방식(24시간 20% 급등 뒤 4시간봉 꺾임) | 1 = 1번 신호 전 고점(48시간 2배 등 1번 조건이 갖춰진 뒤 1시간봉 꺾임) — 과거 시험에서 수익은 나아지지 않았고 횟수·낙폭이 줄었음 · 켠 뒤의 새 신호부터",
+              "사장님 12/27 「1번 신호 전 고점 방식 추가하고」"),
     **{S_USDT[k]: (f"{L.STAGES[k]:g}", f"{k + 1}단계 증거금 USDT (1배) — 새 신호부터", "사장님 12/27 「100 … 300 … 1200 … 2400」") for k in range(4)},
     **{S_GAP[k]: ("25", f"{k + 2}단계 간격 — {k + 1}단계 진입가보다 이만큼(%) 이상 오른 새 최고점에서만 진입 — 새 신호부터",
                  "사장님 12/27 「+20% 에서 +30% 이상이고 최고점일때」·「간격 설정 25%로 추가하고」") for k in range(3)},
@@ -60,13 +63,14 @@ def params(db) -> dict:
     get = lambda k: (lambda v: SETTINGS[k][0] if v is None or not str(v).strip() else str(v).strip())(s.get(k))      # noqa: E731
     p = {"mode": get(S_MODE).lower(), "loss": _num(get(S_LOSS), 1, 100_000, None), "cap": int(_num(get(S_CAP), 1, 10, 0)), "sl": _num(get(S_SL), 3, 60, None),
          "wait_h": _num(get(S_WAIT), 1, 240, None), "usdt": [_num(get(k), 5, USDT_MAX, None) for k in S_USDT], "up": [_num(get(k), 0, 100, None) for k in S_UP],
+         "early": {"0": False, "1": True}.get(get(S_FIRST)),
          "gap": [0.0] + [_num(get(k), 0, 300, None) for k in S_GAP]}
     why = []
     if p["mode"] != "on":
         why.append("꺼짐")
     if p["loss"] is None:
         why.append("누적 손실 한도 없음")
-    if not p["cap"] or None in (p["sl"], p["wait_h"], *p["usdt"], *p["up"], *p["gap"]):
+    if not p["cap"] or None in (p["early"], p["sl"], p["wait_h"], *p["usdt"], *p["up"], *p["gap"]):
         why.append("설정 값이 범위 밖")
     return {**p, "ok": not why, "why": " · ".join(why)}
 

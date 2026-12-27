@@ -359,7 +359,8 @@ def _external_panels() -> list[Panel]:
     gate = _ctl_from(NS, "npl_mode", "모드", "mode3", ref="services/newpeak_live.py (params)")
     if gate is not None:
         ref = "services/newpeak_live.py (params)"
-        ctls = [_ctl_from(NS, "npl_max_concurrent", "동시에 진행하는 종목 수", "int", lo=1, hi=10, ref=ref)]
+        ctls = [_ctl_from(NS, "npl_first_early", "1단계를 1번 신호 전 고점에서 (끄면 지금 방식)", "switch", off_means="0", ref=ref),
+                _ctl_from(NS, "npl_max_concurrent", "동시에 진행하는 종목 수", "int", lo=1, hi=10, ref=ref)]
         ctls += [_ctl_from(NS, f"npl_usdt_{k}", f"{k}단계 증거금 USDT (1배)", "num", lo=5, hi=5000, ref=ref) for k in range(1, 5)]
         ctls += [_ctl_from(NS, f"npl_gap_{k}", f"{k}단계 간격 — {k - 1}단계 진입가보다 몇 % 이상 오른 새 최고점에서만", "num", lo=0, hi=300, ref=ref) for k in range(2, 5)]
         ctls += [_ctl_from(NS, f"npl_entry_up_{k}", f"{k}단계 진입가 — 신호가보다 몇 % 위 (0 = 바로)", "num", lo=0, hi=100, ref=ref) for k in range(1, 5)]
@@ -367,7 +368,7 @@ def _external_panels() -> list[Panel]:
                  _ctl_from(NS, "npl_wait_hours", "진입가를 기다리는 시간", "num", lo=1, hi=240, ref=ref)]
         out.append(Panel(fam="npl", label="새 최고점 사다리 SHORT 100→300→1,200→2,400 · 1배 (Fix 599)", group=G_EXTERNAL, gate=gate,
                          ctls=tuple(x for x in ctls if x is not None), job="newpeak_live", every="1분",
-                         note="첫 신호 = 24시간 20% 이상 급등해 7일 최고점을 찍고 꺾인 4시간봉 · 다음 단계 = 새 최고점이 나온 뒤 꺾일 때만(앞 단계가 손절됐어도) · 손실 차단 기준 = 켠 뒤 누적 · "
+                         note="첫 신호 = 24시간 20% 이상 급등해 7일 최고점을 찍고 꺾인 4시간봉(또는 「1번 신호 전 고점」을 켜면 1번 조건이 갖춰진 뒤 꺾인 1시간봉) · 다음 단계 = 새 최고점이 나온 뒤 꺾일 때만(앞 단계가 손절됐어도) · 손실 차단 기준 = 켠 뒤 누적 · "
                               "서브계정 복제 없음 · 기다리는 진입가 고치기와 단계별 성적 = 아래 「사다리 실주문」 칸"))
     # 🧪 Fix 526 급등 정점 4H 완화(4hx) — 그림자 감시와 같은 모드 칸 · 실주문은 자기 증거금·손실 한도(관제실 자동 칸)를 넣어야 나간다
     gate = _ctl_from(S, "pumpflip4hx_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_4HX · live_params)")

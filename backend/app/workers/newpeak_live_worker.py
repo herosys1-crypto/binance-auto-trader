@@ -459,32 +459,45 @@ def _cycles(db, key: tuple | None = None) -> list[list]:
     return list(by.values())
 
 
-def _enabled_since(db) -> int:
+def _enabled_since(db, key: str = N.S_MODE) -> int:
     from app.models.system_setting import SystemSetting
-    row = db.get(SystemSetting, N.S_MODE, populate_existing=True)
+    row = db.get(SystemSetting, key, populate_existing=True)
     return _ms(row.updated_at) if row is not None and row.updated_at is not None else 1 << 62
 
 
+def _first_signals(cx: Ctx) -> list[tuple[str, int, float, float]]:
+    """켠 뒤에 난 새 첫 신호 [(종목, 순환 시각, 그때 최고가, 신호가)]."""
+    from sqlalchemy import select
+    from app.models.pump_flip_trade import PumpFlipTrade as Sh
+    since = max(cx.now - N.FRESH_MS, _enabled_since(cx.db))
+    if cx.p["early"]:                                                       # Fix 601 — 1번 신호 전 고점
+        from app.workers import newpeak_early_scan as ES
+        since = max(since, _enabled_since(cx.db, N.S_FIRST))
+        cx.db.commit()                                                      # 조회하는 동안 DB 연결을 붙들지 않는다
+        return ES.signals(cx, since)
+    q = select(Sh).where(Sh.mode == L.MODES[0], Sh.entry_ts >= since).order_by(Sh.entry_ts, Sh.symbol)
+    return [(s.symbol, int(s.signal_ts), float(s.hi7), float(s.entry_price)) for s in cx.db.execute(q).scalars()]
+
+
 def _new_cycles(cx: Ctx, active: list[list]) -> None:
-    """그림자 1단계 행(모든 첫 신호) 중 켠 뒤에 난 새것을 종목 이름순으로 — 자리만큼."""
+    """새 첫 신호를 순서대로 — 자리만큼."""
     from sqlalchemy import select
     from app.models.newpeak_live_stage import NewpeakLiveStage as Row
-    from app.models.pump_flip_trade import PumpFlipTrade as Sh
     from app.services.pump_flip_live import _mainnet_account_id
     room = cx.p["cap"] - len(active)
     if room <= 0 or cx.blocked():
         return
-    db, since = cx.db, max(cx.now - N.FRESH_MS, _enabled_since(cx.db))
+    db = cx.db
     acc = _mainnet_account_id(db)
-    for s in db.execute(select(Sh).where(Sh.mode == L.MODES[0], Sh.entry_ts >= since).order_by(Sh.entry_ts, Sh.symbol)).scalars().all():
+    for sym, ts, ref, price in _first_signals(cx):
         if room <= 0:
             break
-        if db.execute(select(Row.id).where(Row.symbol == s.symbol, (Row.signal_ts == s.signal_ts) | Row.over.is_(False)).limit(1)).scalar():
+        if db.execute(select(Row.id).where(Row.symbol == sym, (Row.signal_ts == ts) | Row.over.is_(False)).limit(1)).scalar():
             continue
-        if _held(cx, s.symbol, acc):
+        if _held(cx, sym, acc):
             continue
-        with N.cycle_lock(cx.r, s.symbol, s.signal_ts):
-            row = _wait_row(cx, s.symbol, int(s.signal_ts), 1, int(s.signal_ts), float(s.hi7), float(s.entry_price))
+        with N.cycle_lock(cx.r, sym, ts):
+            row = _wait_row(cx, sym, ts, 1, ts, ref, price)
             room -= 1
             _try_wait(cx, [row], row, False)
 
