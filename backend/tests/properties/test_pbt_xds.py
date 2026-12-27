@@ -27,7 +27,8 @@ def test_size_invariants(entry, gap, slip, fee, lev, step):
     assert z["notional"] >= R["min_notional"] and z["margin"] <= R["equity"] + 1e-9
     assert z["liq"] >= stop * (1 + R["liq_buffer"]) - 1e-9
     if step > 0:
-        assert abs(z["qty"] / step - round(z["qty"] / step)) < 1e-6
+        k = z["qty"] / step                                    # 몫이 크면(1e10 이상) 배정밀도 한 칸이 1e-6 보다 크다 → 두 칸까지 허용
+        assert abs(k - round(k)) <= max(1e-6, 2 * math.ulp(k))
 
 
 ROW = st.tuples(st.one_of(st.floats(0.97, 1.03), st.floats(0.97, 1.03), st.floats(0.97, 1.03), st.floats(0.5, 2.0)),   # 대부분 잔잔 + 가끔 갭
