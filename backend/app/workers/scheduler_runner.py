@@ -1269,6 +1269,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="9,24,39,54"),
         id="prepump_long", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 596 (2026-12-27 사장님 「응, 그림자로 개발하고 시험해줘」): 일봉 돌파 + 따라가는 손절 그림자 — 주문 없음.
+    #   :13 :28 :43 :58 에 깨어나 하루 한 번만 일한다. 끄기 = breakout_trail_mode = off.
+    def _breakout_trail():
+        from app.workers.breakout_trail_worker import run_breakout_trail_once
+        run_breakout_trail_once()
+    scheduler.add_job(
+        guarded_job("breakout_trail", 600, _breakout_trail),
+        trigger=CronTrigger(minute="13,28,43,58"),
+        id="breakout_trail", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🔔 Fix 519 (2026-12-07 사장님 「인스턴스에 추가 계산기 넣고 텔레그램 알림도 만들어줘」): 보유 포지션 상황 변화 알림.
     #   :03 :18 :33 :48 (1H 마감 3분 뒤). 끄기 = posrisk_alert_mode = off. 주문 없음.
     def _posrisk_alert():

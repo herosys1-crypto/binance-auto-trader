@@ -76,7 +76,7 @@ def overlap_rows(db) -> dict[str, list]:
     """12/09 추가(D-191 12/23 재채점 준비) — 급등 정점 SHORT 진입 시각: 그림자 행(pump_flip_trades 모든 mode) + 실주문 인스턴스(pumpflip*)."""
     out: dict[str, list] = defaultdict(list)
     for sym, t in db.execute(text("""
-            SELECT symbol, opened_at FROM pump_flip_trades WHERE side = 'SHORT'
+            SELECT symbol, opened_at FROM pump_flip_trades WHERE side = 'SHORT' AND mode NOT LIKE 'brk%'
             UNION ALL
             SELECT symbol, COALESCE(started_at, created_at) FROM strategy_instances
              WHERE entry_signal LIKE 'pumpflip%' AND side = 'SHORT'
