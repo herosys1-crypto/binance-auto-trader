@@ -1303,6 +1303,12 @@ def start_scheduler() -> None:
         run_bundle_live_once()
     scheduler.add_job(guarded_job("bundle_live", 290, _bundle_live), trigger=IntervalTrigger(minutes=5), id="bundle_live",
                       replace_existing=True, max_instances=1, coalesce=True)
+    # 🐋 Fix 604 (2026-12-30 사장님 「알트코인 상위 지갑도 지금부터 매일 저장해줘」): 상위 100개 지갑을 하루 한 번 파일로(매매 판단에 안 씀 · 바이낸스 호출 없음).
+    def _holder_snapshot():
+        from app.services.holder_snapshot import run_holder_snapshot_once
+        run_holder_snapshot_once()
+    scheduler.add_job(guarded_job("holder_snapshot", 590, _holder_snapshot), trigger=IntervalTrigger(minutes=10), id="holder_snapshot",
+                      replace_existing=True, max_instances=1, coalesce=True)
     # 🔔 Fix 519 (2026-12-07 사장님 「인스턴스에 추가 계산기 넣고 텔레그램 알림도 만들어줘」): 보유 포지션 상황 변화 알림.
     #   :03 :18 :33 :48 (1H 마감 3분 뒤). 끄기 = posrisk_alert_mode = off. 주문 없음.
     def _posrisk_alert():
