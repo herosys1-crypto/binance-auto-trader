@@ -22,7 +22,7 @@ jobs:
       - name: Install deps
         run: |
           cd backend
-          pip install pytest pydantic sqlalchemy fastapi
+          pip install -r requirements.txt
       - name: 사장님 단위 테스트
         run: |
           cd backend
