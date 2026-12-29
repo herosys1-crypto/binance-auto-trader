@@ -13,7 +13,7 @@ JS = (Path(__file__).resolve().parents[1] / "app/static/js/auto-control.js").rea
 
 def test_allow_list_is_real_lines():
     ids = {AC.line_id(p) for p in AC.panels()}
-    assert set(AC.WIN_OVER_90) <= ids and set(AC.WIN_OVER_90) == {"pumpflip", "pumpflipi4", "npl"}
+    assert set(AC.WIN_OVER_90) <= ids and set(AC.WIN_OVER_90) == {"pumpflip", "pumpflipi4", "npl", "bundle_mode"}
     src = (Path(__file__).resolve().parents[1] / "app/services/auto_control_state.py").read_text(encoding="utf-8")
     assert '"win_note": WIN_OVER_90.get(line_id(p))' in src
 

@@ -22,7 +22,7 @@ jobs:
       - name: Install deps
         run: |
           cd backend
-          pip install -r requirements.txt
+          pip install -r requirements.txt -r requirements-calc.txt
       - name: 사장님 단위 테스트
         run: |
           cd backend

@@ -21,4 +21,5 @@ from app.models.paper_trade import PaperTrade  # 🧪 Fix 361 가상 매매 학�
 from app.models.ichikijun_lab_trade import IchikijunLabTrade  # 🗾 Fix 465 일목 기준선 변형 실험실
 from app.models.managed_symbol import ManagedSymbol  # 🧭 Fix 365 심볼 관리 재진입
 from app.models.newpeak_live_stage import NewpeakLiveStage  # Fix 599 새 최고점 사다리 실주문 단계
+from app.models.bundle_live import BundleDay, BundleOrder, BundleRun  # Fix 603 분산 묶음
 from app.models.pump_flip_trade import PumpFlipTrade  # D-148 급등 정점 SHORT·돌파 LONG 가상

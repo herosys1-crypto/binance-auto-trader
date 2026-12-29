@@ -487,6 +487,17 @@ def escalate_stuck_strategy(
     )
 
 
+def _bundle_owns(db: Session, account_id: int, symbol: str, side: str, amt) -> bool:
+    """🧺 Fix 603: 묶음 장부의 포지션인가. 확인하지 못하면 False = 지금까지처럼 고아로 본다."""
+    try:
+        from app.services.bundle_live import owns
+        with db.begin_nested():                                       # 조회가 실패해도 바깥 고아 감시의 트랜잭션은 살아 있게
+            return owns(db, account_id, symbol, side, amt)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[Fix603] 묶음 장부 확인 실패: %s", type(e).__name__)
+        return False
+
+
 def detect_orphan_exchange_positions(
     db: Session,
     *,
@@ -551,6 +562,9 @@ def detect_orphan_exchange_positions(
                     .limit(1)
                 ).scalar_one_or_none()
                 if match:
+                    continue
+                # 🧺 Fix 603: 분산 묶음은 전략 인스턴스 없이 자기 장부(bundle_orders)로 포지션을 든다 — 장부 수량 이하면 고아가 아니다.
+                if _bundle_owns(db, acc.id, symbol, position_side, amt):
                     continue
                 # 2026-05-08 #120 fix: KS 발동 전 transition race 한 번 더 검증.
                 # REENTRY_READY 는 exit FILLED 직후 transition status — 거래소 잔량이

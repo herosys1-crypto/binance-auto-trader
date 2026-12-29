@@ -1296,6 +1296,13 @@ def start_scheduler() -> None:
         run_newpeak_live_once()
     scheduler.add_job(guarded_job("newpeak_live", 50, _newpeak_live), trigger=IntervalTrigger(seconds=60), id="newpeak_live",
                       replace_existing=True, max_instances=1, coalesce=True)
+    # 🧺 Fix 603 (2026-12-30 사장님 「8개 로직 묶음 실매매용으로 개발하고 시험해줘」): 분산 묶음 — 5분마다 깨어나 하루 한 번 주문.
+    #   기본 = 가상 성적만(주문 없음). 끄기 = bundle_mode off(실주문 중이면 묶음 포지션을 모두 정리한다).
+    def _bundle_live():
+        from app.workers.bundle_live_worker import run_bundle_live_once
+        run_bundle_live_once()
+    scheduler.add_job(guarded_job("bundle_live", 290, _bundle_live), trigger=IntervalTrigger(minutes=5), id="bundle_live",
+                      replace_existing=True, max_instances=1, coalesce=True)
     # 🔔 Fix 519 (2026-12-07 사장님 「인스턴스에 추가 계산기 넣고 텔레그램 알림도 만들어줘」): 보유 포지션 상황 변화 알림.
     #   :03 :18 :33 :48 (1H 마감 3분 뒤). 끄기 = posrisk_alert_mode = off. 주문 없음.
     def _posrisk_alert():

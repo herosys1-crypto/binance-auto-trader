@@ -371,6 +371,20 @@ def _external_panels() -> list[Panel]:
                          ctls=tuple(x for x in ctls if x is not None), job="newpeak_live", every="1분",
                          note="첫 신호 = 24시간 20% 이상 급등해 7일 최고점을 찍고 꺾인 4시간봉(또는 「1번 신호 전 고점」을 켜면 1번 조건이 갖춰진 뒤 꺾인 1시간봉) · 다음 단계 = 새 최고점이 나온 뒤 꺾일 때만(앞 단계가 손절됐어도) · 손실 차단 기준 = 켠 뒤 누적 · "
                               "서브계정 복제 없음 · 기다리는 진입가 고치기와 단계별 성적 = 아래 「사다리 실주문」 칸"))
+    # 🧺 Fix 603 분산 묶음 — 가족 손실 차단기 대신 자기 누적 한도(실현+평가)를 쓴다
+    BS = _mod_settings("app.services.bundle_live")
+    gate = _ctl_from(BS, "bundle_mode", "모드", "mode3", ref="services/bundle_live.py (params)")
+    if gate is not None:
+        ref = "services/bundle_live.py (params)"
+        ctls = tuple(c for c in (
+            _ctl_from(BS, "bundle_account_id", "묶음 전용 계정 번호 (주 계정 안 됨 · 「따라 하기」 꺼야 함 · 0 = 실주문 안 함)", "int", lo=0, hi=1000000, off_means="0", ref=ref),
+            _ctl_from(BS, "bundle_capital_usdt", "쓸 돈 USDT (300 이상 · 0 = 실주문 안 함)", "num", lo=0, hi=10000000, off_means="0", ref=ref),
+            _ctl_from(BS, "bundle_loss_limit_usdt", "누적 손실 한도 USDT — 닿으면 모두 정리하고 멈춤 (0 = 실주문 안 함)", "num", lo=0, hi=10000000, off_means="0", ref=ref),
+            _ctl_from(BS, "bundle_multiplier", "크기 배수 1~3 (클수록 수익도 낙폭도 커짐)", "num", lo=0.1, hi=3, ref=ref),
+        ) if c is not None)
+        out.append(Panel(fam="", label="분산 묶음 LONG+SHORT · 하루 한 번 (Fix 603)", group=G_EXTERNAL, gate=gate, ctls=ctls, job="bundle_live", every="5분 · 주문은 매일 10:15", daily=False,
+                         note="8개 일봉 로직을 한 계정에 합쳐 LONG·SHORT 약 50~60종목을 작게 나눠 든다 · 전면 중단과 별개로 이 칸으로만 켜고 끔 · 켜기 = 모드 on + 계정 + 쓸 돈 + 손실 한도 · "
+                              "끄면 묶음 포지션을 모두 시장가로 정리 · 성적 = 위 「분산 묶음」 칸"))
     # 🧪 Fix 526 급등 정점 4H 완화(4hx) — 그림자 감시와 같은 모드 칸 · 실주문은 자기 증거금·손실 한도(관제실 자동 칸)를 넣어야 나간다
     gate = _ctl_from(S, "pumpflip4hx_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_4HX · live_params)")
     if gate is not None:
@@ -528,6 +542,7 @@ def panels() -> list[Panel]:
 #   📐 Fix 548: 지금 두 줄은 2배·확장 방식이라 90% 아래(88.9·87.0)지만 사장님이 실주문으로 직접 정했다 → 계속 보인다.
 #   기준 = 승률 90% 초과 **이면서 합계 플러스**. 근거가 새로 생기면 한 줄 더한다 (줄 식별자 = line_id).
 WIN_OVER_90: dict[str, str] = {
+    "bundle_mode": "사장님 12/30 개발 지시 · 승률이 아니라 분산으로 버는 묶음 — 과거 시험 2021~26 연 +16.9% · 낙폭 14.9%(실주문 실적 아님)",
     "npl": "사장님 12/28 지정(간격 50% · 손절 없음) · 과거 시험 6,447번 평균 +4.3 USDT, 가장 나쁜 순환 −3,880(실주문 실적 아님)",
     "pumpflip": "사장님 12/14 실주문 지정 · 24개월 재생(2배·확장) 117건 88.9% +14,916 (증거금 1,000+500 · 실주문 실적 아님)",
     "pumpflipi4": "사장님 12/14 실주문 지정 · 24개월 재생(2배·확장) 100건 87.0% +10,304 (증거금 1,000+500 · 실주문 실적 아님)",
@@ -543,7 +558,7 @@ WIN_OVER_90: dict[str, str] = {
 # ══════════════════════════════════════════════════════════════════════
 LINE_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
     # 🧪 Fix 505 (2026-12-02 사장님 「새 전략은 맨 위 묶음으로」 · 「못찾겠어」): 지금 운영하는 새 전략을 맨 위에
-    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx", "pumpflipi4", "npl")),
+    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx", "pumpflipi4", "npl", "bundle_mode")),
     ("① 사장님 핵심", ("top_short", "bottom_long", "surge_ladder")),
     ("② 볼밴 계열", ("pump_split", "bb_swing", "bb_mid_line", "bb_break")),
     ("③ 재진입 · 추가", ("bb_reentry", "success_reentry", "managed_reentry", "ladder_restart_enabled",

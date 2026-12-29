@@ -139,6 +139,7 @@ _ENDPOINT_WEIGHT = {
     "/fapi/v2/positionRisk": 5,
     "/fapi/v2/account": 5,
     "/fapi/v2/balance": 5,
+    "/fapi/v1/income": 30,
 }
 
 # 「스캔」 = 없어도 거래가 죽지 않는 조회. 이것만 거버너가 차단한다.
@@ -872,6 +873,25 @@ class BinanceClient:
         """주문 기록(체결·취소 포함, weight 5). 거래소 규칙: 조회 기간 7일 이내."""
         return self._request("GET", "/fapi/v1/allOrders",
                              params={"symbol": symbol, "startTime": int(start_time), "limit": limit}, signed=True)
+
+    def get_ticker_prices(self) -> list[dict[str, Any]]:
+        """전 종목 현재가(weight 2)."""
+        return self._request("GET", "/fapi/v1/ticker/price", params={}, signed=False)
+
+    def get_funding_rates(self, *, symbol: str | None = None, start_time: int | None = None, end_time: int | None = None, limit: int = 1000) -> list[dict[str, Any]]:
+        """펀딩비 기록(공개 · 오래된 것부터 · Fix 603). symbol 없으면 모든 종목. 거래소 한도 = IP 당 5분 500회(weight 와 별도)."""
+        params: dict[str, Any] = {"limit": int(limit)}
+        if symbol:
+            params["symbol"] = symbol
+        if start_time is not None:
+            params["startTime"] = int(start_time)
+        if end_time is not None:
+            params["endTime"] = int(end_time)
+        return self._request("GET", "/fapi/v1/fundingRate", params=params, signed=False)
+
+    def get_income(self, *, start_time: int, end_time: int, limit: int = 1000) -> list[dict[str, Any]]:
+        """계정 입출·손익 기록(실현손익·수수료·펀딩비·이체 · weight 30 · Fix 603). 거래소 보관 3개월."""
+        return self._request("GET", "/fapi/v1/income", params={"startTime": int(start_time), "endTime": int(end_time), "limit": int(limit)}, signed=True)
 
     # ------------------------------------------------------------------
     # User data stream

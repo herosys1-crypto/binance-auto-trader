@@ -46,6 +46,8 @@ class StreamService:
         user_stream_events_total.labels(event_type="ORDER_TRADE_UPDATE").inc()
         mapped = map_order_update_event(payload)
         order = self.db.execute(select(Order).where(Order.client_order_id == mapped["client_order_id"])).scalar_one_or_none()
+        if not order and str(mapped["client_order_id"] or "").startswith("bnd"):
+            return      # 🧺 Fix 603 분산 묶음 주문 — 결과는 묶음 워커가 직접 조회한다
         if not order:
             self.db.add(RiskEvent(strategy_instance_id=None, event_type="ORDER_TRADE_UPDATE", severity="WARN", title="📡 매칭 안 된 거래소 이벤트", message="시스템에 등록되지 않은 주문 (수동 거래 또는 외부 발생)에 대한 stream 이벤트 — 거래 로직 영향 없음", event_payload=payload))
             self.db.commit()
