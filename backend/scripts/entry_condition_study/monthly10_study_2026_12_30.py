@@ -48,10 +48,12 @@ def bundle(k, cost, H, L):
     return r, None
 
 
+PX = None
+
+
 def carry(th, K, P):
-    a = M.A0 - P["t0"]; X = M.daily()["x"] if "x" in P else None
-    sig, Q, Cc = P["sig"], P["Q"], P["C"]; r = np.zeros(N); held = {}; n = 0
-    c7 = np.cumsum(np.vstack([np.zeros((1, m)), sig]), 0); age = np.cumsum(np.isfinite(Cc), 0); nost = np.array([s not in M.STABLE for s in syms])
+    a = M.A0 - P["t0"]; Q, Cc, sig = PX[6], P["C"], M.funding(list(syms), P["t0"] * 24, len(P["C"]), 24)[0]; r = np.zeros(N); held = {}; n = 0
+    c7 = np.cumsum(np.vstack([np.zeros((1, m)), sig]), 0); age = np.cumsum(np.isfinite(Cc), 0); nost = np.array([s not in M.STAB for s in syms])
     for i in range(180, N - 1):
         d = a + i; f7 = (c7[d] - c7[d - 7]) * 365 / 7; liq = np.nan_to_num(np.nanmedian(np.where(np.isfinite(Q[d - 30:d]), Q[d - 30:d], 0), 0)); alive = np.isfinite(O[i]) & np.isfinite(O[i + 1])
         u = alive & nost & (liq >= 2e7) & (age[d - 1] >= 60); ch = 0
@@ -66,10 +68,12 @@ def carry(th, K, P):
 
 
 if __name__ == "__main__":
-    H, L, P = hilo(); print("일수", N, DAYS[0], DAYS[-1], "종목", m)
+    import breakout_trail_study_2026_12_27 as X
+    H, L, P = hilo(); PX = X.panel(True); assert list(PX[0]) == list(syms) and PX[1] == P["t0"]; print("일수", N, DAYS[0], DAYS[-1], "종목", m)
     seg = ((180, SPLIT, "21~23"), (SPLIT, N - 1, "24~26"))
     R = {}
-    for k in (1, 2, 3, 4, 6, 8):
+    KS = [int(x) for x in os.environ.get('KS', '1,2,3,4,6,8').split(',')]
+    for k in KS:
         for cost in (0.001, 0.002):
             r, dead = bundle(k, cost, H, L); R[k, cost] = r
             for a, b, t in seg: rep(r, a, b, f"묶음 ×{k} 비용{cost*100:.1f}% {t}")
@@ -80,6 +84,6 @@ if __name__ == "__main__":
             r, use = carry(th, K, P); g = rep(r, 180, SPLIT, f"차익 ≥{th*100:.0f}% {K}종목 21~23")
             print("     자리 사용", round(use, 2)); best = max(best or (-9,), (g[2], th, K, r), key=lambda v: v[0])
     print("고른 칸", best[1:3]); rep(best[3], SPLIT, N - 1, "차익 확인 24~26")
-    for k in (1, 2, 3, 4, 6, 8):
+    for k in KS:
         for cost in (0.001, 0.002):
             for a, b, t in seg: rep(R[k, cost] + best[3], a, b, f"합 ×{k}+차익 비용{cost*100:.1f}% {t}")
