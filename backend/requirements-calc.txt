@@ -1,2 +1,2 @@
 # 🧺 Fix 603 분산 묶음 계산 (app/services/bundle_logics.py)
-numpy==2.4.0
+numpy==2.4.6
