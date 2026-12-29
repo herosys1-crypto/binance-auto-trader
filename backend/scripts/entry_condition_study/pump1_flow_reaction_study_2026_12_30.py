@@ -19,7 +19,7 @@ def dump(mode):
     a = '"sym": s, "why": r["why"] or "보유"}'; assert src.count(a) == 1
     src = src.replace(a, '"sym": s, "why": r["why"] or "보유", "e": float(x[1])}'); sys.argv = ["x", mode]
     g = {"__name__": "x", "__file__": os.path.join(D_, "pump1_live_exact_2026_12_23.py")}; exec(compile(src, "p1", "exec"), g)
-    v, _ = g["live_cap"]([r[L0] for _, _, r in g["sigs"] if L0 in r]); json.dump(v, open(f_(mode), "w")); print(mode, len(v), v[0])
+    v, _ = g["live_cap"]([r[L0] for _, _, r in g["sigs"] if L0 in r]); v = [{**x, "sym": x["sym"].split("@")[0]} for x in v]; json.dump(v, open(f_(mode), "w")); print(mode, len(v), v[0])
 
 
 def fetch():
