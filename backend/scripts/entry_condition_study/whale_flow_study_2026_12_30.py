@@ -16,7 +16,8 @@
 주문 없음 · 연구 전용. OUTDIR = bundle_T.npz 와 내려받은 요약(metrics_day.npz)을 두는 폴더.  실행: … fetch → … run"""
 import io, json, os, sys, threading, time, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
-import numpy as np
+import numpy as np, requests
+TL = threading.local()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ai_six_logics_study_2026_12_27 as M
 
@@ -28,9 +29,9 @@ URL = "https://data.binance.vision/data/futures/um/daily/metrics/{0}/{0}-metrics
 
 
 def universe():
-    P = M.daily(); a = M.A0 - P["t0"]; assert list(P["syms"]) == list(syms); Q = P["Q"][a:a + N]; U = np.zeros((N, m), bool)
+    P = M.daily(); a = M.A0 - P["t0"]; assert list(P["syms"]) == list(syms); q30 = P["x"]["q30"][a:a + N]; U = np.zeros((N, m), bool)
     for i in range(31, N):                                        # i 날 시가에 아는 것 = i-1 날까지
-        w = Q[i - 30:i]; ok = np.isfinite(w).all(0) & np.isfinite(O[i]); q = np.where(ok, np.median(np.nan_to_num(w), 0), -1); top = np.argsort(-q)[:60]; U[i, top[q[top] > 0]] = True
+        q = np.where(np.isfinite(O[i]), q30[i - 1], -1); top = np.argsort(-q)[:60]; U[i, top[q[top] > 0]] = True
     return U
 
 
@@ -38,13 +39,13 @@ def one(a):
     s, d = a
     for k in range(4):
         try:
-            raw = urllib.request.urlopen(URL.format(s, d), timeout=20).read(); zf = zipfile.ZipFile(io.BytesIO(raw)); L = zf.read(zf.namelist()[0]).decode().splitlines(); h = L[0].split(",")
+            if not hasattr(TL, "s"): TL.s = requests.Session()
+            q = TL.s.get(URL.format(s, d), timeout=20)
+            if q.status_code == 404: return None
+            q.raise_for_status(); zf = zipfile.ZipFile(io.BytesIO(q.content)); L = zf.read(zf.namelist()[0]).decode().replace('"', "").splitlines(); h = L[0].split(",")
             R = sorted(x.split(",") for x in L[1:] if x.startswith(d)); f = lambda r, c: float(r[h.index(c)] or "nan")      # noqa: E731
             e = R[-1]; tk = [f(r, "sum_taker_long_short_vol_ratio") for r in R]
             return [f(e, "sum_open_interest"), f(e, "sum_toptrader_long_short_ratio"), f(e, "count_long_short_ratio"), float(np.nanmean(tk)) if tk else np.nan, f(e, "count_toptrader_long_short_ratio")]
-        except urllib.error.HTTPError as e:
-            if e.code == 404: return None
-            time.sleep(1 + 2 * k)
         except Exception:  # noqa: BLE001
             time.sleep(1 + 2 * k)
     return "ERR"
@@ -69,8 +70,8 @@ def fetch():
             else: X[ij] = r
     LIM = float(os.environ.get("SEC", 3000))
     with ThreadPoolExecutor(32) as ex:
-        for k in range(0, len(todo), 4000):
-            list(ex.map(go, todo[k:k + 4000])); np.savez_compressed(FILE, X=X, done=done); print(st, round(time.time() - t0), "초", flush=True)
+        for k in range(0, len(todo), 10000):
+            list(ex.map(go, todo[k:k + 10000])); np.savez_compressed(FILE, X=X, done=done); print(st, round(time.time() - t0), "초", flush=True)
             if time.time() - t0 > LIM: break
 
 
