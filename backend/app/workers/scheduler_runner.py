@@ -1289,6 +1289,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="7,22,37,52"),
         id="newpeak_ladder", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🧪 Fix 606 (2026-12-31 사장님 「응, 극단 급등 LONG 가상매매로 개발하고 시험해줘」): 7일 +200~400% 급등 따라가기 LONG — 주문 없음.
+    #   :02 :17 :32 :47 (15분봉 마감 2분 뒤). 끄기 = surge_follow_mode = off.
+    def _surge_follow():
+        from app.workers.surge_follow_worker import run_surge_follow_once
+        run_surge_follow_once()
+    scheduler.add_job(
+        guarded_job("surge_follow", 600, _surge_follow),
+        trigger=CronTrigger(minute="2,17,32,47"),
+        id="surge_follow", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🪜 Fix 599 (2026-12-27 사장님 「바로 실전 자동매매를 통해서 검증하고 수정할수 있게」): 새 최고점 사다리 실주문 — 1분마다.
     #   끄기 = npl_mode shadow (새 진입만 멈춤 · 연 포지션의 손절·익절은 엔진이 계속). 기본 꺼짐.
     def _newpeak_live():

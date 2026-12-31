@@ -20,6 +20,7 @@ LOW_PRIORITY_CALLERS = frozenset({         # Claude가 정함 — 주문을 절�
     "vsh_short",                            # 🧪 Fix 561: 그림자 전용(주문 없음) — 매시 1시간봉 코인 훑기
     "breakout_trail",                       # 🧪 Fix 596: 그림자 전용(주문 없음) — 하루 한 번 일봉 약 120종목
     "newpeak_ladder",                       # 🧪 Fix 598: 그림자 전용(주문 없음) — 4시간봉 마감 뒤 코인 훑기 + 진행 중 순환 최대 3개
+    "surge_follow",                         # 🧪 Fix 606: 가상 전용(주문 없음) — 15분마다 급등 코인 몇 개 + 하루 한 번 일봉 약 300종목
     "kline_stream",                         # 📡 Fix 562: 공용 봉 저장소 메우기(주문 없음) — 처음 채우기·재연결 뒤 빈 곳만
 })
 
