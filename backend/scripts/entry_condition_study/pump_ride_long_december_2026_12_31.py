@@ -1,7 +1,7 @@
 """강한 급등 올라타기 LONG — 한 번도 안 쓴 2026-12 자료로 확인 (2026-12-31). 공격(623be2a)에서 기준 둘(낙폭 40% · 주변 20칸/해마다 5해)을 못 넘었으므로, 통과해도 가상매매 후보까지만.
 고정: 7일 저가 +100% 이상 · 7일 고점 15% 안 · RSI6 ≥ 70 · 1시간마다 · 손절 2시간 저점 · 나가기 24시간 / 2배 익절. 진입 12-01~12-30(UTC), 안 끝난 것은 마지막 가격.
 통과 = 두 나가기 모두 건당 > 0 이고 같은 코인·같은 기간 LONG 아무 때나보다 좋고, 가장 많이 번 코인 하나를 빼도 > 0. 실행: get | run"""
-import json, os, sys, time, urllib.parse, urllib.request
+import json, os, sys, time, urllib.error, urllib.parse, urllib.request
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pump_crash_extremes_study_2026_12_31 as E
@@ -9,7 +9,11 @@ DD = os.path.join(E.Q.OUT, "dec15"); T0, T1 = 1796083200, 1798588800
 
 
 def g(p):
-    r = urllib.request.urlopen("https://fapi.binance.com" + urllib.parse.quote(p, safe="/?=&"), timeout=20); w = int(r.headers.get("X-MBX-USED-WEIGHT-1M") or 0); d = json.load(r)
+    try: r = urllib.request.urlopen("https://fapi.binance.com" + urllib.parse.quote(p, safe="/?=&"), timeout=20)
+    except urllib.error.HTTPError as e:
+        if e.code == 400: print('시세 없음', p, flush=True); return []
+        raise
+    w = int(r.headers.get("X-MBX-USED-WEIGHT-1M") or 0); d = json.load(r)
     if w > 700: time.sleep(25)
     return d
 
