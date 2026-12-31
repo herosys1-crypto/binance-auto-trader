@@ -24,6 +24,7 @@ S_MODE, S_LOSS, S_CAP, S_SL, S_WAIT = "npl_mode", "npl_loss_breaker_usdt", "npl_
 S_USDT = ("npl_usdt_1", "npl_usdt_2", "npl_usdt_3", "npl_usdt_4")
 S_FIRST = "npl_first_early"                                # Fix 601
 S_NOSTOP = "npl_no_stop"                                   # Fix 602
+S_OBV = "npl_obv_drop_pct"                                 # Fix 605
 S_GAP = ("npl_gap_2", "npl_gap_3", "npl_gap_4")          # Fix 600
 STUDY = {0: (41, 20, 13, 26), 10: (56, 23, 11, 11), 20: (66, 22, 8, 4), 25: (70, 20, 7, 3), 30: (73, 19, 6, 2), 50: (87, 12, 1, 0)}   # 간격별 「끝난 단계」 % (2024~2026-11 · 50 은 손절 없음)
 S_UP = ("npl_entry_up_1", "npl_entry_up_2", "npl_entry_up_3", "npl_entry_up_4")
@@ -44,6 +45,8 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     S_WAIT: ("24", "신호 뒤 진입가를 기다리는 시간 — 지나면 그 신호는 버리고 다음 새 최고점을 기다림", "Claude가 정함"),
     S_FIRST: ("0", "0 = 지금 방식(24시간 20% 급등 뒤 4시간봉 꺾임) | 1 = 1번 신호 전 고점(48시간 2배 등 1번 조건이 갖춰진 뒤 1시간봉 꺾임) — 과거 시험에서 수익은 나아지지 않았고 횟수·낙폭이 줄었음 · 켠 뒤의 새 신호부터",
               "사장님 12/27 「1번 신호 전 고점 방식 추가하고」"),
+    S_OBV: ("0", "0 = 안 씀 | 25 = OBV 가 폭등 중 쌓은 양의 25% 이상 줄었을 때만 진입(모든 단계 · 새 신호부터) — 과거 시험(실주문과 같은 신호)에서 1,000 USDT 넘게 잃은 비율이 약 1/3 로, 진입 횟수도 약 절반으로 줄어듦",
+            "사장님 12/31 「사다리 OBV 25% 조건 개발하고」 · 기본 0(꺼짐)은 Claude가 정함"),
     **{S_USDT[k]: (f"{L.STAGES[k]:g}", f"{k + 1}단계 증거금 USDT (1배) — 새 신호부터", "사장님 12/27 「100 … 300 … 1200 … 2400」") for k in range(4)},
     **{S_GAP[k]: ("50", f"{k + 2}단계 간격 — {k + 1}단계 진입가보다 이만큼(%) 이상 오른 새 최고점에서만 진입 — 새 신호부터",
                  "사장님 12/27 「+20% 에서 +30% 이상이고 최고점일때」·「간격 설정 25%로 추가하고」 → 12/28 「간격 50% … 이조건으로 하고 강제청산없이 수정해줘」") for k in range(3)},
@@ -66,16 +69,18 @@ def params(db) -> dict:
     s = SystemSettingsService(db)
     get = lambda k: (lambda v: SETTINGS[k][0] if v is None or not str(v).strip() else str(v).strip())(s.get(k))      # noqa: E731
     bare = s.get(S_NOSTOP)                                                  # 손절 스위치만은 빈칸을 기본값으로 보지 않는다 — 뜻을 모르면 주문 안 함
+    obv = s.get(S_OBV)                                                      # 거르기도 같다 — 빈칸이면 주문 안 함
     p = {"mode": get(S_MODE).lower(), "loss": _num(get(S_LOSS), 1, 100_000, None), "cap": int(_num(get(S_CAP), 1, 10, 0)), "sl": _num(get(S_SL), 3, 60, None),
          "wait_h": _num(get(S_WAIT), 1, 240, None), "usdt": [_num(get(k), 5, USDT_MAX, None) for k in S_USDT], "up": [_num(get(k), 0, 100, None) for k in S_UP],
          "early": {"0": False, "1": True}.get(get(S_FIRST)), "no_stop": {"0": False, "1": True}.get(SETTINGS[S_NOSTOP][0] if bare is None else str(bare).strip()),
+         "obv": _num(SETTINGS[S_OBV][0] if obv is None else obv, 0, 100, None),
          "gap": [0.0] + [_num(get(k), 0, 300, None) for k in S_GAP]}
     why = []
     if p["mode"] != "on":
         why.append("꺼짐")
     if p["loss"] is None:
         why.append("누적 손실 한도 없음")
-    if not p["cap"] or None in (p["early"], p["no_stop"], p["sl"], p["wait_h"], *p["usdt"], *p["up"], *p["gap"]):
+    if not p["cap"] or None in (p["early"], p["no_stop"], p["sl"], p["wait_h"], p["obv"], *p["usdt"], *p["up"], *p["gap"]):
         why.append("설정 값이 범위 밖")
     return {**p, "ok": not why, "why": " · ".join(why)}
 
@@ -172,6 +177,37 @@ def next_signal(bars4: list[dict], entry_t: int, ref: float, last_entry: float, 
     if top is not None and prev is not None and t - at <= 2 * L.H4 and c < o and c < prev[3] and c >= floor_for(last_entry, gap):
         out.update(go=True, bar=t, ref=top, price=c)
     return out
+
+
+OBV_BARS = 85               # 고점을 찾는 7일(42봉) + 그 앞 폭등 시작을 찾는 7일(42봉) + 앞 종가 1봉
+
+
+def obv_drop(bars4: list[dict], t: int) -> float | None:
+    """Fix 605 — 4시간봉 t 마감까지 OBV 가 「폭등 시작 뒤 쌓은 양」을 얼마나 되돌렸나(0.25 = 25%). 쌓인 적이 없으면 1. 모르면 None(= 진입 안 함).
+
+    폭등 시작 = 7일 최고가 봉 앞 7일의 최저가 봉. 거래량 = 거래대금 ÷ 종가. 시험 코드 obv_hold_use_study_2026_12_31.drop4 와 같은 식."""
+    by = {b["t"]: b for b in bars4 if b["t"] <= t}
+    run = []
+    while len(run) < OBV_BARS and (b := by.get(t - len(run) * L.H4)) is not None:
+        v, q = L._bar(b), L._num(b.get("qv"))
+        if v is None or q is None or q < 0 or v[3] <= 0:
+            return None
+        run.append((v[1], v[2], v[3], q / v[3]))
+    n = len(run)
+    if n < 43 or (n < OBV_BARS and min(by) < t - (n - 1) * L.H4):           # 가운데가 빈 봉이면 모른다. 상장한 지 얼마 안 된 것은 있는 만큼(첫 봉이 최저가면 시험 코드는 늘 통과, 여기는 실제 되돌림을 본다 — 더 조심스러운 쪽)
+        return None
+    run.reverse()
+    s = max(0, n - 42)
+    p = max(range(s, n), key=lambda i: (run[i][0], -i))
+    a = min(range(max(0, p - 42), p + 1), key=lambda i: (run[i][1], i))
+    o, obv = 0.0, []
+    for i in range(a, n):
+        d = run[i][2] - run[i - 1][2] if i else 0.0
+        o += (d > 0) * run[i][3] - (d < 0) * run[i][3]
+        obv.append(o)
+    top = max(obv)
+    out = (top - obv[-1]) / top if top > 0 else 1.0
+    return out if math.isfinite(out) else None
 
 
 def template_kwargs(symbol: str, stage: int, usdt: float, tp: float, now) -> dict:

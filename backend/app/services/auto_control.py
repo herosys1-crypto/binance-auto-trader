@@ -360,6 +360,7 @@ def _external_panels() -> list[Panel]:
     if gate is not None:
         ref = "services/newpeak_live.py (params)"
         ctls = [_ctl_from(NS, "npl_first_early", "1단계를 1번 신호 전 고점에서 (끄면 지금 방식)", "switch", off_means="0", ref=ref),
+                _ctl_from(NS, "npl_obv_drop_pct", "OBV 거르기 — OBV 가 폭등 중 쌓은 양의 몇 % 이상 줄었을 때만 진입 (0 = 안 씀 · 시험한 값 25)", "num", lo=0, hi=100, off_means="0", ref=ref),
                 _ctl_from(NS, "npl_max_concurrent", "동시에 진행하는 종목 수", "int", lo=1, hi=10, ref=ref)]
         ctls += [_ctl_from(NS, f"npl_usdt_{k}", f"{k}단계 증거금 USDT (1배)", "num", lo=5, hi=5000, ref=ref) for k in range(1, 5)]
         ctls += [_ctl_from(NS, f"npl_gap_{k}", f"{k}단계 간격 — {k - 1}단계 진입가보다 몇 % 이상 오른 새 최고점에서만", "num", lo=0, hi=300, ref=ref) for k in range(2, 5)]

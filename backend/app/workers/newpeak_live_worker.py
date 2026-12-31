@@ -26,6 +26,8 @@ LAST_KEY = "npl:last"
 RETRY_MS = 30 * 60_000          # 주문 없이 거절된 뒤 다시 해 보기까지
 SETTLE_MS = 5 * 60_000          # 추가 주문이 포지션에 안 보일 때 「결과 모름」으로 넘기기까지
 PNL_WAIT_MS = 150_000           # 청산 뒤 실현손익이 다 맞춰질 때까지(손익 보정 워커 1분 주기)
+_OBV: dict = {}                 # (종목, 마감된 4시간봉) → OBV 되돌림(바뀌지 않는다)
+_TOLD: dict = {}                # 거른 신호를 한 번만 알리기
 _HIGH: dict = {}                # 마감된 봉의 진입 뒤 고가(바뀌지 않는다)
 STOP_EVENTS = ("FORCE_STOP_LOSS_TRIGGERED", "STOP_LOSS_TRIGGERED")
 
@@ -448,6 +450,34 @@ def _wait_row(cx: Ctx, symbol: str, sig_ts: int, stage: int, sig_bar: int, ref: 
     return row
 
 
+def _obv_ok(cx: Ctx, sym: str, stage: int) -> bool:
+    """Fix 605 — OBV 가 정한 만큼 되돌렸나(방금 마감된 4시간봉까지). 모르면 False = 이번에는 안 들어가고 다음 분에 다시 본다."""
+    need = cx.p["obv"]
+    if need == 0:
+        return True
+    if need is None:
+        return False
+    t = cx.now // L.H4 * L.H4 - L.H4
+    d = _OBV.get((sym, t))
+    if d is None:
+        try:
+            d = N.obv_drop(cx.bars4(sym, t - (N.OBV_BARS - 1) * L.H4), t)
+        except Exception as e:                                              # noqa: BLE001 — 시세 조회 실패가 다른 종목을 막지 않게
+            logger.warning("[%s] %s OBV 조회 실패: %s", N.FIX, sym, type(e).__name__)
+        if d is not None:
+            if len(_OBV) > 200:
+                _OBV.clear()
+            _OBV[(sym, t)] = d
+    if d is not None and d * 100 >= need:
+        return True
+    if (sym, t, stage, d is None) not in _TOLD:
+        if len(_TOLD) > 200:
+            _TOLD.clear()
+        _TOLD[(sym, t, stage, d is None)] = 1
+        cx.lines.append(f"⏸ {sym} {stage}단계 신호 — " + (f"OBV 되돌림 {d * 100:.0f}% < 기준 {need:g}% (아직 버티는 중) · 진입 안 함" if d is not None else "OBV 를 계산하지 못해 기다림"))
+    return False
+
+
 def _next_stage(cx: Ctx, rows: list, holding: bool) -> None:
     done = [r for r in rows if r.status not in ("WAIT", "EXPIRED")]
     entered = [r for r in done if r.entry_ts is not None]
@@ -470,9 +500,11 @@ def _next_stage(cx: Ctx, rows: list, holding: bool) -> None:
         fh = cx.high_after(last.symbol, since)
         if fh is None:                                                      # 진입 전 고가인지 모르면 신호로 쓰지 않는다
             return
-    gap, ready = cx.p["gap"][stage - 1], None not in cx.p["usdt"] + cx.p["up"] + cx.p["gap"] + [cx.p["wait_h"]]
+    gap, ready = cx.p["gap"][stage - 1], None not in cx.p["usdt"] + cx.p["up"] + cx.p["gap"] + [cx.p["wait_h"], cx.p["obv"]]
     sig = N.next_signal(bars, since, ref, float(last.entry_price), fh, gap or 0.0)
     if sig["go"] and ready and (old is None or sig["bar"] > int(old.sig_bar)):
+        if not _obv_ok(cx, last.symbol, stage):                             # 거른 신호가 아래의 「대기끝」으로 넘어가지 않게 따로 끝낸다
+            return
         row = _wait_row(cx, last.symbol, int(last.signal_ts), stage, sig["bar"], sig["ref"], sig["price"], old, N.floor_for(float(last.entry_price), gap))
         cx.lines.append(f"🔔 {row.symbol} {stage}단계 신호 — 새 최고점 {sig['ref']:.6g} 뒤 꺾임 · 앞 진입가 +{(sig['price'] / float(last.entry_price) - 1) * 100:.0f}% (기준 +{gap:g}%) · 진입가 {float(row.trigger_price):.6g} 이상 · {float(row.usdt):,.0f} USDT")
     elif not holding and cx.now - max(since, sig["anchor"] or 0) >= L.WAIT_H * L.H1:
@@ -530,7 +562,7 @@ def _new_cycles(cx: Ctx, active: list[list]) -> None:
             break
         if db.execute(select(Row.id).where(Row.symbol == sym, (Row.signal_ts == ts) | Row.over.is_(False)).limit(1)).scalar():
             continue
-        if _held(cx, sym, acc):
+        if _held(cx, sym, acc) or not _obv_ok(cx, sym, 1):
             continue
         with N.cycle_lock(cx.r, sym, ts):
             row = _wait_row(cx, sym, ts, 1, ts, ref, price)
