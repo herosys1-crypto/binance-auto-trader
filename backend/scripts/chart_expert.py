@@ -1,0 +1,111 @@
+"""차트 전문가 도구 — 바이낸스 선물 한 종목을 15분·1시간·4시간·1일봉에서 함께 잰다 (읽기 전용 · 공개 시세만 · 주문 없음).
+
+사용: python scripts/chart_expert.py MAGMAUSDT [YYYY-MM-DDTHH:MM (KST, 과거 시점)]
+마감한 봉만 쓴다. chart-expert 에이전트(.claude/agents/chart-expert.md)가 이 숫자를 근거로 판단한다.
+"""
+import datetime as dt
+import json
+import re
+import sys
+import urllib.parse
+import urllib.request
+
+BASE = "https://fapi.binance.com/fapi/v1/"
+KST = dt.timezone(dt.timedelta(hours=9))
+FRAMES = (("15분", "15m", 900), ("1시간", "1h", 3600), ("4시간", "4h", 14400), ("1일", "1d", 86400))
+
+
+def fetch(path: str, **params):
+    url = BASE + path + "?" + urllib.parse.urlencode(params)
+    with urllib.request.urlopen(url, timeout=20) as res:
+        return json.load(res)
+
+
+def ema(xs, n):
+    out, a = [xs[0]], 2 / (n + 1)
+    for x in xs[1:]:
+        out.append(a * x + (1 - a) * out[-1])
+    return out
+
+
+def rsi(c, n):
+    ch = [b - a for a, b in zip(c, c[1:])]
+    up = sum(max(x, 0) for x in ch[:n]) / n
+    dn = sum(max(-x, 0) for x in ch[:n]) / n
+    for x in ch[n:]:
+        up, dn = (up * (n - 1) + max(x, 0)) / n, (dn * (n - 1) + max(-x, 0)) / n
+    return 50.0 if up + dn == 0 else 100 * up / (up + dn)
+
+
+def measure(bars):
+    """마감 봉 [t,o,h,l,c,v] 60개 이상 → 지표 dict. 부족하면 None."""
+    if len(bars) < 60:
+        return None
+    h, l, c, v = ([b[i] for b in bars] for i in (2, 3, 4, 5))
+    fast = [a - b for a, b in zip(ema(c, 12), ema(c, 26))]
+    slow = ema(fast, 9)
+    hist = [a - b for a, b in zip(fast, slow)]
+    obv = [0.0]
+    for i in range(1, len(c)):
+        obv.append(obv[-1] + (v[i] if c[i] > c[i - 1] else -v[i] if c[i] < c[i - 1] else 0))
+    w = c[-20:]
+    mid = sum(w) / 20
+    sd = (sum((x - mid) ** 2 for x in w) / 20) ** 0.5
+    tp = [(a + b + d) / 3 for a, b, d in zip(h[-9:], l[-9:], c[-9:])]
+    m = sum(tp) / 9
+    dev = sum(abs(x - m) for x in tp) / 9
+    ob_hi, ob_lo = max(obv), min(obv)
+    run = 1
+    while run < len(hist) - 1 and (hist[-run] - hist[-run - 1]) * (hist[-1] - hist[-2]) > 0:
+        run += 1
+    cross = next((i for i in range(1, len(hist)) if hist[-i] * hist[-i - 1] <= 0), None)
+    return {
+        "close": c[-1], "hist": hist[-1], "hist_pct": 100 * hist[-1] / c[-1], "hist_up": hist[-1] > hist[-2], "hist_run": run - 1,
+        "fast": fast[-1], "slow": slow[-1], "cross_ago": cross,
+        "bb_pos": 50.0 if sd == 0 else 100 * (c[-1] - mid + 2 * sd) / (4 * sd), "bb_width": 100 * 4 * sd / mid,
+        "rsi6": rsi(c, 6), "rsi14": rsi(c, 14), "cci9": 0.0 if dev == 0 else (tp[-1] - m) / (0.015 * dev),
+        "obv_pos": 50.0 if ob_hi == ob_lo else 100 * (obv[-1] - ob_lo) / (ob_hi - ob_lo), "obv_up": obv[-1] > sum(obv[-20:]) / 20,
+        "vol_x": v[-1] / max(sum(v[-21:-1]) / 20, 1e-12),
+        "new_high": max(h[-5:]) >= max(h[-60:]), "obv_new_high": max(obv[-5:]) >= max(obv[-60:]),
+        "new_low": min(l[-5:]) <= min(l[-60:]), "obv_new_low": min(obv[-5:]) <= min(obv[-60:]),
+    }
+
+
+def tier(multiple: float) -> str:
+    """사장님이 정한 단계: 30일 저가 대비 3·10·20배."""
+    return "초극단(20배↑)" if multiple >= 20 else "극단(10배↑)" if multiple >= 10 else "일반(3배↑)" if multiple >= 3 else "단계 아님(3배 미만)"
+
+
+def main(argv):
+    if len(argv) < 2 or not re.fullmatch(r"\w{4,30}", argv[1]):
+        print(__doc__)
+        return 2
+    sym = argv[1].upper()
+    now = dt.datetime.strptime(argv[2], "%Y-%m-%dT%H:%M").replace(tzinfo=KST) if len(argv) > 2 else dt.datetime.now(KST)
+    ms = int(now.timestamp() * 1000)
+    print(f"{sym} · {now:%Y-%m-%d %H:%M} KST 기준 · 마감한 봉만")
+    for name, iv, sec in FRAMES:
+        raw = fetch("klines", symbol=sym, interval=iv, limit=499, endTime=ms)
+        bars = [[float(x) for x in b[:6]] for b in raw if b[0] + sec * 1000 <= ms]
+        if iv == "1h" and bars:
+            month = [b for b in fetch("klines", symbol=sym, interval="4h", limit=180, endTime=ms)]
+            top = max(float(b[2]) for b in month[-42:])
+            k = max(range(len(month) - min(42, len(month)), len(month)), key=lambda i: float(month[i][2]))
+            low = min(float(b[3]) for b in month[:k + 1])
+            print(f"크기: 30일 저가 {low:g} → 7일 고가 {top:g} = {top / low:.1f}배 · {tier(top / low)} · 고가에서 {100 * (bars[-1][4] / top - 1):+.0f}%")
+        x = measure(bars)
+        if x is None:
+            print(f"[{name}] 봉 부족({len(bars)}개) — 판단 제외")
+            continue
+        div = "가격만 새 고가(OBV 못 따라옴)" if x["new_high"] and not x["obv_new_high"] else "가격만 새 저가(OBV 버팀)" if x["new_low"] and not x["obv_new_low"] else "없음"
+        cross = "없음" if x["cross_ago"] is None else f"{x['cross_ago']}봉 전"
+        print(f"[{name}] 종가 {x['close']:g} | MACD 막대 {x['hist']:+.4g}({x['hist_pct']:+.2f}%) {'커지는 중' if x['hist_up'] else '작아지는 중'} {x['hist_run']}봉 · 빠른 선 {x['fast']:+.4g} 느린 선 {x['slow']:+.4g} · 교차 {cross}"
+              f" | OBV 위치 {x['obv_pos']:.0f}% {'평균 위' if x['obv_up'] else '평균 아래'} · 어긋남 {div} | 볼밴 {x['bb_pos']:.0f}% 폭 {x['bb_width']:.0f}% | RSI6 {x['rsi6']:.0f} RSI14 {x['rsi14']:.0f} CCI9 {x['cci9']:+.0f} | 거래량 {x['vol_x']:.1f}배")
+    p = fetch("premiumIndex", symbol=sym)
+    if len(argv) < 3:
+        print(f"펀딩 {100 * float(p['lastFundingRate']):+.4f}% · 표시가 {float(p['markPrice']):g}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
