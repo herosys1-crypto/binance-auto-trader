@@ -19,6 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 from big_win_short_funding_lib import fund
 P = os.environ["PANEL"]; J = json.load(open(P + ".json")); T0 = J["t0"] * 3600; H = 3600
 EX = [(.20, .20), (.20, .40), (.35, .20), (.35, .40)]; COST = .002; HOLD = 72
+GS = (2, 3)
 XS = dict(T=(0, .15, .25, .40), F=(0, .20, .35, .50), R=(0, .50, .80, 1.20))
 
 
@@ -58,7 +59,7 @@ def sym(j):
     for i in cand:
         s = i - 42; p = s + int(np.argmax(hh[s:i + 1])); a = max(0, p - 42) + int(np.argmin(ll[max(0, p - 42):p + 1])); g = hh[p] / ll[a]; n1 = (i + 1) * 4
         if g < 2 or not np.isfinite(o[n1]): continue
-        Gs = [G for G in (2, 3) if g >= G]
+        Gs = [G for G in GS if g >= G]
         if cc[i] >= .85 * hh[p]:
             for G in Gs:
                 for X in XS["T"]:
