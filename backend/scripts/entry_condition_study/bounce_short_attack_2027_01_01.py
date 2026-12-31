@@ -6,7 +6,7 @@
       ② 이웃 48칸(배수 2.5·3·4 × 튄 폭 40·60·70·90 × 나가기 4) 가운데 80% 이상이 2024~26 평균 > 0
       ③ 안 쓴 자료 2026-12-01~12-31(지금 상장 종목) 평균 > 0, MAGMA 를 빼도 > 0
  셋 다 넘어야 후보. 주문 없음."""
-import os, json, sys, time, urllib.request
+import os, json, sys, time, urllib.request, urllib.parse
 import numpy as np
 import wait_and_strike_study_2027_01_01 as W
 from concurrent.futures import ProcessPoolExecutor
@@ -16,7 +16,7 @@ MODE = os.environ.get("MODE", "near"); W.GS = (2.5, 3, 4); W.XS = dict(T=(), F=(
 def get(u):
     for n in range(4):
         try:
-            with urllib.request.urlopen("https://fapi.binance.com" + u, timeout=20) as r:
+            with urllib.request.urlopen("https://fapi.binance.com" + urllib.parse.quote(u, safe="/?&="), timeout=20) as r:
                 if int(r.headers.get("x-mbx-used-weight-1m", 0)) > 1200: time.sleep(20)
                 return json.load(r)
         except Exception:
