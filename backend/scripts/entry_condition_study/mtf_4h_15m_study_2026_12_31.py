@@ -98,7 +98,7 @@ def job(e):
             if x is None: k = m; x = c[k]
             ret = (en / x - 1) if sd > 0 else (1 - x / en)                 # 뒤집은 차트면 실제 가격 = 1/x
             fd = rf[slice(*np.searchsorted(kf, [tt[i + 1] // 3600 + 1, tt[k] // 3600 + 1]))].sum() if len(kf) else 0.
-            R.append((z, sd, tp, int(t), ret - .0014 - sd * fd, ds))
+            R.append((z, sd, tp, int(t), ret - .0014 - sd * fd, ds, int(tt[i + 1]), int(tt[k]) + 900))
     return R
 
 
