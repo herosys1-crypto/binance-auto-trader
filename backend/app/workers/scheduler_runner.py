@@ -1299,6 +1299,16 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="2,17,32,47"),
         id="surge_follow", replace_existing=True, max_instances=1, coalesce=True,
     )
+    # 🔄 Fix 607 (2027-01-01 사장님 「LONG 뒤집기 전략 가상매매로 개발하고 시험해줘」): 급등 SHORT → 손절되면 LONG — 주문 없음.
+    #   매시 :04 (1시간봉 마감 4분 뒤) · :34 (못 받은 종목 다시). 끄기 = tier_flip_mode = off.
+    def _tier_flip():
+        from app.workers.tier_flip_worker import run_tier_flip_once
+        run_tier_flip_once()
+    scheduler.add_job(
+        guarded_job("tier_flip", 600, _tier_flip),
+        trigger=CronTrigger(minute="4,34"),
+        id="tier_flip", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🪜 Fix 599 (2026-12-27 사장님 「바로 실전 자동매매를 통해서 검증하고 수정할수 있게」): 새 최고점 사다리 실주문 — 1분마다.
     #   끄기 = npl_mode shadow (새 진입만 멈춤 · 연 포지션의 손절·익절은 엔진이 계속). 기본 꺼짐.
     def _newpeak_live():
