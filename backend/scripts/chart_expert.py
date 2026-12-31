@@ -64,11 +64,16 @@ def measure(bars):
         "fast": fast[-1], "slow": slow[-1], "cross_ago": cross,
         "bb_pos": 50.0 if sd == 0 else 100 * (c[-1] - mid + 2 * sd) / (4 * sd), "bb_width": 100 * 4 * sd / mid,
         "rsi6": rsi(c, 6), "rsi14": rsi(c, 14), "cci9": 0.0 if dev == 0 else (tp[-1] - m) / (0.015 * dev),
-        "obv_pos": 50.0 if ob_hi == ob_lo else 100 * (obv[-1] - ob_lo) / (ob_hi - ob_lo), "obv_up": obv[-1] > sum(obv[-20:]) / 20,
+        "obv_pos": 50.0 if ob_hi == ob_lo else 100 * (obv[-1] - ob_lo) / (ob_hi - ob_lo), "obv_drop": 0.0 if ob_hi <= min(obv[:obv.index(ob_hi) + 1]) else 100 * (ob_hi - obv[-1]) / (ob_hi - min(obv[:obv.index(ob_hi) + 1])), "obv_up": obv[-1] > sum(obv[-20:]) / 20,
         "vol_x": v[-1] / max(sum(v[-21:-1]) / 20, 1e-12),
         "new_high": max(h[-5:]) >= max(h[-60:]), "obv_new_high": max(obv[-5:]) >= max(obv[-60:]),
         "new_low": min(l[-5:]) <= min(l[-60:]), "obv_new_low": min(obv[-5:]) <= min(obv[-60:]),
     }
+
+
+def bar_word(hist: float, up: bool) -> str:
+    """막대가 0 에서 멀어지면 커짐, 가까워지면 줄어듦."""
+    return ("양수" if hist >= 0 else "음수") + (" 커지는 중" if (hist >= 0) == up else " 줄어드는 중")
 
 
 def tier(multiple: float) -> str:
@@ -99,8 +104,8 @@ def main(argv):
             continue
         div = "가격만 새 고가(OBV 못 따라옴)" if x["new_high"] and not x["obv_new_high"] else "가격만 새 저가(OBV 버팀)" if x["new_low"] and not x["obv_new_low"] else "없음"
         cross = "없음" if x["cross_ago"] is None else f"{x['cross_ago']}봉 전"
-        print(f"[{name}] 종가 {x['close']:g} | MACD 막대 {x['hist']:+.4g}({x['hist_pct']:+.2f}%) {'커지는 중' if x['hist_up'] else '작아지는 중'} {x['hist_run']}봉 · 빠른 선 {x['fast']:+.4g} 느린 선 {x['slow']:+.4g} · 교차 {cross}"
-              f" | OBV 위치 {x['obv_pos']:.0f}% {'평균 위' if x['obv_up'] else '평균 아래'} · 어긋남 {div} | 볼밴 {x['bb_pos']:.0f}% 폭 {x['bb_width']:.0f}% | RSI6 {x['rsi6']:.0f} RSI14 {x['rsi14']:.0f} CCI9 {x['cci9']:+.0f} | 거래량 {x['vol_x']:.1f}배")
+        print(f"[{name}] 종가 {x['close']:g} | MACD 막대 {x['hist']:+.4g}({x['hist_pct']:+.2f}%) {bar_word(x['hist'], x['hist_up'])} {x['hist_run']}봉 · 빠른 선 {x['fast']:+.4g} 느린 선 {x['slow']:+.4g} · 교차 {cross}"
+              f" | OBV 위치 {x['obv_pos']:.0f}%(최고에서 {x['obv_drop']:.0f}% 줄어듦) {'평균 위' if x['obv_up'] else '평균 아래'} · 어긋남 {div} | 볼밴 {x['bb_pos']:.0f}% 폭 {x['bb_width']:.0f}% | RSI6 {x['rsi6']:.0f} RSI14 {x['rsi14']:.0f} CCI9 {x['cci9']:+.0f} | 거래량 {x['vol_x']:.1f}배")
     p = fetch("premiumIndex", symbol=sym)
     if len(argv) < 3:
         print(f"펀딩 {100 * float(p['lastFundingRate']):+.4f}% · 표시가 {float(p['markPrice']):g}")

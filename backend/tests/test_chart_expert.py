@@ -46,6 +46,13 @@ def test_macd_matches_reference():
     assert x["hist"] == pytest.approx(f[-1] - ref(f, 9)[-1])
 
 
+def test_bar_word_and_obv_drop():
+    assert ce.bar_word(1, True) == "양수 커지는 중" and ce.bar_word(1, False) == "양수 줄어드는 중"
+    assert ce.bar_word(-1, False) == "음수 커지는 중" and ce.bar_word(-1, True) == "음수 줄어드는 중"
+    x = ce.measure(bars([1.0 + 0.01 * i for i in range(81)] + [1.8 - 0.01 * i for i in range(1, 21)]))
+    assert x["obv_drop"] == pytest.approx(25) and ce.measure(bars([1.01**-i for i in range(80)]))["obv_drop"] == 0
+
+
 @pytest.mark.parametrize("m,t", [(2.99, "단계 아님"), (3, "일반"), (9.99, "일반"), (10, "극단"), (20, "초극단")])
 def test_tier(m, t):
     assert ce.tier(m).startswith(t)
