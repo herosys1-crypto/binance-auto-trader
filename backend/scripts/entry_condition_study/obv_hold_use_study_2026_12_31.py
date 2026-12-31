@@ -18,6 +18,10 @@ def drop4(h, l, c, v, i):
     s = max(1, i - 41); p = s + int(np.argmax(h[s:i + 1])); b = max(1, p - 42); a = b + int(np.argmin(l[b:p + 1])); o = np.cumsum(np.sign(c[a:i + 1] - c[a - 1:i]) * v[a:i + 1]); mx = o.max(); return (mx - o[-1]) / max(mx, 1e-9) if mx > 0 else 1.0
 
 
+def obvdrop(c, q, a, i):
+    v = np.cumsum(np.sign(np.diff(c, prepend=c[0])) * q / c); mx = v[a:i + 1].max(); return ((mx - v[i]) / max(mx - v[a], 1e-9),)      # 앞 확인(덧붙임)과 같은 식
+
+
 def u12():
     import last_peak_study_2026_12_31 as X
     J = X.J; t0 = J["t0"] * 3600; R = {}; rng = np.random.default_rng(1)
@@ -27,7 +31,7 @@ def u12():
         f = np.where(ok)[0]; a0, z0 = f[0], f[-1] + 1; o, h, l, c, q, ok = (x[a0:z0] for x in (o, h, l, c, q, ok)); t = t0 + np.arange(a0, z0) * 14400; g = c[np.maximum.accumulate(np.where(np.isfinite(c), np.arange(len(c)), 0))]; o, h, l, c = (np.where(np.isfinite(x), x, g) for x in (o, h, l, c)); q = np.nan_to_num(q); ev = X.scan(o, h, l, c, q, ok); kf, rf = X.fund(s) if ev else (0, 0)
         for z, i, p, a, st in ev:
             if i + 1 >= len(c) or t[i] < 1609459200 or t[i] >= 1796083200 - 14 * 86400: continue
-            e = o[i + 1]; d = X.obvdrop(c, q, a, i)[0]; fd = lambda k: rf[slice(*np.searchsorted(kf, [t[i + 1] // 3600 + 1, t[k] // 3600 + 5]))].sum() if len(kf) else 0.
+            e = o[i + 1]; d = obvdrop(c, q, a, i)[0]; fd = lambda k: rf[slice(*np.searchsorted(kf, [t[i + 1] // 3600 + 1, t[k] // 3600 + 5]))].sum() if len(kf) else 0.
             if z == "A" and d < .25 and h[p] > e * 1.02:
                 for S_ in (.15, .25, .35):
                     r = None; m = min(len(c) - 1, i + 84)
