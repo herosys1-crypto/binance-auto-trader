@@ -13,7 +13,7 @@ s = open(os.path.join(HERE, "tier_flip_long_study_2027_01_01.py"), encoding="utf
 def r(a, b, n=1):
     global s
     assert s.count(a) == n, (a, s.count(a)); s = s.replace(a, b)
-r("        p = .2", "        p = G['P']"); r("sl = .15 if lx == \"익절30\" else .25", "sl = G['LS']"); r('"익절100": 1.', '"익절100": G["LT"]'); r("MULT[st]", "(G['M'] if st == 0 else MULT[st])", 1)
+r("        p = .2", "        p = G['P']"); r("sl = .15 if lx == \"익절30\" else .25", "sl = G['LS']"); r('"익절100": 1.', '"익절100": G["LT"]'); r("MULT[st]", "(G['M'] if st == 0 else MULT[st])", 2)
 r("r - .002 + fd", "r - G['C'] + fd", 2); r("w = min(720, n)", "w = min(G['W'], n)"); r("e = o[t + 1]; tp", "t += G['D']\n            if t >= n - 2: break\n            e = o[t + 1]; tp"); r("e = o[i + 1]; b = i + 1;", "i = min(i + G['D'], n - 3); e = o[i + 1]; b = i + 1;")
 r("CFG = [", "G = dict(P=.2, LS=.25, LT=1., M=3, C=.002, W=720, D=0)\nCFG = [")
 V = importlib.util.module_from_spec(importlib.util.spec_from_loader("tfv", loader=None)); exec(compile(s, "tfv", "exec"), V.__dict__)
