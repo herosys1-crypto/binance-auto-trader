@@ -73,7 +73,7 @@ def main():
             if len(a) < 60 or len(b) < 60: continue
             tot += 1; both += a[:, 4].mean() > 0 and b[:, 4].mean() > 0; la = boot(a[:, 4], a[:, 3], rng); lb = boot(b[:, 4], b[:, 3], rng, p=.05); pk = a[:, 4].mean() > 0 and la > 0; d = boot(b[:, 4], b[:, 3], rng, C[k, True][:, 4], C[k, True][:, 3]); w5, c5 = drop(b, b[:, 3] // 604800), drop(b, b[:, 2]); g = pk and min(b[:, 4].mean(), lb, w5, c5, d) > 0; pick += pk; ok += g
             rows.append((g, pk, la, f"{'★통과' if g else '고름 ' if pk else '     '} {name(s,k):48s} | {len(a)}건 {a[:,4].mean():+.1f} 하한{la:+.1f} | {len(b)}건 {b[:,4].mean():+.1f} 95%{lb:+.1f} 5주{w5:+.1f} 5종목{c5:+.1f} 무작위차{d:+.1f} 이김{np.mean(b[:,4]>0)*100:.0f}% 가운데{np.median(b[:,4]):+.0f}"))
-    print(f"\n볼 수 있는 칸 {tot} · 두 기간 다 이익 {both} · 고름 {pick} · 통과 {ok}"); print("\n".join(r[3] for r in sorted(rows, key=lambda r: (-r[0], -r[1], -r[2]))[:26]))
+    print(f"\n볼 수 있는 칸 {tot} · 두 기간 다 이익 {both} · 고름 {pick} · 통과 {ok}"); print("\n".join(r[3] for r in sorted(rows, key=lambda r: (-int(r[0]), -int(r[1]), -r[2]))[:26]))
     print("\n신호 뒤 30일 안에 3배까지 간 비율(24~26)·들어간 배수: "); 
     for s in (0, 3, 15, 16, 31): X = R[(R[:, 0] == s) & (R[:, 1] == 0) & (R[:, 3] >= SP)]; print("  ", name(s, 0)[:36], len(X), f"{X[:,5].mean()*100:.0f}% · 저점의 {np.median(X[:,6]):.2f}배" if len(X) else "")
     print("   무작위", f"{C[0, True][:,5].mean()*100:.1f}%")
