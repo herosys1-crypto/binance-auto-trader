@@ -1,0 +1,64 @@
+"""기간별 팀 가상 계좌의 불변식 H1~H5 (services/horizon_team.py)."""
+import pytest
+from hypothesis import given, strategies as st
+
+from app.services import horizon_team as T
+
+H, S, D0 = 3_600_000, T.START, T.START // T.D1
+roi = st.one_of(st.none(), st.just(float("nan")), st.floats(-100, 300))
+
+
+@st.composite
+def books(draw):
+    out = []
+    for i in range(draw(st.integers(0, 25))):
+        a = draw(st.integers(-5, 200)); b = draw(st.one_of(st.none(), st.integers(0, 90)))
+        out.append({"id": i, "group": draw(st.sampled_from(["short", "mid"])), "symbol": draw(st.sampled_from("ABC")), "side": draw(st.sampled_from([1, -1])), "entry_t": S + a * H, "entry": 1.0,
+                    "end": None if b is None else S + (a + b) * H, "roi": draw(roi)})
+    days = draw(st.dictionaries(st.integers(D0 - 1, D0 + 9), st.one_of(st.none(), st.floats(-.3, .3)), max_size=11))
+    cfg = {"capital": draw(st.sampled_from([100.0, 10_000.0])), "pct": draw(st.floats(.1, 20)), "slots": draw(st.integers(1, 4)), "loss_pct": draw(st.floats(1, 90))}
+    return out, days, cfg, draw(st.integers(0, 260)), draw(st.one_of(st.none(), st.integers(0, 200)))
+
+
+def run(x, d, c, n, h): return T.replay(x, d, c, S + n * H, halt_at=None if h is None else S + h * H)
+
+
+@given(books())
+def test_h1_cash_is_capital_plus_parts(b):
+    a = run(*b)
+    assert a["cash"] == pytest.approx(b[2]["capital"] + sum(a["parts"].values()), rel=1e-9, abs=1e-6)
+
+
+@given(books(), st.randoms())
+def test_h2_order_of_records_does_not_matter(b, rnd):
+    x = list(b[0]); rnd.shuffle(x)
+    assert repr(run(x, *b[1:])) == repr(run(*b))
+
+
+@given(books(), st.integers(0, 260))
+def test_h3_past_curve_never_changes(b, m):
+    x, d, c, n, h = b
+    lo, hi = run(x, d, c, min(m, n), h), run(x, d, c, max(m, n), h)
+    assert hi["curve"][:len(lo["curve"])] == lo["curve"]
+    if lo["halted_at"] is not None:
+        assert hi["halted_at"] == lo["halted_at"]
+
+
+@given(books())
+def test_h4_slots_and_halt(b):
+    x, d, c, n, h = b
+    full = run(*b)
+    for k in range(0, n + 1, 7):
+        a = run(x, d, c, k, h)
+        for g in ("short", "mid"):
+            assert sum(o["group"] == g for o in a["open"]) <= c["slots"]
+        if full["halted_at"] is not None:
+            assert all(o["entry_t"] <= full["halted_at"] for o in a["open"])
+    seen = sum(v[k] for v in full["count"].values() for k in ("closed", "full", "halted")) + len(full["open"])
+    assert seen == sum(S <= t["entry_t"] <= S + n * H for t in x)               # 모든 거래가 정확히 한 곳에 세어진다
+
+
+@given(books(), st.sampled_from([2.0, 8.0]))
+def test_h5_scales_with_capital(b, k):
+    a, z = run(*b), run(b[0], b[1], {**b[2], "capital": b[2]["capital"] * k}, b[3], b[4])
+    assert z["cash"] == pytest.approx(a["cash"] * k) and z["halted_at"] == a["halted_at"] and [o["usdt"] for o in z["open"]] == pytest.approx([o["usdt"] * k for o in a["open"]])

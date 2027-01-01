@@ -1323,6 +1323,12 @@ def start_scheduler() -> None:
         run_bundle_live_once()
     scheduler.add_job(guarded_job("bundle_live", 290, _bundle_live), trigger=IntervalTrigger(minutes=5), id="bundle_live",
                       replace_existing=True, max_instances=1, coalesce=True)
+    # 🧭 Fix 608 (2027-01-01 사장님 「가상 계좌 하나로 묶어서 개발하고 시험해줘」): 기간별 팀 가상 잔액을 시간마다 한 줄 — 주문·DB 쓰기 없음. 끄기 = team_enabled 0.
+    def _horizon_team():
+        from app.workers.horizon_team_worker import run_horizon_team_once
+        run_horizon_team_once()
+    scheduler.add_job(guarded_job("horizon_team", 120, _horizon_team), trigger=CronTrigger(minute="11"), id="horizon_team",
+                      replace_existing=True, max_instances=1, coalesce=True)
     # 🐋 Fix 604 (2026-12-30 사장님 「알트코인 상위 지갑도 지금부터 매일 저장해줘」): 상위 100개 지갑을 하루 한 번 파일로(매매 판단에 안 씀 · 바이낸스 호출 없음).
     def _holder_snapshot():
         from app.services.holder_snapshot import run_holder_snapshot_once

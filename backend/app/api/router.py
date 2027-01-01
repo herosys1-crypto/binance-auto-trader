@@ -33,6 +33,7 @@ from app.api.v1.orchestra_status import router as orchestra_status_router  # �
 from app.api.v1.terminal import router as terminal_router  # 🖥 선물거래 터미널 (터미널 화면 전용 집계)
 from app.api.v1.newpeak_live import router as newpeak_live_router  # 🪜 Fix 599
 from app.api.v1.bundle_live import router as bundle_live_router  # 🧺 Fix 603
+from app.api.v1.horizon_team import router as horizon_team_router  # 🧭 Fix 608
 from app.api.v1.auto_control import router as auto_control_router  # 🎛 Fix 374 자동매매 관제실
 
 api_router = APIRouter(prefix="/api/v1")
@@ -53,6 +54,7 @@ api_router.include_router(strategy_council_router)  # 🧑‍⚖️ Fix 430
 api_router.include_router(pump_flip_router)  # 🧪 Fix 500
 api_router.include_router(newpeak_live_router)  # 🪜 Fix 599
 api_router.include_router(bundle_live_router)  # 🧺 Fix 603
+api_router.include_router(horizon_team_router)  # 🧭 Fix 608
 api_router.include_router(bdiv_router)  # 🔻 Fix 586
 api_router.include_router(strategy_activity_router)  # 📨 Fix 517
 api_router.include_router(strategy_suggestions_router)  # 🌟 v132 전략 제안!

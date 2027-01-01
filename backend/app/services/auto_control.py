@@ -386,6 +386,19 @@ def _external_panels() -> list[Panel]:
         out.append(Panel(fam="", label="분산 묶음 LONG+SHORT · 하루 한 번 (Fix 603)", group=G_EXTERNAL, gate=gate, ctls=ctls, job="bundle_live", every="5분 · 주문은 매일 10:15", daily=False,
                          note="8개 일봉 로직을 한 계정에 합쳐 LONG·SHORT 약 50~60종목을 작게 나눠 든다 · 전면 중단과 별개로 이 칸으로만 켜고 끔 · 켜기 = 모드 on + 계정 + 쓸 돈 + 손실 한도 · "
                               "끄면 묶음 포지션을 모두 시장가로 정리 · 성적 = 위 「분산 묶음」 칸"))
+    # 🧭 Fix 608 기간별 팀 가상 계좌 — 주문 없음
+    TS = _mod_settings("app.services.horizon_team")
+    gate = _ctl_from(TS, "team_enabled", "가상 잔액 기록", "switch", off_means="0", ref="services/horizon_team.py (config)")
+    if gate is not None:
+        ref = "services/horizon_team.py (config)"
+        ctls = tuple(c for c in (
+            _ctl_from(TS, "team_capital_usdt", "가상 시작 금액 USDT", "num", lo=100, hi=100000000, ref=ref),
+            _ctl_from(TS, "team_trade_pct", "단기·중기 거래 하나의 크기 — 잔액의 %", "num", lo=0.1, hi=20, ref=ref),
+            _ctl_from(TS, "team_slots", "단기·중기 각각 동시 최대 거래 수", "int", lo=1, hi=50, ref=ref),
+            _ctl_from(TS, "team_loss_pct", "총 손실 한도 %", "num", lo=1, hi=90, ref=ref),
+        ) if c is not None)
+        out.append(Panel(fam="", label="기간별 팀 가상 계좌 · 주문 없음 (Fix 608)", group=G_EXTERNAL, gate=gate, ctls=ctls, job="horizon_team", every="1시간", daily=False,
+                         note="단기(Fix 606)·중기(Fix 607)·장기(Fix 603)의 가상 기록을 계좌 하나로 합쳐 본다 · 칸을 바꾸면 처음부터 다시 계산 · 성적 = 위 「기간별 팀 가상 계좌」 칸"))
     # 🧪 Fix 526 급등 정점 4H 완화(4hx) — 그림자 감시와 같은 모드 칸 · 실주문은 자기 증거금·손실 한도(관제실 자동 칸)를 넣어야 나간다
     gate = _ctl_from(S, "pumpflip4hx_mode", "모드", "mode3", ref="services/pump_flip_live.py (FAM_4HX · live_params)")
     if gate is not None:
@@ -559,7 +572,7 @@ WIN_OVER_90: dict[str, str] = {
 # ══════════════════════════════════════════════════════════════════════
 LINE_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
     # 🧪 Fix 505 (2026-12-02 사장님 「새 전략은 맨 위 묶음으로」 · 「못찾겠어」): 지금 운영하는 새 전략을 맨 위에
-    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx", "pumpflipi4", "npl", "bundle_mode")),
+    ("⓪ 새 전략 — 급등 정점 SHORT · 돌파 LONG", ("pumpflip", "pumpflip4hx", "pumpflipi4", "npl", "bundle_mode", "team_enabled")),
     ("① 사장님 핵심", ("top_short", "bottom_long", "surge_ladder")),
     ("② 볼밴 계열", ("pump_split", "bb_swing", "bb_mid_line", "bb_break")),
     ("③ 재진입 · 추가", ("bb_reentry", "success_reentry", "managed_reentry", "ladder_restart_enabled",
