@@ -12,15 +12,15 @@ roi = st.one_of(st.none(), st.just(float("nan")), st.floats(-100, 300))
 def books(draw):
     out = []
     for i in range(draw(st.integers(0, 25))):
-        a = draw(st.integers(-5, 200)); b = draw(st.one_of(st.none(), st.integers(0, 90)))
-        out.append({"id": i, "group": draw(st.sampled_from(["short", "mid"])), "symbol": draw(st.sampled_from("ABC")), "side": draw(st.sampled_from([1, -1])), "entry_t": S + a * H, "entry": 1.0,
+        a = draw(st.integers(-5, 200)); b = draw(st.one_of(st.none(), st.integers(-2, 90)))
+        out.append({"id": i, "group": draw(st.sampled_from(["short", "mid"])), "symbol": draw(st.sampled_from("ABC")), "side": draw(st.sampled_from([1, -1])), "entry_t": S + a * H, "entry": draw(st.sampled_from([1.0] * 9 + [0.0, float("nan")])),
                     "end": None if b is None else S + (a + b) * H, "roi": draw(roi)})
     days = draw(st.dictionaries(st.integers(D0 - 1, D0 + 9), st.one_of(st.none(), st.floats(-.3, .3)), max_size=11))
     cfg = {"capital": draw(st.sampled_from([100.0, 10_000.0])), "pct": draw(st.floats(.1, 20)), "slots": draw(st.integers(1, 4)), "loss_pct": draw(st.floats(1, 90))}
     return out, days, cfg, draw(st.integers(0, 260)), draw(st.one_of(st.none(), st.integers(0, 200)))
 
 
-def run(x, d, c, n, h): return T.replay(x, d, c, S + n * H, halt_at=None if h is None else S + h * H)
+def run(x, d, c, n, h): return T.replay(x, d, c, S, S + n * H, halt_at=None if h is None else S + h * H)
 
 
 @given(books())
@@ -48,13 +48,13 @@ def test_h3_past_curve_never_changes(b, m):
 def test_h4_slots_and_halt(b):
     x, d, c, n, h = b
     full = run(*b)
-    for k in range(0, n + 1, 7):
+    for k in range(0, n + 1):
         a = run(x, d, c, k, h)
         for g in ("short", "mid"):
             assert sum(o["group"] == g for o in a["open"]) <= c["slots"]
         if full["halted_at"] is not None:
             assert all(o["entry_t"] <= full["halted_at"] for o in a["open"])
-    seen = sum(v[k] for v in full["count"].values() for k in ("closed", "full", "halted")) + len(full["open"])
+    seen = sum(v[k] for v in full["count"].values() for k in ("closed", "full", "halted", "bad")) + len(full["open"])
     assert seen == sum(S <= t["entry_t"] <= S + n * H for t in x)               # 모든 거래가 정확히 한 곳에 세어진다
 
 

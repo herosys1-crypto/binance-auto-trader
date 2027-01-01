@@ -66,17 +66,24 @@ def snap_key(cfg: dict) -> str:
     return f"{SNAP}{cfg['capital']:g}:{cfg['pct']:g}:{cfg['slots']}:{cfg['loss_pct']:g}"
 
 
-def replay(trades: list[dict], days: dict[int, float | None], cfg: dict, now: int, start: int = START, halt_at: int | None = None) -> dict:
-    """가상 기록 → 계좌. trades = {id, group, symbol, side, entry_t, entry, end, roi}. 같은 시각 = 청산 → 날 수익 → 새 날 기준 → 진입."""
+def replay(trades: list[dict], days: dict[int, float | None], cfg: dict, start: int, now: int, halt_at: int | None = None) -> dict:
+    """가상 기록 → 계좌. trades = {id, group, symbol, side, entry_t, entry, end, roi}. 같은 시각 = 청산 → 날 수익 → 새 날 기준 → 진입.
+
+    halt_at = 평가 잔액이 한도에 닿은 것을 본 시각. 그 시각까지 들어간 거래는 그대로 두고 그 뒤부터 멈춘다(소급 취소 없음)."""
     cap = float(cfg["capital"])
     floor = cap * (1 - cfg["loss_pct"] / 100)
     ev: list[tuple] = []
+    n = {g: {"closed": 0, "win": 0, "full": 0, "halted": 0, "unknown": 0, "bad": 0} for g in (SHORT, MID)}
     for x in trades:
         if x["group"] not in (SHORT, MID) or not start <= x["entry_t"] <= now:
             continue
+        e = num(x["entry"])
+        if e is None or e <= 0 or x["end"] is not None and x["end"] < x["entry_t"]:      # 깨진 기록은 계산에 넣지 않고 세어서 드러낸다
+            n[x["group"]]["bad"] += 1
+            continue
         ev.append((x["entry_t"], 3, str(x["group"]), x["id"], "open", x))
         if x["end"] is not None and x["end"] <= now:
-            ev.append((max(x["end"], x["entry_t"]), 1 if x["end"] > x["entry_t"] else 4, str(x["group"]), x["id"], "close", x))
+            ev.append((x["end"], 1 if x["end"] > x["entry_t"] else 4, str(x["group"]), x["id"], "close", x))
     first, last = -(-start // D1), now // D1
     for d in range(first, last + 1):
         ev.append((d * D1, 2, "", d, "begin", None))
@@ -86,7 +93,6 @@ def replay(trades: list[dict], days: dict[int, float | None], cfg: dict, now: in
     cash, parts = cap, {SHORT: 0.0, MID: 0.0, LONG: 0.0}
     held: dict = {}
     base: dict[int, float] = {}
-    n = {g: {"closed": 0, "win": 0, "full": 0, "halted": 0, "unknown": 0} for g in (SHORT, MID)}
     coins: dict[str, float] = {}
     missing: list[int] = []
     curve: list[tuple[int, float]] = []
@@ -96,7 +102,7 @@ def replay(trades: list[dict], days: dict[int, float | None], cfg: dict, now: in
         if halted is None and cash <= floor and (t != prev or kind in ("begin", "open")):      # 같은 시각의 청산·날 수익을 모두 더한 뒤에 본다
             halted = prev
         prev = t
-        if halted is None and halt_at is not None and t >= halt_at:
+        if halted is None and halt_at is not None and t > halt_at:
             halted = halt_at
         if kind == "begin":
             curve.append((key, cash))
@@ -105,7 +111,7 @@ def replay(trades: list[dict], days: dict[int, float | None], cfg: dict, now: in
         elif kind == "day":
             if key in base:
                 r = num(days.get(key))
-                if r is None:
+                if r is None or not isfinite(cash + base[key] * r):
                     missing.append(key)
                 else:
                     cash += base[key] * r
@@ -121,7 +127,7 @@ def replay(trades: list[dict], days: dict[int, float | None], cfg: dict, now: in
         elif (h := held.pop(key, None)) is not None:
             g, r = h["group"], num(x["roi"])
             n[g]["closed"] += 1
-            if r is None:
+            if r is None or not isfinite(cash + h["usdt"] * r):
                 n[g]["unknown"] += 1
             else:
                 p = h["usdt"] * r / 100
@@ -142,7 +148,7 @@ def unrealized(rows: list[dict], marks: dict) -> tuple[float, list[str]]:
     total, miss = 0.0, []
     for h in rows:
         m, e = num(marks.get(h["symbol"])), num(h["entry"])
-        if m is None or e is None or m <= 0 or e <= 0:
+        if m is None or e is None or m <= 0 or e <= 0 or not isfinite(total + 2 * h["usdt"] * (m / e)):
             miss.append(h["symbol"])
             h["pnl"] = None
             continue
@@ -188,7 +194,7 @@ def load_snaps(r, cfg: dict) -> list[dict]:
     for k, v in (r.hgetall(snap_key(cfg)) or {}).items():
         try:
             x = json.loads(v)
-            t, eq = int(k), num(x["eq"])
+            t, eq = int(x.get("at") or k), num(x["eq"])                     # at = 실제로 잰 시각(칸 이름은 정시)
         except (TypeError, ValueError, KeyError):
             continue
         if eq is not None:
@@ -231,9 +237,9 @@ def board(db, r, now: int) -> dict:
     cfg = load_config(db)
     trades, days = load_records(db)
     db.rollback()                                                           # 시세를 받는 동안 DB 연결을 붙들지 않는다
-    snaps = load_snaps(r, cfg)
+    snaps = [s for s in load_snaps(r, cfg) if s["t"] <= now]
     floor = cfg["capital"] * (1 - cfg["loss_pct"] / 100)
     hit = next((s["t"] for s in snaps if not s["miss"] and s["eq"] <= floor), None)
-    a = replay(trades, days, cfg, now, halt_at=hit)
+    a = replay(trades, days, cfg, START, now, halt_at=hit)
     up, miss = unrealized(a["open"], prices(r, {h["symbol"] for h in a["open"]}, now))
     return {"cfg": cfg, "now": now, **a, "unrealized": up, "no_price": miss, "equity": a["cash"] + up, "drawdown_pct": drawdown(snaps + [{"t": now, "eq": a["cash"] + up, "miss": bool(miss)}], cfg["capital"]), "snaps": snaps}

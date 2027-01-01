@@ -23,9 +23,12 @@ def tr(i, g, a, b, roi, side=1, sym="AUSDT"):
     return {"id": i, "group": g, "symbol": sym, "side": side, "entry_t": S + a * H, "entry": 1.0, "end": None if b is None else S + b * H, "roi": roi}
 
 
+def rp(x, d, c, now, **k): return T.replay(x, d, c, S, now, **k)
+
+
 def test_hand_computed_account():
     d0 = S // D
-    a = T.replay([tr(1, "short", 1, 5, 36.0), tr(2, "mid", 6, 30, -15.0, -1), tr(3, "mid", 40, None, None)], {d0: 0.01, d0 + 1: -0.02}, CFG, S + 49 * H)
+    a = rp([tr(1, "short", 1, 5, 36.0), tr(2, "mid", 6, 30, -15.0, -1), tr(3, "mid", 40, None, None)], {d0: 0.01, d0 + 1: -0.02}, CFG, S + 49 * H)
     c1 = 10_000 + 200 * .36                                                    # 단기: 10,000 의 2% = 200
     u2 = c1 * .02                                                              # 중기 금액은 그때 확정 잔액으로
     c2 = c1 + 10_000 * .01                                                     # 첫날 묶음은 그 날 0시 잔액에
@@ -41,36 +44,46 @@ def test_hand_computed_account():
 
 def test_close_frees_the_slot_for_an_entry_at_the_same_moment():
     c = {**CFG, "slots": 1}
-    a = T.replay([tr(1, "mid", 1, 5, -15.0, -1), tr(2, "mid", 5, None, None), tr(3, "mid", 6, 7, 50.0), tr(4, "short", 6, None, None)], {}, c, S + 10 * H)
+    a = rp([tr(1, "mid", 1, 5, -15.0, -1), tr(2, "mid", 5, None, None), tr(3, "mid", 6, 7, 50.0), tr(4, "short", 6, None, None)], {}, c, S + 10 * H)
     assert [h["id"] for h in a["open"]] == [2, 4] and a["count"]["mid"]["full"] == 1 and a["parts"]["mid"] == pytest.approx(-30)
 
 
 def test_loss_limit_stops_entries_and_bundle_but_lets_open_trades_finish():
     d0 = S // D
     x = [tr(1, "short", 30, 60, 10.0), tr(2, "short", 50, None, None)]
-    a = T.replay(x, {d0: 0.0, d0 + 1: -0.25, d0 + 2: 0.5}, CFG, S + 100 * H)
+    a = rp(x, {d0: 0.0, d0 + 1: -0.25, d0 + 2: 0.5}, CFG, S + 100 * H)
     assert a["halted_at"] == S + 48 * H and a["parts"]["long"] == pytest.approx(-2500) and a["parts"]["short"] == pytest.approx(20)
     assert a["count"]["short"]["halted"] == 1 and a["open"] == []
-    b = T.replay(x, {d0: 0.0, d0 + 1: 0.1, d0 + 2: 0.5}, CFG, S + 100 * H, halt_at=S + 40 * H)      # 평가 손실로 먼저 닿은 경우
+    b = rp(x, {d0: 0.0, d0 + 1: 0.1, d0 + 2: 0.5}, CFG, S + 100 * H, halt_at=S + 40 * H)      # 평가 손실로 먼저 닿은 경우
     assert b["halted_at"] == S + 40 * H and b["parts"]["long"] == pytest.approx(1000) and b["count"]["short"]["halted"] == 1
 
 
 def test_simultaneous_closes_are_summed_before_the_limit_is_checked():
     c = {**CFG, "pct": 20.0, "loss_pct": 10.0}
     for lose, win in ((1, 2), (2, 1)):                                          # 번호 순서와 상관없이
-        a = T.replay([tr(lose, "mid", 1, 5, -60.0), tr(win, "mid", 1, 5, 60.0), tr(3, "mid", 5, None, None)], {}, c, S + 6 * H)
+        a = rp([tr(lose, "mid", 1, 5, -60.0), tr(win, "mid", 1, 5, 60.0), tr(3, "mid", 5, None, None)], {}, c, S + 6 * H)
         assert a["halted_at"] is None and [h["id"] for h in a["open"]] == [3]
-    a = T.replay([tr(1, "mid", 1, 5, -60.0), tr(2, "mid", 5, None, None)], {}, c, S + 6 * H)
+    a = rp([tr(1, "mid", 1, 5, -60.0), tr(2, "mid", 5, None, None)], {}, c, S + 6 * H)
     assert a["halted_at"] == S + 5 * H and a["open"] == []
-    assert T.replay([], {}, c, S + 6 * H, halt_at=S + 5 * H)["halted_at"] == S + 5 * H and T.replay([], {}, c, S + 4 * H, halt_at=S + 5 * H)["halted_at"] is None
+    assert rp([], {}, c, S + 6 * H, halt_at=S + 5 * H)["halted_at"] == S + 5 * H and rp([], {}, c, S + 4 * H, halt_at=S + 5 * H)["halted_at"] is None
 
 
 def test_unknown_results_are_counted_not_guessed():
     d0 = S // D
-    a = T.replay([tr(1, "mid", 1, 2, None), tr(2, "mid", 1, 2, float("nan")), tr(3, "mid", -5, 2, 50.0)], {d0: None}, CFG, S + 25 * H)
+    a = rp([tr(1, "mid", 1, 2, None), tr(2, "mid", 1, 2, float("nan")), tr(3, "mid", -5, 2, 50.0)], {d0: None}, CFG, S + 25 * H)
     assert a["cash"] == 10_000 and a["count"]["mid"]["unknown"] == 2 and a["missing"] == [d0]
     up, miss = T.unrealized([{"symbol": "X", "entry": 1.0, "side": 1, "usdt": 5}, {"symbol": "Y", "entry": 1.0, "side": 1, "usdt": 5}], {"X": 0, "Y": Decimal("2")})
     assert miss == ["X"] and up == pytest.approx(5 * .998)
+
+
+def test_broken_records_and_overflow_are_excluded_and_counted():
+    bad = [{**tr(i, "mid", 1, 2, 50.0), "entry": e} for i, e in enumerate((0, -1.0, float("nan"), float("inf"), None))] + [tr(9, "mid", 5, 2, 50.0)]
+    a = rp(bad, {}, CFG, S + 9 * H)
+    assert a["cash"] == 10_000 and a["count"]["mid"]["bad"] == 6 and a["count"]["mid"]["closed"] == 0 and a["open"] == []
+    b = rp([tr(1, "mid", 1, 2, 1e308), tr(2, "mid", 1, 2, -1e308), tr(3, "mid", 1, 3, 10.0)], {}, CFG, S + 9 * H)
+    assert b["cash"] == pytest.approx(10_020) and b["count"]["mid"]["unknown"] == 2
+    up, miss = T.unrealized([{"symbol": "X", "entry": 1e-200, "side": 1, "usdt": 5}], {"X": 1e200})
+    assert up == 0 and miss == ["X"]
 
 
 def test_config_falls_back_and_says_so():
@@ -132,6 +145,21 @@ def test_snapshot_below_the_limit_halts_from_that_hour(db):
     db.r.hset(key, str(S + 2 * H), json.dumps({"eq": 7999, "miss": 0}))
     b = T.board(db, db.r, S + 9 * H)
     assert b["halted_at"] == S + 2 * H and b["open"] == [] and b["drawdown_pct"] == pytest.approx(20.01)
+
+
+def test_limit_seen_late_in_the_hour_does_not_erase_the_trade_that_caused_it(db, monkeypatch):
+    now = S + H + 30 * 60_000
+    db.add_all([row(1, "tf_s1", "AUSDT", 1 + 1 / 6), row(2, "tf_s1", "BUSDT", 1.75)]); db.commit()
+    monkeypatch.setattr(T, "unrealized", lambda rows, marks: (-2100.0, []))    # 평가 손실로 한도에 닿은 시각 = 1시 30분
+    assert K.run_horizon_team_once(now)["equity"] == 7900
+    b = T.board(db, db.r, S + 9 * H)
+    assert b["halted_at"] == now and [o["id"] for o in b["open"]] == [1] and b["count"]["mid"]["halted"] == 1
+
+
+def test_future_snapshots_are_not_used(db):
+    db.r.hset(T.snap_key(CFG), str(S + 10 * H), json.dumps({"at": S + 10 * H, "eq": 7000, "miss": 0}))
+    b = T.board(db, db.r, S + 2 * H)
+    assert b["halted_at"] is None and b["drawdown_pct"] == 0
 
 
 def test_prices_are_shared_for_five_minutes_and_expire(db, monkeypatch):

@@ -9,7 +9,7 @@
     if (!el) return;
     let d;
     try { d = await api('/horizon-team'); } catch (e) { el.innerHTML = `<p class="muted">기간별 팀 칸을 불러오지 못했습니다: ${esc(e.message || e)}</p>`; return; }
-    const row = p => `<tr><td>${esc(p.name)}</td><td>${sg(p.pnl)}</td><td>${p.closed == null ? '하루 한 번' : `${n(p.open)}개 · 끝남 ${n(p.closed)}(이김 ${n(p.win)})${p.full ? ` · 자리 없어 못 탐 ${n(p.full)}` : ''}${p.unknown ? ` · 확인 불가 ${n(p.unknown)}` : ''}`}</td></tr>`;
+    const row = p => `<tr><td>${esc(p.name)}</td><td>${sg(p.pnl)}</td><td>${p.closed == null ? '하루 한 번' : `${n(p.open)}개 · 끝남 ${n(p.closed)}(이김 ${n(p.win)})${p.full ? ` · 자리 없어 못 탐 ${n(p.full)}` : ''}${p.unknown ? ` · 확인 불가 ${n(p.unknown)}` : ''}${p.bad ? ` · 깨진 기록 ${n(p.bad)}` : ''}`}</td></tr>`;
     const open = d.open.length ? `<details><summary>지금 든 가상 거래 ${n(d.open.length)}개</summary><p>${d.open.map(x => `${esc(x.part)} ${esc(x.symbol)} ${esc(x.side)} ${n(x.usdt)} USDT ${x.pnl == null ? '시세 없음' : sg(x.pnl)}`).join('<br>')}</p></details>` : '';
     const notes = [d.why, d.halted_at ? `총 손실 한도에 닿아 ${new Date(d.halted_at).toLocaleString('ko-KR')}부터 새 진입을 멈춤` : '', d.missing_days.length ? `묶음 기록이 아직 없는 날: ${d.missing_days.slice(-5).join(', ')}` : '',
       d.no_price.length ? `시세를 모르는 종목: ${d.no_price.join(', ')}` : '', d.on ? '' : '시간별 기록 꺼짐'].filter(Boolean);

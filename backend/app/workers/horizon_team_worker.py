@@ -23,5 +23,5 @@ def run_horizon_team_once(now: int | None = None) -> dict:
         if not T.load_config(db)["on"]:
             return {"skipped": "off"}
         b = T.board(db, r, now)
-    r.hset(T.snap_key(b["cfg"]), str(now // H1 * H1), json.dumps({"eq": round(b["equity"], 6), "cash": round(b["cash"], 6), "miss": len(b["no_price"])}))
+    r.hset(T.snap_key(b["cfg"]), str(now // H1 * H1), json.dumps({"at": now, "eq": round(b["equity"], 6), "cash": round(b["cash"], 6), "miss": len(b["no_price"])}))
     return {"skipped": None, "equity": b["equity"]}
