@@ -138,12 +138,12 @@ def lab(monkeypatch):
     from sqlalchemy.ext.compiler import compiles
     compiles(BigInteger, "sqlite")(lambda *a, **k: "INTEGER")
     Row.__table__.create(eng)
-    L = SimpleNamespace(db=sessionmaker(bind=eng), r=Redis(), bars=path(), now=0, fail=set(), fund=[], sent=[], calls=[], status="TRADING", mode="shadow", listed=OLD)
+    L = SimpleNamespace(db=sessionmaker(bind=eng), r=Redis(), bars=path(), now=0, fail=set(), fund=[], sent=[], calls=[], status="TRADING", mode="shadow", listed=OLD, gone=4133404800000)
 
     class BC:
         def __init__(self, **k): assert k == {"api_key": "", "api_secret": "", "is_testnet": False}
         def get_exchange_info(self):
-            return {"symbols": [{"symbol": s, "quoteAsset": "USDT", "contractType": "PERPETUAL", "status": st, "underlyingType": "COIN", "onboardDate": L.listed}
+            return {"symbols": [{"symbol": s, "quoteAsset": "USDT", "contractType": "PERPETUAL", "status": st, "underlyingType": "COIN", "onboardDate": L.listed, "deliveryDate": L.gone if s == "AUSDT" else 4133404800000}
                                 for s, st in (("AUSDT", L.status), ("ZUSDT", "TRADING"))]}
         def get_24hr_ticker(self): return [{"symbol": "AUSDT", "highPrice": "4.05", "lowPrice": "1", "quoteVolume": "5e7"}]
         def get_klines(self, *, symbol, interval, limit=0):
@@ -294,3 +294,22 @@ def test_worker_looks_back_when_redis_lost_the_seat(lab):
     lab.r.clear()
     lab.at(809)
     assert lab.brief() == FULL
+
+
+def test_coin_about_to_be_delisted_opens_nothing_and_leaves_the_long(lab):
+    """Fix 612: 거래 종료일이 잡히면 새 탐색·LONG 을 열지 않고, 열린 LONG 은 방금 마감한 봉의 종가로 나온다. 세기용 SHORT 은 그대로 둔다."""
+    for k in range(801, 807):
+        lab.at(k)
+    before = lab.brief(); assert ("fc_l3", 806, "OPEN", None) in before
+    lab.gone = T0 + 900 * H; s = lab.at(807)
+    assert s["ending"] == ["AUSDT"] and ("fc_l3", 806, "CLOSED", "폐지예정") in lab.brief() and len(lab.brief()) == len(before)
+    x = [r for r in lab.rows() if r.mode == "fc_l3"][0]
+    assert float(x.exit_price) == lab.bars[806]["c"] and x.roi_pct is not None
+    lab.more(12); lab.at(len(lab.bars) - 1); assert len(lab.brief()) == len(before)
+
+
+def test_delisting_notice_blocks_the_long_when_the_scout_stops(lab):
+    for k in range(801, 806):
+        lab.at(k)
+    lab.gone = T0 + 900 * H; lab.at(806)
+    assert [x for x in lab.brief() if x[0] != "fc_s"] == [] and lab.brief()[1][2:] == ("CLOSED", "손절")

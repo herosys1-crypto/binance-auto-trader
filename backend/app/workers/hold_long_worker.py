@@ -15,6 +15,7 @@ from decimal import Decimal
 from app.core.database import SessionLocal
 from app.core.redis_client import get_redis_client
 from app.services import hold_long as F
+from app.services.delisting import ending, leave
 from app.services.prepump_long import is_coin
 from app.services.tier_flip import ok_price, short_history
 from app.workers import pump_flip_worker as W
@@ -138,12 +139,12 @@ def apply_events(db, sym: str, ids: dict, events: list[dict], funding) -> tuple[
     return n[0], n[1], lines
 
 
-def process_symbol(db, bc, sym: str, alive: bool, since: int, upto: int, now: int, btc: dict) -> dict:
-    """한 종목. alive=False = 거래가 끝난 종목(닫기만). 하나라도 실패하면 예외 → 이 종목만 되돌리고 같은 자리부터 다시."""
+def process_symbol(db, bc, sym: str, alive: bool, since: int, upto: int, now: int, btc: dict, stop: bool = False) -> dict:
+    """한 종목. alive=False = 거래가 끝난 종목(닫기만) · stop = 상장폐지 예정(새로 사지 않고 지금 나온다, Fix 612). 하나라도 실패하면 예외 → 이 종목만 되돌리고 같은 자리부터 다시."""
     out = {"opened": 0, "closed": 0, "seat": upto, "gap": False, "lines": []}
     held, ends, src = load_rows(db, sym, upto)
     db.rollback()                                                           # 조회하는 동안 DB 연결을 붙들지 않는다
-    if not alive and not held:
+    if (stop or not alive) and not held:
         return out
     try:
         old = held and min(x["entry_t"] for x in held) < upto - 980 * H1       # 오래 멈췄다 돌아왔으면 진입 봉까지 길게 받는다
@@ -154,10 +155,15 @@ def process_symbol(db, bc, sym: str, alive: bool, since: int, upto: int, now: in
         bars, opens = [], {}                                                # 거래가 끝난 종목은 시세 조회가 거절된다
     if alive and (not bars or bars[-1]["t"] < upto):
         raise ValueError("마감 봉이 아직 없음")
-    res = F.walk(bars, held, ends, src if alive else [], since if alive else upto + H1, upto, opens, btc)
+    res = F.walk(bars, held, ends, src if alive and not stop else [], since if alive and not stop else upto + H1, upto, opens, btc)
     ev = res["events"]
+    if stop:
+        ev, out_now = leave(held, ev, bars, upto)
+        for e in out_now:
+            e["fills"] = F.climb(g, e["entry"], e["entry_t"], bars, upto)["fills"] if isinstance(g := F.LEGS[e["mode"]], F.Ladder) else None
+        ev += out_now
     ev += forced(held, {(e["mode"], e["entry_t"]) for e in ev if e["kind"] == "close"}, bars, alive, upto)
-    if alive and (res["gap"] or short_history(bars, since - H1, upto, True)):
+    if alive and (res["gap"] or not stop and short_history(bars, since - H1, upto, True)):
         out["gap"], out["seat"] = True, since - H1                          # 열린 거래나 신호에 필요한 봉이 비었다 → 채워질 때까지 자리를 옮기지 않는다(최대 12시간)
     if alive and res["dropped_at"] is not None:
         out["seat"] = min(out["seat"], res["dropped_at"] - H1)                                # 진입 시가가 아직 없음 → 그 봉부터 다시(최대 12시간)
@@ -224,6 +230,8 @@ def run_hold_long_once() -> dict:
                 if s.get("quoteAsset") == "USDT" and s.get("contractType") == "PERPETUAL" and s.get("status") == "TRADING" and is_coin(s)}
         if not live or not tick:
             return done("universe_empty")
+        gone = ending(info, now)
+        stat["ending"] = sorted(gone)[:10]
         try:
             btc = F.btc_up(to_bars(bc.get_klines(symbol="BTCUSDT", interval="1h", limit=1000) or [], now)[0], upto)
         except Exception as e:                                              # noqa: BLE001 — 급등 초입 새 진입만 기다린다(그 신호의 자리를 남긴다) · 청산과 따라 열기는 계속
@@ -241,7 +249,7 @@ def run_hold_long_once() -> dict:
             try:
                 if get_ip_ban_remaining_sec() > 0:
                     raise RuntimeError("ip_ban")
-                res = process_symbol(db, bc, sym, sym in live, seen + H1, upto, now, btc)
+                res = process_symbol(db, bc, sym, sym in live, seen + H1, upto, now, btc, sym in gone)
             except Exception as e:                                          # noqa: BLE001 — 한 종목 실패는 그 종목만 되돌린다
                 db.rollback()
                 pend[sym] = seen

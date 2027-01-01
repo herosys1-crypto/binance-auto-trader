@@ -150,13 +150,13 @@ def lab(monkeypatch):
     from sqlalchemy.ext.compiler import compiles
     compiles(BigInteger, "sqlite")(lambda *a, **k: "INTEGER")
     Row.__table__.create(eng)
-    L = SimpleNamespace(db=sessionmaker(bind=eng), r=Redis(), bars=path(tail=CALM * 8), now=0, fail=set(), fund=[], sent=[], calls=[], status="TRADING", mode="shadow", btc=[])
+    L = SimpleNamespace(db=sessionmaker(bind=eng), r=Redis(), bars=path(tail=CALM * 8), now=0, fail=set(), fund=[], sent=[], calls=[], status="TRADING", mode="shadow", btc=[], gone=4133404800000)
     L.btc = [bar(k, 1, 2, 1, 1 + k * 1e-6) for k in range(3000)]
 
     class BC:
         def __init__(self, **k): assert k == {"api_key": "", "api_secret": "", "is_testnet": False}
         def get_exchange_info(self):
-            return {"symbols": [{"symbol": s, "quoteAsset": "USDT", "contractType": "PERPETUAL", "status": st, "underlyingType": "COIN", "onboardDate": T0}
+            return {"symbols": [{"symbol": s, "quoteAsset": "USDT", "contractType": "PERPETUAL", "status": st, "underlyingType": "COIN", "onboardDate": T0, "deliveryDate": L.gone if s == "AUSDT" else 4133404800000}
                                 for s, st in (("AUSDT", L.status), ("BTCUSDT", "TRADING"), ("ZUSDT", "TRADING"))]}
         def get_24hr_ticker(self): return [{"symbol": "AUSDT", "highPrice": "1.3", "lowPrice": "1", "quoteVolume": "5e7"}, {"symbol": "ZUSDT", "highPrice": "1.05", "lowPrice": "1", "quoteVolume": "5e7"}]
         def get_klines(self, *, symbol, interval, limit=0):
@@ -297,3 +297,33 @@ def test_missing_btc_or_old_bar_never_stops_exits_and_keeps_the_signal(lab):
     assert len(lab.all()) == 1 and json.loads(lab.r[K.BAR_KEY])["sym"]["AUSDT"] == T0 + 739 * H
     lab.bars.insert(300, gone); lab.at(746)
     assert ("ss_l1l", 741) in [x[:2] for x in lab.all()]
+
+
+def test_coin_about_to_be_delisted_is_not_bought_and_is_sold_now(lab):
+    """Fix 612: 거래 종료일이 잡히면 새로 사지도 더 사지도 않고, 열린 거래는 방금 마감한 봉의 종가로 나온다."""
+    lab.seat(739); lab.source("fc_l3", 741); lab.at(741)
+    assert {x[2] for x in lab.all()} == {"OPEN"} and len(lab.all()) == 5
+    lab.bars[742].update(o=1.3, h=1.3, l=1.0, c=1.1); lab.gone = T0 + 900 * H                     # 이 봉에서 사다리 2단계(1.04)도 닿았다
+    s = lab.at(743)
+    assert s["ending"] == ["AUSDT"] and s["failed"] == [] and {x[3] for x in lab.all() if x[0] in F.LEGS} == {"폐지예정"}
+    got = {x.mode: float(x.roi_pct) for x in lab.rows() if x.mode in F.LEGS}
+    assert got["ss_l1x"] == pytest.approx((1.1 / 1.3 - 1) * 100 - .2, abs=.01)
+    assert got["ss_l1l"] == pytest.approx((1000 * (1.1 / 1.3 - 1.002) + 2000 * (1.1 / 1.04 - 1.002)) / 100, abs=.01)     # 이미 닿은 단계는 손익에 넣는다
+    n = len(lab.all()); lab.more(6); lab.at(746); assert len(lab.all()) == n                      # 다시 사지 않는다
+
+
+def test_delisting_notice_before_entry_or_with_a_hole(lab):
+    lab.gone = T0 + 900 * H; lab.seat(739); lab.at(741); assert lab.all() == []
+    lab.gone = 4133404800000; lab.seat(739); lab.at(741); assert ONE[0] in lab.all()
+    hole = lab.bars.pop(743); lab.gone = T0 + 900 * H
+    lab.at(745); assert {x[2] for x in lab.all()} == {"OPEN"}                                     # 봉이 비면 그사이 익절을 알 수 없어 기다린다
+    lab.bars.insert(743, hole); lab.at(746); assert {x[3] for x in lab.all()} == {"폐지예정"}
+
+
+def test_ending_reads_only_real_dates():
+    from app.services.delisting import NEAR, ending
+    row = lambda **k: {"symbol": "A", "contractType": "PERPETUAL", "status": "TRADING", "deliveryDate": 2000, **k}   # noqa: E731
+    assert ending({"symbols": [row()]}, 1000) == {"A": 2000} and ending({"symbols": [row()]}, 3000) == {"A": 2000}
+    for bad in (row(deliveryDate=4133404800000), row(deliveryDate=1000 + NEAR), row(status="SETTLING"), row(contractType="CURRENT_QUARTER"), row(deliveryDate=None), row(deliveryDate=0), row(deliveryDate="2000"), row(deliveryDate=True)):
+        assert ending({"symbols": [bad]}, 1000) == {}
+    assert ending(None, 1) == {} == ending({}, 1)
