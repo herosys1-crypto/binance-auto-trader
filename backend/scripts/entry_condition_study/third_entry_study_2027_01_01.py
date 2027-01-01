@@ -14,6 +14,7 @@ from numpy.lib.stride_tricks import sliding_window_view as sw
 from big_win_short_funding_lib import fund
 P = os.environ["PANEL"]; J = json.load(open(P + ".json")); T0 = J["t0"]; DEC = os.environ.get("MODE") == "dec"
 MAIN = [(a, b) for a in (.15, .25) for b in (.2, .4, .6)]; SC = (.08, .15)
+FLIP = [(a, b) for a in (.15, .25) for b in (.2, .4, 1.)]                 # nth_entry_study 가 쓰는 덧칸: 손절된 다음 봉에 반대로
 
 
 def roll(x, n, f):
@@ -39,6 +40,9 @@ def job(j):
         if cf is not None: A, B = np.searchsorted(kf, [T0 + a0 + e + 1, T0 + a0 + m + 1]); r -= s * (cf[B] - cf[A])
         return r * 100
     h7, l7, h30, l30 = roll(h, 168, np.max), roll(l, 168, np.min), roll(h, 720, np.max), roll(l, 720, np.min); out = []
+    def flip(e, why):
+        if why >= 0 or e >= n - 1 or bad[e]: return [np.nan] * len(FLIP)
+        z = min(e + 336, n); return [net(-s, *(lambda q: (q[0], e, e + q[1]))(leave(o[e:z], h[e:z], l[e:z], c[e:z], -s, a, b))) for a, b in FLIP]
     for s in (-1, 1):
         for tf in (1, 4):
             O, C = o[::tf], c[tf - 1::tf]; e = np.arange(1, len(C)) * tf + tf; i = e - 1; w = 3 * tf                      # e = 다음 봉 시작
@@ -54,7 +58,7 @@ def job(j):
                     z = min(e1 + 168, n); px, m, why = leave(o[e1:z], h[e1:z], l[e1:z], c[e1:z], s, a, .2); k += 1; top = xt[e1]; lt = e1; z = min(e1 + 336, n)
                     mr = []
                     for sl, tp in MAIN: p2, m2, _ = leave(o[e1:z], h[e1:z], l[e1:z], c[e1:z], s, sl, tp); mr.append(net(s, p2, e1, e1 + m2))
-                    out.append([s, tf, si, k, j, (T0 + a0 + e1) * 3600, net(s, px, e1, e1 + m), why, o[e1]] + mr); fr = e1 + m + 1
+                    out.append([s, tf, si, k, j, (T0 + a0 + e1) * 3600, net(s, px, e1, e1 + m), why, o[e1]] + mr + flip(e1 + m + 1, why)); fr = e1 + m + 1
                     if why >= 0: k = 0; top = None
     return out
 
@@ -74,10 +78,10 @@ def main():
         import time
         for nm in ("MAGMAUSDT",):
             if nm in J["syms"]:
-                for y in R[(R[:, 4] == J["syms"].index(nm)) & (R[:, 0] == -1)]: print(nm, f"{int(y[1])}h 탐색손절{SC[int(y[2])]*100:.0f} {int(y[3])}번째", time.strftime("%m-%d %H시", time.gmtime(y[5] + 32400)), f"진입 {y[8]:.4f} 탐색 {y[6]:+.1f}% 셋째식 " + " ".join(f"{v:+.0f}" for v in y[9:]))
+                for y in R[(R[:, 4] == J["syms"].index(nm)) & (R[:, 0] == -1)]: print(nm, f"{int(y[1])}h 탐색손절{SC[int(y[2])]*100:.0f} {int(y[3])}번째", time.strftime("%m-%d %H시", time.gmtime(y[5] + 32400)), f"진입 {y[8]:.4f} 탐색 {y[6]:+.1f}% 셋째식 " + " ".join(f"{v:+.0f}" for v in y[9:15]))
         R = R[R[:, 5] >= 1796083200]
         for s in (-1, 1):
-            X = R[(R[:, 0] == s) & (R[:, 3] == 3)]; print("12월 셋째", "SHORT" if s < 0 else "LONG", len(X), X[:, 9:].mean(0).round(1) if len(X) else "")
+            X = R[(R[:, 0] == s) & (R[:, 3] == 3)]; print("12월 셋째", "SHORT" if s < 0 else "LONG", len(X), X[:, 9:15].mean(0).round(1) if len(X) else "")
         return
     R = R[(R[:, 5] >= 1609459200) & (R[:, 5] < 1796083200)]; sp = 1704067200; rng = np.random.default_rng(5); best = []; npick = nok = 0
     for s in (-1, 1):
