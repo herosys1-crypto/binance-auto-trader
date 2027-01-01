@@ -62,3 +62,36 @@ def test_h4_slots_and_halt(b):
 def test_h5_scales_with_capital(b, k):
     a, z = run(*b), run(b[0], b[1], {**b[2], "capital": b[2]["capital"] * k}, b[3], b[4])
     assert z["cash"] == pytest.approx(a["cash"] * k) and z["halted_at"] == a["halted_at"] and [o["usdt"] for o in z["open"]] == pytest.approx([o["usdt"] * k for o in a["open"]])
+
+
+px = st.floats(1e-6, 1e6)
+opened = st.lists(st.fixed_dictionaries({"symbol": st.sampled_from("ABCDE"), "side": st.sampled_from([1, -1]), "entry": px, "usdt": st.floats(0, 1e6)}), max_size=12)
+bad = st.sampled_from([None, 0, -1.0, float("nan"), float("inf"), "x"])
+marks = st.dictionaries(st.sampled_from("ABCDE"), st.one_of(px, bad), max_size=5)
+
+
+def up(rows, m, **kw): return T.unrealized([{**r, **{k: f(r) for k, f in kw.items()}} for r in rows], m)
+
+
+@given(opened, marks)
+def test_h6_unrealized_matches_the_formula_and_reports_missing(rows, m):
+    good = {k: v for k, v in m.items() if isinstance(v, float) and 0 < v < float("inf")}
+    total, miss = up(rows, m)
+    want = [r["usdt"] * (r["side"] * (good[r["symbol"]] / r["entry"] - 1) - .002) for r in rows if r["symbol"] in good]
+    assert total == pytest.approx(sum(want), rel=1e-9, abs=1e-6 + 1e-9 * sum(map(abs, want)))
+    assert miss == sorted({r["symbol"] for r in rows} - set(good))
+
+
+@given(opened, marks, st.sampled_from([2.0, 10.0]))
+def test_h6_unrealized_scale_sign_and_flat(rows, m, k):
+    fee = T.COST / 100
+    a, miss = up(rows, m)
+    b, _ = up(rows, m, usdt=lambda r: r["usdt"] * k)
+    c, miss2 = up(rows, m, side=lambda r: -r["side"])
+    used = [r for r in rows if r["symbol"] not in miss]
+    size = sum(r["usdt"] for r in used)
+    tol = 1e-6 + 1e-9 * sum(r["usdt"] * (m[r["symbol"]] / r["entry"] + 1) for r in used)
+    assert b == pytest.approx(a * k, rel=1e-9, abs=tol * k)
+    assert miss2 == miss and a + c == pytest.approx(-2 * fee * size, rel=1e-9, abs=tol)      # 방향을 뒤집으면 비용만 두 번 남는다
+    flat, _ = T.unrealized([{**r, "symbol": str(i)} for i, r in enumerate(rows)], {str(i): r["entry"] for i, r in enumerate(rows)})
+    assert flat == pytest.approx(-fee * sum(r["usdt"] for r in rows), rel=1e-9, abs=1e-6)   # 시세 = 진입가 → 비용만큼만 손실
