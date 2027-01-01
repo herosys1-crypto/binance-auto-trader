@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "app" / "services"))
 import chart_shapes  # noqa: E402 — 차트 모양·추세선(QuantHarness 방식)
 
 BASE = "https://fapi.binance.com/fapi/v1/"

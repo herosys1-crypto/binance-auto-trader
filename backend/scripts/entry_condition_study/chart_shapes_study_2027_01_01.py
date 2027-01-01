@@ -1,6 +1,6 @@
 """차트 모양·추세선이 도움이 되나 (2027-01-01 사장님 「우리 차트 전문가를 계속 쓰면서, QuantHarness의 좋은 점만 더해서 분석하고 활용해줘」).
 
-사전등록(돌리기 전 고정 · 숫자는 Claude가 정함). 판정 코드 = scripts/chart_shapes.py 그대로(도구와 시험이 같은 함수).
+사전등록(돌리기 전 고정 · 숫자는 Claude가 정함). 판정 코드 = app/services/chart_shapes.py 그대로(도구와 시험이 같은 함수).
  자료 684종목 1시간봉 2021~2026-11. 봉 = 1시간·4시간. 24시간 거래대금 1천만 이상, 상장 60일 이상. 봉 마감에 판단, 다음 1시간봉 시가 진입.
  신호 = 모양 9가지를 위/아래로 깸(교과서대로 깬 쪽) · 지지선에서 튐 · 저항선에서 막힘 · 이중·머리어깨·깃발·V자·둥근 꼭대기/바닥 = 30가지 × 봉 2 × 범위 2(전체 / 사장님 단계 일반 3배 이상) = 120칸.
  잣대 ① 1시간봉 신호 24시간·4시간봉 신호 72시간 뒤 방향 수익(비용 0.2%+실제 펀딩비) ② ±8% 중 유리한 쪽 먼저(7일). 같은 종목·같은 신호 겹침 없음.
@@ -9,7 +9,7 @@
 import os, json, sys
 import numpy as np
 from concurrent.futures import ProcessPoolExecutor
-H0 = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [H0, os.path.dirname(H0)]
+H0 = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [H0]; sys.path.append(os.path.join(os.path.dirname(os.path.dirname(H0)), "app", "services"))
 from numpy.lib.stride_tricks import sliding_window_view as sw
 from big_win_short_funding_lib import fund
 import chart_shapes as CS
