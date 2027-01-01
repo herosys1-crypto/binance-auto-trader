@@ -39,6 +39,8 @@ SHADOW_MODES = {
     "tf_s1": "LONG 뒤집기 · 일반 SHORT", "tf_l1": "LONG 뒤집기 · 뒤집은 LONG", "tf_s2": "LONG 뒤집기 · 극단 SHORT", "tf_s3": "LONG 뒤집기 · 초극단 SHORT",      # Fix 607
     "cs_sup": "차트 모양 LONG · 4시간 지지선에서 튐", "cs_tri": "차트 모양 LONG · 1시간 상승 삼각형 위로 깸",      # Fix 609 · 손절·익절 없음(0)
     "fc_s": "3·4번째 LONG · 실패 세기용 SHORT(돈 안 넣음)", "fc_l3": "3·4번째 LONG · SHORT 두 번 실패 뒤", "fc_l4": "3·4번째 LONG · SHORT 세 번 실패 뒤",      # Fix 610
+    "ss_l1x": "1배·손절 없음 LONG · 급등 초입", "fc_l3n": "1배·손절 없음 LONG · 3번째", "fc_l4n": "1배·손절 없음 LONG · 4번째",      # Fix 611
+    "ss_l1l": "1배 LONG 사다리 1,000~4,000 · 급등 초입", "fc_l3l": "1배 LONG 사다리 1,000~4,000 · 3번째", "fc_l4l": "1배 LONG 사다리 1,000~4,000 · 4번째",
     **{f"npk{k}": f"새 최고점 사다리 {k}단계 ({n:,} USDT)" for k, n in ((3, 1200), (4, 2400))},      # Fix 598 · 1·2단계는 백 개가 넘을 수 있어 화면에 안 올린다
     # Fix 543 확인 진입 (「바로」 비교용 00 갈래는 1차 줄과 겹쳐 화면에 안 올린다)
     "cfm4h03": "급등 정점 4H · 3% 확인", "cfm4h10": "급등 정점 4H · 10% 확인",
@@ -64,6 +66,7 @@ NOTE_KEYS = {
     **{m: ("LONG 뒤집기",) for m in ("tf_s1", "tf_l1", "tf_s2", "tf_s3")},
     "cs_sup": ("차트 모양 LONG",), "cs_tri": ("차트 모양 LONG",),
     **{m: ("3·4번째 LONG",) for m in ("fc_s", "fc_l3", "fc_l4")},
+    **{m: ("손절 없음 LONG",) for m in ("ss_l1x", "fc_l3n", "fc_l4n", "ss_l1l", "fc_l3l", "fc_l4l")},
     **{f"npk{k}": ("새 최고점 사다리",) for k in (3, 4)},
     **{m: ("급등 정점 확인 진입",) for m in ("cfm4h03", "cfm4h10", "cfm4x03", "cfm4x10", "cfm4hi4", "cfm4xi4", "cfm4hs6", "cfm4xs6", "cfm4hn1", "cfm4xn1", "cfm4hg1", "cfm4xg1",
                                              "cfm4hg2", "cfm4xg2", "cfm4hg3", "cfm4xg3", "cfm4hh2", "cfm4xh2", "cfm4hh3", "cfm4xh3")},
@@ -191,7 +194,7 @@ def strategy_activity(ids: str | None = Query(None), db: Session = Depends(get_d
         if t.mode not in SHADOW_MODES:
             continue
         item = {"fam": SHADOW_MODES[t.mode], "mode": t.mode, "symbol": t.symbol, "side": t.side,
-                "entry": _f(t.entry_price), "sl": _f(t.sl_price), "tp": _f(t.tp_price) or None, "opened_at": _iso(t.opened_at),
+                "entry": _f(t.entry_price), "sl": _f(t.sl_price) or None, "tp": _f(t.tp_price) or None, "opened_at": _iso(t.opened_at),
                 "kids": kids.get((t.mode, t.symbol, t.side, int(t.signal_ts)), []),
                 "mgr": mgr_by.get((t.mode, t.symbol, t.side)), "note": None}
         keys = NOTE_KEYS.get(t.mode, ())

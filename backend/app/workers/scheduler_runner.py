@@ -1330,6 +1330,17 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="9,39"),
         id="fail_count_long", replace_existing=True, max_instances=1, coalesce=True,
     )
+
+    # 🫴 Fix 611 (2027-01-02 사장님 「1배·손절 없음 LONG 가상매매로 개발하고 시험해줘」): 급등 초입 + Fix 610 자리를 손절 없이 — 주문 없음.
+    #   매시 :14 · :44 (Fix 610 이 :09 · :39 에 적은 뒤). 끄기 = hold_long_mode = off.
+    def _hold_long():
+        from app.workers.hold_long_worker import run_hold_long_once
+        run_hold_long_once()
+    scheduler.add_job(
+        guarded_job("hold_long", 600, _hold_long),
+        trigger=CronTrigger(minute="14,44"),
+        id="hold_long", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🪜 Fix 599 (2026-12-27 사장님 「바로 실전 자동매매를 통해서 검증하고 수정할수 있게」): 새 최고점 사다리 실주문 — 1분마다.
     #   끄기 = npl_mode shadow (새 진입만 멈춤 · 연 포지션의 손절·익절은 엔진이 계속). 기본 꺼짐.
     def _newpeak_live():
