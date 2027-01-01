@@ -9,6 +9,10 @@ import re
 import sys
 import urllib.parse
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import chart_shapes  # noqa: E402 — 차트 모양·추세선(QuantHarness 방식)
 
 BASE = "https://fapi.binance.com/fapi/v1/"
 KST = dt.timezone(dt.timedelta(hours=9))
@@ -71,6 +75,40 @@ def measure(bars):
     }
 
 
+def extra(bars):
+    """밖의 도구에서 가져온 참고값: ATR14 %, 50봉 평균에서 떨어진 정도(z), 20봉 효율비(1=곧게 감, 0=제자리)."""
+    h, l, c = ([b[i] for b in bars] for i in (2, 3, 4))
+    a = h[0] - l[0]
+    for i in range(1, len(c)):
+        a += (max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) - a) / 14
+    w = c[-50:]
+    m = sum(w) / 50
+    sd = (sum((x - m) ** 2 for x in w) / 49) ** 0.5
+    path = sum(abs(x - y) for x, y in zip(c[-20:], c[-21:-1]))
+    return {"atr_pct": 100 * a / c[-1], "z": 0.0 if sd == 0 else (c[-1] - m) / sd, "er": 0.0 if path == 0 else abs(c[-1] - c[-21]) / path}
+
+
+def shape_words(bars):
+    """마지막 봉의 모양·추세선과 최근 3봉 안에 나온 모양 신호."""
+    cut = lambda k: [[b[i] for b in bars[:len(bars) - k]] for i in (1, 2, 3, 4)]   # noqa: E731
+    now = chart_shapes.read(*cut(0))
+    if now is None:
+        return "읽을 수 없음"
+    seen = [f"{n}({'LONG' if d > 0 else 'SHORT'} 쪽, {'이번 봉' if k == 0 else f'{k}봉 전'})" for k in range(3) for n, d in (chart_shapes.read(*cut(k)) or {"signals": []})["signals"]]
+    return f"{now['shape']} · 지지선 {now['sup']:.5g} 저항선 {now['res']:.5g} · 그 사이 {now['pos']:.0f}% 자리 · 신호 {', '.join(seen) or '없음'}"
+
+
+def crowd(sym):
+    """계정 쏠림·미결제약정·체결 주도(공개 자료). 참고만 — 5년 시험에서 예측력은 탈락."""
+    url = "https://fapi.binance.com/futures/data/"
+    get = lambda name: json.load(urllib.request.urlopen(f"{url}{name}?" + urllib.parse.urlencode({"symbol": sym, "period": "1h", "limit": 25}), timeout=20))   # noqa: E731
+    a, t, o, k = (get(n) for n in ("globalLongShortAccountRatio", "topLongShortPositionRatio", "openInterestHist", "takerlongshortRatio"))
+    if not (a and t and o and k):
+        return "자료 없음"
+    oi = 100 * (float(o[-1]["sumOpenInterest"]) / float(o[0]["sumOpenInterest"]) - 1)
+    return f"전체 계정 LONG {100 * float(a[-1]['longAccount']):.0f}% · 상위 거래자 포지션 LONG {100 * float(t[-1]['longAccount']):.0f}% · 미결제약정 24시간 {oi:+.0f}% · 시장가 매수/매도 {float(k[-1]['buySellRatio']):.2f}"
+
+
 def bar_word(hist: float, up: bool) -> str:
     """막대가 0 에서 멀어지면 커짐, 가까워지면 줄어듦."""
     return ("양수" if hist >= 0 else "음수") + (" 커지는 중" if (hist >= 0) == up else " 줄어드는 중")
@@ -106,9 +144,15 @@ def main(argv):
         cross = "없음" if x["cross_ago"] is None else f"{x['cross_ago']}봉 전"
         print(f"[{name}] 종가 {x['close']:g} | MACD 막대 {x['hist']:+.4g}({x['hist_pct']:+.2f}%) {bar_word(x['hist'], x['hist_up'])} {x['hist_run']}봉 · 빠른 선 {x['fast']:+.4g} 느린 선 {x['slow']:+.4g} · 교차 {cross}"
               f" | OBV 위치 {x['obv_pos']:.0f}%(최고에서 {x['obv_drop']:.0f}% 줄어듦) {'평균 위' if x['obv_up'] else '평균 아래'} · 어긋남 {div} | 볼밴 {x['bb_pos']:.0f}% 폭 {x['bb_width']:.0f}% | RSI6 {x['rsi6']:.0f} RSI14 {x['rsi14']:.0f} CCI9 {x['cci9']:+.0f} | 거래량 {x['vol_x']:.1f}배")
-    p = fetch("premiumIndex", symbol=sym)
+        e = extra(bars)
+        print(f"   모양: {shape_words(bars)} | ATR {e['atr_pct']:.1f}% · 50봉 평균에서 {e['z']:+.1f}σ · 효율비 {e['er']:.2f}")
     if len(argv) < 3:
+        p = fetch("premiumIndex", symbol=sym)
         print(f"펀딩 {100 * float(p['lastFundingRate']):+.4f}% · 표시가 {float(p['markPrice']):g}")
+        try:
+            print(f"쏠림(참고만): {crowd(sym)}")
+        except (OSError, ValueError, KeyError, ZeroDivisionError) as err:
+            print(f"쏠림: 읽지 못함({type(err).__name__})")
     return 0
 
 
