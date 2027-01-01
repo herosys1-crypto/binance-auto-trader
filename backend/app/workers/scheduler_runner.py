@@ -1319,6 +1319,17 @@ def start_scheduler() -> None:
         trigger=CronTrigger(minute="6,36"),
         id="shape_follow", replace_existing=True, max_instances=1, coalesce=True,
     )
+
+    # 🔢 Fix 610 (2027-01-01 사장님 「3번째·4번째 LONG 가상매매로 개발하고 시험해줘」): SHORT 두·세 번 실패 뒤 LONG — 주문 없음.
+    #   매시 :09 (Fix 607 이 일봉을 채운 뒤) · :39 (못 받은 종목 다시). 끄기 = fail_count_long_mode = off.
+    def _fail_count_long():
+        from app.workers.fail_count_long_worker import run_fail_count_long_once
+        run_fail_count_long_once()
+    scheduler.add_job(
+        guarded_job("fail_count_long", 600, _fail_count_long),
+        trigger=CronTrigger(minute="9,39"),
+        id="fail_count_long", replace_existing=True, max_instances=1, coalesce=True,
+    )
     # 🪜 Fix 599 (2026-12-27 사장님 「바로 실전 자동매매를 통해서 검증하고 수정할수 있게」): 새 최고점 사다리 실주문 — 1분마다.
     #   끄기 = npl_mode shadow (새 진입만 멈춤 · 연 포지션의 손절·익절은 엔진이 계속). 기본 꺼짐.
     def _newpeak_live():

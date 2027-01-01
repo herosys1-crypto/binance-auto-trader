@@ -85,16 +85,16 @@ def _rolling(xs: list[float], n: int, sign: int) -> list[float]:
     return out
 
 
-def levels(mode: str, entry: float) -> tuple[float, float]:
+def levels(mode: str | Leg, entry: float) -> tuple[float, float]:
     """(손절선, 익절선)."""
-    g = LEGS[mode]
+    g = mode if isinstance(mode, Leg) else LEGS[mode]
     return entry * (1 - g.side * g.sl), entry * (1 + g.side * g.tp)
 
 
-def replay(mode: str, entry: float, entry_t: int, bars: list[dict], upto: int) -> dict:
+def replay(mode: str | Leg, entry: float, entry_t: int, bars: list[dict], upto: int) -> dict:
     """진입 봉부터 upto 봉까지. 손절 먼저, 진입 봉에서는 익절을 보지 않는다. 봉이 빠지면 닫았다고 추측하지 않는다."""
     res = {"closed": False, "price": None, "end": None, "why": None, "gap": False, "last": None}
-    g, (stop, take), by = LEGS[mode], levels(mode, entry), {b["t"]: b for b in bars if entry_t <= b["t"] <= upto}
+    g, (stop, take), by = mode if isinstance(mode, Leg) else LEGS[mode], levels(mode, entry), {b["t"]: b for b in bars if entry_t <= b["t"] <= upto}
     up = g.side > 0
     for k in range(g.hold):
         t = entry_t + k * H1
